@@ -19,7 +19,7 @@ General POS apps handle food and drinks well but don't understand time-priced ta
 ## Who it is for
 
 - **Cashiers** at small and medium billiard halls, working on a 10 to 11 inch tablet, often in a dim room, often with two or more cashiers on separate tablets.
-- **Admins**: owners or managers who set up tables, rates, the menu and staff, and read the reports.
+- **Owners** and the managers they trust: they set up tables, rates, the menu, staff and **Roles**, and read the reports.
 - **Reviewers** of this portfolio: they will spend about a minute, mostly in the demo.
 
 Defaults fit Indonesian venues: prices in rupiah, the Asia/Jakarta time zone, and Cash, QRIS and e-wallet payments. The UI and docs are in English.
@@ -29,10 +29,12 @@ Defaults fit Indonesian venues: prices in rupiah, the Asia/Jakarta time zone, an
 ### Sign up and set up
 
 - Sign in with Google or a magic link. There are no passwords.
-- Create a **Venue**. The creator becomes its **Admin**.
-- Invite staff by email as **Admins** or **Cashiers**. They accept by signing in.
-- Set up **Table types**, **Tables**, **Rate rules**, **Packages**, the **Rounding step**, the **Minimum charge**, tax, service charge and the **Business day** cutoff.
-- Set up **Menu items** in categories.
+- Create a **Venue**. The creator becomes its **Owner**.
+- Answer setup: each business rule is a **Venue setting**, explained in plain words with the usual answer already selected. Every answer can change later. See [Venue settings](#venue-settings).
+- Make **Roles** from a list of **Permissions**. Every **Venue** starts with an Admin and a Cashier **Role**, which it can edit or delete.
+- Invite staff by email with a **Role**. They accept by signing in.
+- Set up **Table types**, **Tables**, **Rate rules**, **Special dates** and **Packages**.
+- Set up **Menu items** in categories, and the **Payment methods** the **Venue** accepts.
 
 ### Run the floor
 
@@ -51,52 +53,85 @@ Defaults fit Indonesian venues: prices in rupiah, the Asia/Jakarta time zone, an
 ### Check out
 
 - Stop the **Session** and see the **Bill**: one **Line** per **Segment**, the **Orders**, then discount, service charge and tax.
-- **Admins** can add a discount, as a percentage or an amount, with a reason.
-- Record the **Payment** method. Qulo records it by hand and never moves money.
+- Add a discount, as a percentage or an amount, with a reason, if the **Role** allows it.
+- Record one or more **Payments**, each with its **Payment method**. Qulo records them by hand and never moves money.
+- If the customer paid too little, keep a **Balance owed** under their name or make a **Write-off**. If they paid too much, give change or record a **Tip**.
 - Show the **Receipt** as a link and a QR code. Print it from the browser.
+
+### Fix mistakes
+
+Real nights go wrong: a cashier forgets to press start, a customer pays with the wrong method, or pays too little. Every fix needs the matching **Permission** and a reason, and is recorded with who made it and when. See [ADR 0009](./adr/0009-overrides-and-corrections.md).
+
+- Make an **Override** of a **Session**'s start or stop time, a **Line**'s amount, an **Order**'s price or quantity, or the **Minimum charge**.
+- A paid **Bill** is never edited. A **Correction** adds a refund, an extra **Payment**, a change of **Payment method** or a price fix as new **Lines**. The **Receipt** shows the history.
+- Collect a **Balance owed** later.
 
 ### Reports
 
-- Revenue per **Business day**, split into table time and food and drinks.
+- Revenue per **Business day**, split into table time and food and drinks, with **Corrections**, **Balances owed**, **Write-offs** and **Tips** shown apart.
 - Table usage: hours played and **Sessions** per **Table**.
 - Best-selling **Menu items**.
-- **Cashiers** see today. **Admins** see any range.
+- Each **Role** has a **Permission** for today's report and one for any range.
 
 ### Leave
 
-- An **Admin** can delete the **Venue**. All of its data is erased.
-- A **User** can delete their account.
+- The **Owner** can delete the **Venue**. All of its data is erased.
+- The **Owner** can hand the **Owner** **Role** to another **Member**.
+- A **User** can delete their account. An **Owner** must hand over the **Role** or delete the **Venue** first.
 
 ### Try the demo
 
 - "Try the demo" on the landing page creates a **Demo venue** from seed data with no sign-up: tables, rates, a menu, live **Sessions** and two weeks of past sales.
-- The visitor is its **Admin**. The **Demo venue** is deleted after 24 hours.
+- The visitor is its **Owner**. The **Demo venue** is deleted after 24 hours.
 
 ## How pricing works
 
-1. A **Session** has one or more **Segments**. Each **Segment** has a **Table**, a start and an end.
-2. Each **Segment** is split wherever a **Time window** of its **Table type** begins or ends, in the **Venue**'s local time. Each piece is priced at its **Rate rule**.
-3. For a **Package session**, the first part of the time is covered by the **Package** price. Time played after the **Package** ends is priced by step 2.
-4. Billable time for the whole **Session** rounds up to the **Rounding step**. For a **Package session**, only the time after the **Package** counts. The extra minutes are priced at the rate of the last piece.
-5. If table time costs less than the **Minimum charge**, the **Minimum charge** applies.
-6. **Orders** are added at the prices copied when they were ordered.
-7. The discount applies next, then the service charge, then tax on the total after service. Each one is a separate **Line**.
+Every rule in _italics_ is a **Venue setting**. The steps show the suggested answer.
 
-All amounts are whole rupiah. Each step rounds to the nearest rupiah, and halves round up.
+1. A **Session** has one or more **Segments**. Each **Segment** has a **Table**, a start and an end.
+2. Each **Segment** is split wherever a **Time window** of its **Table type** begins or ends, in the **Venue**'s local time. On a **Special date**, that date's **Time windows** replace the weekly ones. Each piece is priced at its **Rate rule**.
+3. For a **Package session**, the first part of the time is covered by the **Package** price. Time played after the **Package** ends is priced _by the **Rate rules** in step 2, or at the **Package**'s own hourly rate_. When the **Session** moves to a **Table** of another **Table type**, _the **Package** keeps counting, the move is allowed only within the same **Table type**, or the **Package** ends at the move_.
+4. Billable time for the whole **Session** rounds _up_ to the _**Rounding step**_, after _0 grace minutes_ past a whole step that are not billed. For a **Package session**, only the time after the **Package** counts. The extra minutes are priced at the rate of the last piece.
+5. If table time costs less than the _**Minimum charge**_, the **Minimum charge** applies, _to **Open sessions** only_.
+6. **Orders** are added at the prices copied when they were ordered.
+7. The discount applies next, then the service charge _on table time and on food and drinks_, then tax _on the total after service_. _Prices exclude tax_. Each one is a separate **Line**.
+8. The total _isn't rounded_. A **Venue** can round it to the nearest Rp100, Rp500 or Rp1,000, as a separate **Line**.
+
+All amounts are whole rupiah. Each step rounds to the nearest rupiah, and halves round up. **Overrides** and **Corrections** come after pricing, as their own **Lines**.
 
 ### Example
 
-Regular tables cost Rp30,000 an hour from 10:00 to 18:00 and Rp40,000 an hour the rest of the day. A group plays from 17:30 to 18:47. The **Rounding step** is 15 minutes.
+Regular tables cost Rp30,000 an hour from 10:00 to 18:00 and Rp40,000 an hour the rest of the day. A group plays from 17:30 to 18:47. The **Rounding step** is 15 minutes, rounding up, with no grace minutes.
 
 - 17:30 to 18:00 is 30 minutes at Rp30,000 an hour, which is Rp15,000.
 - 18:00 to 18:47 is 47 minutes. Rounding the whole **Session** from 77 to 90 minutes adds 13 minutes to this last piece, so it is billed as 60 minutes at Rp40,000 an hour, which is Rp40,000.
 - Table time is Rp55,000.
 
+## Venue settings
+
+Each **Venue** chooses these during setup. The suggested answer comes first. See [ADR 0008](./adr/0008-every-business-rule-is-a-venue-setting.md).
+
+| Area | Setting and suggested answer |
+| --- | --- |
+| Time | Time zone: Asia/Jakarta. **Business day** cutoff: 06:00. |
+| Billable time | **Rounding step**: 15 minutes, any value from 1 to 60. Direction: up, or to the nearest step, or down. Grace minutes past a step: 0. |
+| **Minimum charge** | Amount: none. Applies to: **Open sessions** only, or every **Session**. |
+| **Packages** | After the **Package**: **Rate rules**, or the **Package**'s own hourly rate. Move to another **Table type**: the **Package** keeps counting, or same **Table type** only, or the **Package** ends. Warn before time is up: 5 minutes. |
+| Service charge | Rate: none. Applies to: table time and food and drinks, or one of them. |
+| Tax | Rate: none. Prices exclude tax, or include it. Tax counts the service charge, or doesn't. |
+| Total | Not rounded, or rounded to the nearest Rp100, Rp500 or Rp1,000. |
+| **Payments** | **Payment methods**: Cash, QRIS and e-wallet, plus any the **Venue** adds. |
+| **Corrections** | Count toward: the **Business day** of the **Correction**, or of the original **Bill**. |
+| **Receipt** | **Venue** name, address, tax ID and a footer note. |
+
+Percentages are stored as whole basis points: 11% is 1100. A **Venue setting** change prices **Bills** from then on and never reprices a paid **Bill**.
+
 ## Principles
 
 - **The board is the truth.** Every tablet sees the same **Board** within a second. Two cashiers can never start the same **Table**.
-- **Time comes from the server.** Timestamps come from the server clock, never the tablet.
-- **Nothing silently changes money.** Paid **Bills** never change. Every change to a **Session** is recorded as an **Event** with who did it.
+- **Time comes from the server.** Timestamps come from the server clock, never the tablet, and are stored in UTC. An **Override** can fix a **Session**'s times, and Qulo keeps both the old time and when the fix was made.
+- **Every hall sets its own rules.** When a rule could differ between halls, it is a **Venue setting**, not our choice.
+- **Nothing silently changes money.** A paid **Bill** changes only through a **Correction**. Every change to a **Session** or a **Bill** is recorded as an **Event** with who made it and why.
 - **Fast on a cheap tablet.** Large touch targets, a dark theme that works in a dim hall, and numbers that line up.
 - **Free means free.** No plans, no limits beyond what the free infrastructure allows, and no ads.
 
@@ -107,7 +142,7 @@ Regular tables cost Rp30,000 an hour from 10:00 to 18:00 and Rp40,000 an hour th
 - Payment gateways, card terminals or moving any money.
 - Hardware: receipt printer drivers, cash drawers or table light relays. Browser printing works with printers that support it.
 - Inventory, stock counts, recipes or item modifiers.
-- Split bills.
+- Split bills: dividing one **Session**'s **Bill** into several **Bills**. One **Bill** can still take several **Payments**.
 - Working offline. When the connection drops, Qulo shows a banner and blocks changes until it comes back.
 - Online booking by customers.
 - An Indonesian translation of the UI. It can come later if a real venue asks.

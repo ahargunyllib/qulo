@@ -1,6 +1,6 @@
 # Qulo
 
-A point of sale and table manager for billiard halls. Staff run **Sessions** on **Tables**, add **Orders**, and take **Payments**. Admins set the rules that price every **Bill**.
+A point of sale and table manager for billiard halls. Staff run **Sessions** on **Tables**, add **Orders**, and take **Payments**. Each **Venue** sets its own rules, through **Venue settings**, and those rules price every **Bill**.
 
 Use these words in code, events, the UI and docs. When a word under _Avoid_ shows up, replace it.
 
@@ -12,17 +12,23 @@ Use these words in code, events, the UI and docs. When a word under _Avoid_ show
 
 **Member**: A **User** inside one **Venue**, with one **Role**. _Avoid_: Staff (fine in UI copy, not in code), employee
 
-**Role**: What a **Member** may do in a **Venue**: **Admin** or **Cashier**. A **Venue** always keeps at least one **Admin**. _Avoid_: Permission level, kasir (in code)
+**Role**: A named set of **Permissions** in one **Venue**, such as Cashier or Floor lead. Every **Member** has exactly one **Role**. Each **Venue** makes its own **Roles**, except the **Owner**. _Avoid_: Permission level, group, kasir (in code)
 
-**Admin**: A **Member** who can do everything in the **Venue**, including rates, the menu, staff, discounts and deleting the **Venue**. _Avoid_: Owner, manager
+**Permission**: One kind of thing a **Role** allows, such as "start a Session", "apply a discount" or "override a Session's times". _Avoid_: Right, capability, scope, access
 
-**Cashier**: A **Member** who runs **Sessions**, **Orders** and checkout, and sees today's report. _Avoid_: Kasir, operator
+**Owner**: The one built-in **Role**. It holds every **Permission** and can't be edited. A **Venue** always has exactly one **Owner**, at first the **User** who created it, and the **Owner** can hand the **Role** to another **Member**. Only the **Owner** can delete the **Venue**. _Avoid_: Super admin, founder
+
+**Admin**: A starter **Role** that every new **Venue** gets, with every **Permission** an **Owner** can grant. The **Venue** can edit or delete it like any other **Role**. _Avoid_: Manager
+
+**Cashier**: A starter **Role** that every new **Venue** gets, for running **Sessions**, **Orders** and checkout and seeing today's report. The **Venue** can edit or delete it. _Avoid_: Kasir, operator
 
 **Invite**: A pending offer for an email address to join a **Venue** with a **Role**. It ends when accepted, revoked or expired. _Avoid_: Invitation link (it is one, but name the thing)
 
 **Auth session**: One signed-in browser of a **User**. Always write "auth session", never just "session", so it is never confused with a **Session** of play. _Avoid_: Login, token, session (alone)
 
 **Magic link**: A single-use sign-in link sent by email. It expires after 15 minutes. _Avoid_: OTP, email login
+
+**Venue setting**: A business rule that one **Venue** chooses for itself, such as its time zone, its **Rounding step**, or whether the **Minimum charge** applies to **Package sessions**. A new **Venue** answers each one during setup. _Avoid_: Config, preference, option
 
 **Demo venue**: A temporary **Venue** created for one visitor from seed data. It is deleted after 24 hours and cannot send email or **Invites**. _Avoid_: Sandbox, trial
 
@@ -36,11 +42,13 @@ Use these words in code, events, the UI and docs. When a word under _Avoid_ show
 
 **Time window**: Days of the week plus a local start and end time, such as "Monday to Friday, 10:00 to 18:00". Windows for one **Table type** never overlap and together cover the whole week. _Avoid_: Shift, slot, period
 
+**Special date**: One calendar date, such as a public holiday, with its own **Time windows** for a **Table type**. On that date they replace the weekly **Time windows**. _Avoid_: Holiday (it may not be one), exception
+
 **Package**: A prepaid amount of play time for a **Table type**, with a fixed price, such as "2 hours for Rp50,000". _Avoid_: Paket (in code), bundle, voucher
 
-**Rounding step**: The number of minutes that billable time rounds up to: 1, 5, 10 or 15. Set per **Venue**. _Avoid_: Increment, granularity
+**Rounding step**: The number of minutes that billable time rounds to. It is a **Venue setting**. _Avoid_: Increment, granularity
 
-**Minimum charge**: The least a **Session**'s table time can cost. Set per **Venue**. _Avoid_: Minimum fee, floor
+**Minimum charge**: The least a **Session**'s table time can cost. It is a **Venue setting**. _Avoid_: Minimum fee, floor
 
 ## Play
 
@@ -64,13 +72,25 @@ Use these words in code, events, the UI and docs. When a word under _Avoid_ show
 
 **Order**: One **Menu item** with a quantity and an optional note, added to a **Session**. The price is copied when the **Order** is added. A voided **Order** stays on record but is not billed. _Avoid_: Line item, cart item
 
-**Bill**: What a **Session** owes: table time per **Segment**, **Orders**, discount, service charge and tax, as **Lines**. A stopped, unpaid **Session** is "awaiting payment". _Avoid_: Invoice, check, tab
+**Bill**: What a **Session** owes: table time per **Segment**, **Orders**, discount, service charge and tax, as **Lines**. A stopped, unpaid **Session** is "awaiting payment". A paid **Bill** changes only through **Corrections**. _Avoid_: Invoice, check, tab
 
 **Line**: One row of a **Bill**. _Avoid_: Item, entry
 
-**Payment**: How a **Bill** was settled: Cash, QRIS or e-wallet. Qulo records it by hand and never moves money. _Avoid_: Transaction, charge
+**Payment**: One amount received for a **Bill**, with its **Payment method**. A **Bill** can have several **Payments**. Qulo records them by hand and never moves money. _Avoid_: Transaction, charge
 
-**Receipt**: A frozen copy of a paid **Bill**, shown at a link that is hard to guess. _Avoid_: Invoice, nota (in code)
+**Payment method**: A way to pay that a **Venue** accepts, such as Cash, QRIS or an e-wallet. Each **Venue** keeps its own list. _Avoid_: Payment type, channel
+
+**Balance owed**: The part of a **Bill** that a customer didn't pay, kept under the customer's name until someone pays it. _Avoid_: Debt, kasbon (in code), credit
+
+**Write-off**: An amount of a **Bill** that the **Venue** gives up, with a reason. _Avoid_: Bad debt, loss
+
+**Tip**: Money paid above a **Bill** that the customer leaves for the **Venue** instead of taking change. _Avoid_: Gratuity, overpayment (that is either change or a **Tip**)
+
+**Override**: A change, with a reason, to something Qulo recorded or worked out, such as a **Session**'s start time or a **Line**'s amount. Only a **Member** whose **Role** has the matching **Permission** can make one. _Avoid_: Manual edit, adjustment, hack
+
+**Correction**: A change to a paid **Bill**, added as new **Lines** with a reason. The **Lines** that were paid never change. _Avoid_: Amendment, revision, edit
+
+**Receipt**: A copy of a paid **Bill** and its **Corrections**, shown at a link that is hard to guess. _Avoid_: Invoice, nota (in code)
 
 **Business day**: The day a sale counts toward, based on the **Venue**'s cutoff time (06:00 by default). Anything before the cutoff belongs to the previous day, so a **Bill** paid at 02:00 on Saturday counts toward Friday. _Avoid_: Date, calendar day
 
