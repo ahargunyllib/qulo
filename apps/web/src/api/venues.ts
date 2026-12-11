@@ -38,3 +38,30 @@ export class CreateVenue extends UiHttpApi.CommandService<CreateVenue>()(
     invalidates: () => [ListVenues],
   }
 ) {}
+
+/**
+ * A Venue's settings, for a Member who can change them. Fails with
+ * `VenueNotFound` or `NotAllowed`.
+ */
+export class GetVenueSettings extends UiHttpApi.QueryService<GetVenueSettings>()(
+  "web/api/GetVenueSettings",
+  {
+    api: Api,
+    client: ApiClient,
+    group: "venues",
+    endpoint: "getSettings",
+    staleTime: "1 minute",
+  }
+) {}
+
+/** Change Venue settings: sends every setting, and answers with the saved ones. */
+export class ChangeVenueSettings extends UiHttpApi.CommandService<ChangeVenueSettings>()(
+  "web/api/ChangeVenueSettings",
+  {
+    api: Api,
+    client: ApiClient,
+    group: "venues",
+    endpoint: "changeSettings",
+    invalidates: () => [GetVenueSettings],
+  }
+) {}

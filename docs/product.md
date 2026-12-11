@@ -142,7 +142,9 @@ Each **Venue** chooses these during setup. The suggested answer comes first. See
 | **Corrections** | Count toward: the **Business day** of the **Correction**, or of the original **Bill**. |
 | **Receipt** | **Venue** name, address, tax ID and a footer note. |
 
-Percentages are stored as whole basis points: 11% is 1100. A **Venue setting** change prices **Bills** from then on and never reprices a paid **Bill**.
+Percentages are stored as whole basis points: 11% is 1100, so a rate can have up to two decimal places, from 0% to 100%. Money is whole rupiah. Grace minutes go from 0 to 59 and must be fewer than the **Rounding step**. The **Package** warning goes from 0 to 60 minutes, and 0 means no warning. A **Venue** has 1 to 12 **Payment methods**, each with its own name of up to 30 characters. It can remove any of them, the suggested ones too. Every **Receipt** detail is optional: without a name, the **Receipt** shows the **Venue**'s name. The name holds up to 80 characters, the address and the footer note up to 200, and the tax ID up to 40.
+
+A **Venue setting** change prices **Bills** from then on and never reprices a paid **Bill**. Only a **Member** with the `manage-settings` **Permission** sees or changes the settings.
 
 ## Principles
 

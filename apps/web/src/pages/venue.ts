@@ -1,4 +1,4 @@
-import { ownerRoleId, VenueId } from "@qulo/domain";
+import { actorOfMembership, can, ownerRoleId, VenueId } from "@qulo/domain";
 import { Option, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Component, UiSchema } from "effect/ui";
@@ -45,9 +45,8 @@ export const VenuePageNoDeps = Html.component({
             .children("Go to your Venues")
         ),
       onSuccess: ({ value }) =>
-        h.section
-          .class("stack")
-          .children(
+        h.section.class("stack").children(
+          h.div.class("venue-heading").children(
             h.div
               .class("stack-tight")
               .children(
@@ -60,17 +59,29 @@ export const VenuePageNoDeps = Html.component({
                       : `Your Role: ${value.role.name}.`
                   )
               ),
-            h.div
-              .class("card empty-state")
-              .children(
-                h.h2.children("Nothing here yet"),
-                h.p
-                  .class("muted")
-                  .children(
-                    "Your Venue is ready. Your Tables, rates and menu will show here once you add them."
-                  )
-              )
+            // Only for a Member who can use it. The VenueObject checks again.
+            can(
+              actorOfMembership(value),
+              { _tag: "EditSettings" },
+              { demo: false }
+            ).allowed
+              ? h.a
+                  .class("button button-quiet")
+                  .attr("href", `/venues/${value.venue.id}/settings`)
+                  .children("Venue settings")
+              : null
           ),
+          h.div
+            .class("card empty-state")
+            .children(
+              h.h2.children("Nothing here yet"),
+              h.p
+                .class("muted")
+                .children(
+                  "Your Venue is ready. Your Tables, rates and menu will show here once you add them."
+                )
+            )
+        ),
     }),
 });
 

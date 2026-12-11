@@ -152,7 +152,7 @@ Every query on venue data in D1 is scoped by a `venue_id` that comes from a chec
 | `balances_owed` | bill, customer name, amount, paid at, or written off with a reason |
 | `overrides` | what was changed, the old and new value, reason, who and when |
 | `events` | the append-only event log and outbox, with a `sent_at` column |
-| `d1_behind` | **Events** whose D1 rows aren't written yet, with a count of attempts. The alarm writes them and deletes the row. |
+| `d1_behind` | **Events** whose D1 rows aren't written yet, with a count of attempts. The alarm writes them and deletes the row. An **Event** with no D1 rows, such as `VenueSettingsChanged`, never gets a row. |
 | `migrations` | which schema migrations have run in this object |
 
 Every timestamp in D1 and in the `VenueObject` is stored in UTC. Local time, from the **Venue**'s time zone setting, is used only to split **Time windows**, find the **Business day** and show times.
@@ -166,7 +166,7 @@ The **Owner** is built in, so it has no row in either `roles` table. A **Member*
 - **Google**: OpenID Connect with PKCE, a nonce, and a `state` kept in a signed cookie for 10 minutes. A Google account joins the User with the same verified email. After that, the account finds its User even if its email changes.
 - **Magic link**: a random token, stored only as a hash, single use, and expired after 15 minutes. Sent through Resend.
 - **Auth session**: a random token in an `HttpOnly`, `Secure`, `SameSite=Lax` cookie, stored as a hash in D1.
-- **Policy**: one pure function, `can(actor, action, resource)`, in `packages/domain`. Each **Venue** makes its own **Roles** from a fixed list of **Permissions**. The built-in **Owner** holds every **Permission**. Rules on top: only the **Owner** deletes the **Venue** or hands over the **Owner** **Role**, nobody grants a **Permission** they don't hold, a paid **Bill** changes only through a **Correction**, and **Demo venues** can't send email or **Invites**. See [ADR 0006](./adr/0006-custom-roles-with-a-built-in-owner.md) and [ADR 0009](./adr/0009-overrides-and-corrections.md).
+- **Policy**: one pure function, `can(actor, action, resource)`, in `packages/domain`. The `VenueObject` finds the actor for a **Command** in its own `members` and `roles` tables, not in the D1 copy. Before that, the Worker checks the membership in D1, so a **User** who isn't a **Member** gets 404. A **Member** without the **Permission** gets 403 with the reason from `can()`. Each **Venue** makes its own **Roles** from a fixed list of **Permissions**. The built-in **Owner** holds every **Permission**. Rules on top: only the **Owner** deletes the **Venue** or hands over the **Owner** **Role**, nobody grants a **Permission** they don't hold, a paid **Bill** changes only through a **Correction**, and **Demo venues** can't send email or **Invites**. See [ADR 0006](./adr/0006-custom-roles-with-a-built-in-owner.md) and [ADR 0009](./adr/0009-overrides-and-corrections.md).
 
 See [ADR 0004](./adr/0004-google-and-magic-link-sign-in.md) for why we write sign-in ourselves.
 

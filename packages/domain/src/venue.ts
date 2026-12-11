@@ -1,7 +1,7 @@
-import { DateTime, Schema, SchemaTransformation } from "effect";
+import { Schema, SchemaTransformation } from "effect";
 
-import { BusinessDayCutoff, defaultBusinessDayCutoff } from "./business-day.ts";
 import { Permission } from "./permission.ts";
+import type { Actor } from "./policy.ts";
 import { Timestamp } from "./user.ts";
 
 export const VenueId = Schema.String.pipe(Schema.brand("VenueId"));
@@ -49,24 +49,6 @@ export class Role extends Schema.Class<Role>("Role")({
   permissions: Schema.Array(Permission),
 }) {}
 
-/**
- * The Venue settings that setup asks so far (ADR 0008). Later tickets add
- * their own, each with a suggested answer.
- */
-export class VenueSettings extends Schema.Class<VenueSettings>("VenueSettings")(
-  {
-    /** Used only to split Time windows, find the Business day and show times. */
-    timeZone: Schema.TimeZoneNamedFromString,
-    businessDayCutoff: BusinessDayCutoff,
-  }
-) {}
-
-/** The answers setup selects for a new Venue before anyone changes them. */
-export const suggestedVenueSettings = new VenueSettings({
-  timeZone: DateTime.zoneMakeNamedUnsafe("Asia/Jakarta"),
-  businessDayCutoff: defaultBusinessDayCutoff,
-});
-
 /** One billiard hall: the tenant in Qulo. */
 export class Venue extends Schema.Class<Venue>("Venue")({
   id: VenueId,
@@ -74,8 +56,22 @@ export class Venue extends Schema.Class<Venue>("Venue")({
   createdAt: Timestamp,
 }) {}
 
-/** A Venue as one Member sees it: the Venue and the Member's Role. */
+/**
+ * A Venue as one Member sees it: the Venue, the Member's Role and the
+ * Permissions it holds. The Owner holds every Permission. The web app uses
+ * them only to hide what the Member can't use: the VenueObject checks again.
+ */
 export class Membership extends Schema.Class<Membership>("Membership")({
   venue: Venue,
   role: Schema.Struct({ id: RoleId, name: RoleName }),
+  permissions: Schema.Array(Permission),
 }) {}
+
+/**
+ * The actor of a Membership, for `can()` in the web app: what to show. The
+ * VenueObject resolves its own actor from its tables for every Command.
+ */
+export const actorOfMembership = (membership: Membership): Actor =>
+  membership.role.id === ownerRoleId
+    ? { role: "owner" }
+    : { role: "member", permissions: new Set(membership.permissions) };

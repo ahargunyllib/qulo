@@ -1,24 +1,37 @@
-import { Membership } from "@qulo/domain";
+import {
+  Membership,
+  permissions,
+  starterRoles,
+  suggestedVenueSettings,
+  User,
+  VenueSettings,
+} from "@qulo/domain";
 import { Option, Schema } from "effect";
 import { describe, expect, it } from "vite-plus/test";
 
 import * as Mailer from "../src/mail/mailer.ts";
 import type { App } from "./support/app.ts";
 import { cookieFrom, makeApp } from "./support/app.ts";
+import { seedMember } from "./support/members.ts";
+
+/** A setting as a browser sends it, valid or not. */
+type Sent = string | number | boolean | null | readonly Sent[];
+
+/** Venue settings as a browser sends them, valid or not. */
+type SettingsBody = Readonly<Record<string, Sent>>;
+
+/** Every Venue setting as a browser sends it: the suggested answers. */
+const suggested: SettingsBody = Schema.encodeSync(VenueSettings)(
+  suggestedVenueSettings
+);
 
 /** Setup answers as a browser sends them, valid or not. */
 interface SetupBody {
   readonly name: string;
-  readonly settings?: {
-    readonly timeZone: string;
-    readonly businessDayCutoff: number;
-  };
+  readonly settings?: SettingsBody;
 }
 
-const setup: SetupBody = {
-  name: "  Rack & Roll ",
-  settings: { timeZone: "Asia/Jakarta", businessDayCutoff: 360 },
-};
+const setup: SetupBody = { name: "  Rack & Roll ", settings: suggested };
 
 /** An app with a way to sign people in through a Magic link. */
 const makeSignedInApp = () => {
@@ -68,7 +81,22 @@ describe("Venues", () => {
     await expect(created.json()).resolves.toMatchObject({
       venue: { name: "Rack & Roll" },
       role: { id: "owner", name: "Owner" },
+      permissions,
     });
+  });
+
+  it("saves every setup answer", async () => {
+    const { app, signIn } = makeSignedInApp();
+    const cookie = await signIn("ana@example.com");
+    const answers = { ...suggested, tax: 1100, paymentMethods: ["Cash"] };
+
+    const { venue } = await membershipOf(
+      await createVenue(app, cookie, { name: "Rack & Roll", settings: answers })
+    );
+
+    const got = await app.call(`/api/venues/${venue.id}/settings`, { cookie });
+
+    await expect(got.json()).resolves.toStrictEqual(answers);
   });
 
   it("refuses a second Venue for the same User", async () => {
@@ -169,17 +197,20 @@ describe("Venues", () => {
   });
 
   it.each<SetupBody>([
+    { name: "   ", settings: suggested },
     {
-      name: "   ",
+      name: "Rack & Roll",
+      settings: { ...suggested, timeZone: "Mars/Olympus" },
+    },
+    {
+      name: "Rack & Roll",
+      settings: { ...suggested, businessDayCutoff: 1440 },
+    },
+    { name: "Rack & Roll", settings: { ...suggested, roundingStep: 0 } },
+    { name: "Rack & Roll", settings: { ...suggested, paymentMethods: [] } },
+    {
+      name: "Rack & Roll",
       settings: { timeZone: "Asia/Jakarta", businessDayCutoff: 360 },
-    },
-    {
-      name: "Rack & Roll",
-      settings: { timeZone: "Mars/Olympus", businessDayCutoff: 360 },
-    },
-    {
-      name: "Rack & Roll",
-      settings: { timeZone: "Asia/Jakarta", businessDayCutoff: 1440 },
     },
     { name: "Rack & Roll" },
   ])("refuses setup answers like %j", async (body) => {
@@ -191,15 +222,267 @@ describe("Venues", () => {
     expect(created.status).toBe(400);
   });
 
+  it("answers invalid setup answers with each problem", async () => {
+    const { app, signIn } = makeSignedInApp();
+    const cookie = await signIn("ana@example.com");
+
+    const created = await createVenue(app, cookie, {
+      name: "",
+      settings: { ...suggested, tax: -1 },
+    });
+
+    expect(created.status).toBe(400);
+    const body = Schema.decodeUnknownSync(Problems)(await created.json());
+    expect(body.issues.map((issue) => issue.path)).toStrictEqual([
+      ["name"],
+      ["settings", "tax"],
+    ]);
+  });
+
   it.each([
-    ["create", "/api/venues", setup],
-    ["list", "/api/venues", undefined],
-    ["get", "/api/venues/venue-1", undefined],
-  ] as const)("needs a signed-in User to %s", async (_, path, body) => {
-    const { app } = makeSignedInApp();
+    ["create", "/api/venues", "POST", setup],
+    ["list", "/api/venues", "GET", undefined],
+    ["get", "/api/venues/venue-1", "GET", undefined],
+    ["get the settings of", "/api/venues/venue-1/settings", "GET", undefined],
+    [
+      "change the settings of",
+      "/api/venues/venue-1/settings",
+      "PUT",
+      suggested,
+    ],
+    [
+      "send invalid settings to",
+      "/api/venues/venue-1/settings",
+      "PUT",
+      { tax: -1 },
+    ],
+  ] as const)(
+    "needs a signed-in User to %s a Venue",
+    async (_, path, method, body) => {
+      const { app } = makeSignedInApp();
 
-    const response = await app.call(path, body === undefined ? {} : { body });
+      const response = await app.call(path, { method, body });
 
-    expect(response.status).toBe(401);
+      expect(response.status).toBe(401);
+    }
+  );
+});
+
+/** The body of a 400: each value the request can't take. */
+const Problems = Schema.Struct({
+  _tag: Schema.Literal("InvalidRequest"),
+  issues: Schema.Array(
+    Schema.Struct({ path: Schema.Array(Schema.String), message: Schema.String })
+  ),
+});
+
+const userOf = async (app: App, cookie: string) => {
+  const response = await app.call("/api/auth/me", { cookie });
+
+  return Schema.decodeUnknownSync(Schema.Struct({ user: User }))(
+    await response.json()
+  ).user;
+};
+
+/**
+ * Ana owns a Venue. Budi is a Member with the named Role, if any, and Citra is
+ * signed in but no Member.
+ */
+const venueWithStaff = async (roleName?: string) => {
+  const { app, signIn } = makeSignedInApp();
+  const ana = await signIn("ana@example.com");
+  const budi = await signIn("budi@example.com");
+  const citra = await signIn("citra@example.com");
+  const { venue } = await membershipOf(await createVenue(app, ana));
+
+  if (roleName !== undefined) {
+    const member = await userOf(app, budi);
+
+    seedMember({
+      venueObject: app.venueObject(venue.id).sqlite,
+      d1: app.sqlite,
+      venueId: venue.id,
+      userId: member.id,
+      roleName,
+    });
+  }
+
+  const settingsOf = async (cookie: string) =>
+    await app.call(`/api/venues/${venue.id}/settings`, { cookie });
+
+  /** The settings the API answers with, checked and encoded again as JSON. */
+  const savedSettings = async (cookie: string) => {
+    const response = await settingsOf(cookie);
+
+    return Schema.encodeSync(VenueSettings)(
+      Schema.decodeUnknownSync(VenueSettings)(await response.json())
+    );
+  };
+
+  const changeSettings = async (cookie: string, body: SettingsBody) =>
+    await app.call(`/api/venues/${venue.id}/settings`, {
+      cookie,
+      method: "PUT",
+      body,
+    });
+
+  return {
+    app,
+    venue,
+    ana,
+    budi,
+    citra,
+    settingsOf,
+    savedSettings,
+    changeSettings,
+  };
+};
+
+const notAllowed = {
+  _tag: "NotAllowed",
+  reason: "missing-permission",
+  permission: "manage-settings",
+};
+
+describe("Venue settings", () => {
+  it("shows the Owner every setting", async () => {
+    const { ana, settingsOf } = await venueWithStaff();
+
+    const got = await settingsOf(ana);
+
+    expect(got.status).toBe(200);
+    await expect(got.json()).resolves.toStrictEqual(suggested);
+  });
+
+  it("saves the Owner's change and shows it from then on", async () => {
+    const { ana, savedSettings, changeSettings } = await venueWithStaff();
+
+    const changed = {
+      ...suggested,
+      roundingStep: 30,
+      serviceCharge: 500,
+      paymentMethods: ["Cash", "QRIS", "E-wallet", "Debit card"],
+      receiptAddress: "Jl. Sudirman 1, Jakarta",
+    };
+
+    const saved = await changeSettings(ana, changed);
+
+    expect(saved.status).toBe(200);
+    await expect(saved.json()).resolves.toStrictEqual(changed);
+    await expect(savedSettings(ana)).resolves.toStrictEqual(changed);
+  });
+
+  it("lets an Admin see and change them", async () => {
+    const { budi, settingsOf, changeSettings } = await venueWithStaff("Admin");
+
+    const got = await settingsOf(budi);
+    const changed = await changeSettings(budi, { ...suggested, tax: 1100 });
+
+    expect(got.status).toBe(200);
+    expect(changed.status).toBe(200);
+  });
+
+  it("refuses a Cashier with 403 and the reason from can()", async () => {
+    const { ana, budi, settingsOf, savedSettings, changeSettings } =
+      await venueWithStaff("Cashier");
+
+    const got = await settingsOf(budi);
+    const changed = await changeSettings(budi, { ...suggested, tax: 1100 });
+
+    expect(got.status).toBe(403);
+    await expect(got.json()).resolves.toStrictEqual(notAllowed);
+    expect(changed.status).toBe(403);
+    await expect(changed.json()).resolves.toStrictEqual(notAllowed);
+    await expect(savedSettings(ana)).resolves.toStrictEqual(suggested);
+  });
+
+  it("answers a User who isn't a Member with 404, like a missing Venue", async () => {
+    const { citra, settingsOf, changeSettings } = await venueWithStaff();
+
+    const got = await settingsOf(citra);
+    const changed = await changeSettings(citra, suggested);
+
+    expect(got.status).toBe(404);
+    await expect(got.json()).resolves.toMatchObject({ _tag: "VenueNotFound" });
+    expect(changed.status).toBe(404);
+  });
+
+  it("refuses invalid values with 400 and a message for each", async () => {
+    const { ana, savedSettings, changeSettings } = await venueWithStaff();
+
+    const changed = await changeSettings(ana, {
+      ...suggested,
+      roundingStep: 0,
+      tax: 10.5,
+      totalRounding: 200,
+      paymentMethods: ["Cash", "cash"],
+      receiptTaxId: "",
+    });
+
+    expect(changed.status).toBe(400);
+    const body = Schema.decodeUnknownSync(Problems)(await changed.json());
+    expect(body.issues.map((issue) => issue.path.join("."))).toStrictEqual([
+      "roundingStep",
+      "tax",
+      "totalRounding",
+      "paymentMethods",
+      "receiptTaxId",
+    ]);
+    expect(body.issues.every((issue) => issue.message.length > 0)).toBeTruthy();
+    await expect(savedSettings(ana)).resolves.toStrictEqual(suggested);
+  });
+
+  it("refuses grace minutes as long as the Rounding step, pointing at grace", async () => {
+    const { ana, changeSettings } = await venueWithStaff();
+
+    const changed = await changeSettings(ana, {
+      ...suggested,
+      roundingStep: 10,
+      graceMinutes: 10,
+    });
+
+    expect(changed.status).toBe(400);
+    await expect(changed.json()).resolves.toStrictEqual({
+      _tag: "InvalidRequest",
+      issues: [
+        {
+          path: ["graceMinutes"],
+          message: "Grace minutes must be fewer than the Rounding step",
+        },
+      ],
+    });
+  });
+
+  it("refuses settings with one missing", async () => {
+    const { ana, changeSettings } = await venueWithStaff();
+    const { tax: _, ...withoutTax } = suggested;
+
+    const changed = await changeSettings(ana, withoutTax);
+
+    expect(changed.status).toBe(400);
+  });
+});
+
+describe("a Membership's Permissions", () => {
+  it("are every Permission for the Owner", async () => {
+    const { app, ana } = await venueWithStaff();
+
+    const [membership] = await listedFor(app, ana);
+
+    expect(membership?.permissions).toStrictEqual(permissions);
+  });
+
+  it("are the Role's Permissions for any other Member", async () => {
+    const { app, budi, venue } = await venueWithStaff("Cashier");
+
+    const got = await membershipOf(
+      await app.call(`/api/venues/${venue.id}`, { cookie: budi })
+    );
+
+    expect(got.role.name).toBe("Cashier");
+    expect(got.permissions).toStrictEqual(
+      starterRoles.find((role) => role.name === "Cashier")?.permissions
+    );
+    expect(got.permissions).not.toContain("manage-settings");
   });
 });

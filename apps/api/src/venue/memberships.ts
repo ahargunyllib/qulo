@@ -3,6 +3,7 @@ import {
   Membership,
   ownerRoleId,
   ownerRoleName,
+  permissions,
   RoleId,
   RoleName,
   Timestamp,
@@ -12,6 +13,8 @@ import {
 } from "@qulo/domain";
 import { Context, Effect, Layer, Option, Schema } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
+
+import { permissionsFromJson } from "./actors.ts";
 
 /**
  * Reads the Venues a User is a Member of, from the D1 rows the VenueObjects
@@ -37,17 +40,33 @@ const MembershipRow = Schema.Struct({
   createdAt: Timestamp,
   roleId: RoleId,
   roleName: RoleName,
+  /** The Role's Permissions as JSON. Null for the Owner, who has no row. */
+  permissions: Schema.NullOr(Schema.String),
 });
 
-const toMembership = (row: typeof MembershipRow.Type) =>
+/** The Membership of the Owner, who holds every Permission. */
+export const ownerMembership = (venue: Venue) =>
   new Membership({
-    venue: new Venue({
-      id: row.venueId,
-      name: row.name,
-      createdAt: row.createdAt,
-    }),
-    role: { id: row.roleId, name: row.roleName },
+    venue,
+    role: { id: ownerRoleId, name: ownerRoleName },
+    permissions,
   });
+
+const toMembership = (row: typeof MembershipRow.Type) => {
+  const venue = new Venue({
+    id: row.venueId,
+    name: row.name,
+    createdAt: row.createdAt,
+  });
+
+  return row.roleId === ownerRoleId
+    ? ownerMembership(venue)
+    : new Membership({
+        venue,
+        role: { id: row.roleId, name: row.roleName },
+        permissions: permissionsFromJson(row.permissions ?? "[]"),
+      });
+};
 
 export const layer = Layer.effect(
   Memberships,
@@ -58,7 +77,8 @@ export const layer = Layer.effect(
     const select = sql`
       SELECT m.venue_id, v.name, v.created_at, m.role_id,
              CASE WHEN m.role_id = ${ownerRoleId} THEN ${ownerRoleName}
-                  ELSE r.name END AS role_name
+                  ELSE r.name END AS role_name,
+             r.permissions
       FROM memberships m
       JOIN venues v ON v.id = m.venue_id
       LEFT JOIN roles r ON r.venue_id = m.venue_id AND r.id = m.role_id`;

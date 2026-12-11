@@ -21,7 +21,12 @@ import * as Auth from "./auth/auth.ts";
 import { Database } from "./database.ts";
 import * as Consumer from "./events/consumer.ts";
 import * as Mailer from "./mail/mailer.ts";
-import { CreateVenue } from "./venue/commands.ts";
+import {
+  ChangeSettings,
+  CreateVenue,
+  fromSettingsOutcome,
+  ReadSettings,
+} from "./venue/commands.ts";
 import * as Venues from "./venue/http.ts";
 import { VenueObject } from "./venue/venue-object.ts";
 
@@ -111,6 +116,16 @@ export default Cloudflare.Worker(
                     // Create Venue is never refused, so any failure is a bug or an outage.
                     Effect.orDie
                   ),
+              getSettings: (request) =>
+                venues
+                  .getByName(request.venueId)
+                  .getSettings(Schema.encodeSync(ReadSettings)(request))
+                  .pipe(Effect.orDie, Effect.flatMap(fromSettingsOutcome)),
+              changeSettings: (command) =>
+                venues
+                  .getByName(command.venueId)
+                  .changeSettings(Schema.encodeSync(ChangeSettings)(command))
+                  .pipe(Effect.orDie, Effect.flatMap(fromSettingsOutcome)),
             })
           ),
           Layer.provide(Auth.layer(authOptions)),
