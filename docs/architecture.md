@@ -104,6 +104,41 @@ Each ticket fixes the exact name and fields of its **Events** before they merge.
 
 Every type ends in `.v1`. A merged event version never changes. A breaking change adds `.v2`, and **Handlers** accept both. CI fails when a merged event schema changes, the same way `padukan` protects merged migrations.
 
+### Events after M2
+
+These are the **Events** a **Venue** writes at the end of M2, the **Board**. Each one is in the `VenueEvent` union in `packages/domain/src/event.ts`, where its comment gives the details. Every **Command** that changes state writes at least one of them in the same transaction, with `sent_at` null, so the log is complete from the first **Session**. `apps/api/tests/outbox.test.ts` checks this for every `VenueObject` method. See [Testing](#testing).
+
+| Area | Event | Meaning |
+| --- | --- | --- |
+| Venue | `VenueCreated.v1` | A **User** created a **Venue** before setup asked every **Venue setting**. Kept so old logs still decode. |
+| Venue | `VenueCreated.v2` | A **User** created a **Venue** and became its **Owner**, with the starter **Roles** and every **Venue setting** from setup. |
+| Venue | `VenueSettingsChanged.v1` | A **Member** changed **Venue settings**, with each changed setting's value before and after. |
+| Venue | `OwnerHandedOver.v1` | The **Owner** made another **Member** the **Owner**, and took a **Role** they picked. |
+| Venue | `VenueDeleted.v1` | The **Owner** deleted the **Venue**. Every later **Command** and read is refused as not found. |
+| Roles and Members | `RoleSaved.v1` | A **Member** made a **Role** or edited one, with the **Role** before an edit. |
+| Roles and Members | `RoleDeleted.v1` | A **Member** deleted a **Role** that no **Member** or pending **Invite** held. |
+| Roles and Members | `MemberInvited.v1` | A **Member** invited an email with a **Role**. Holds the hash of the link's token, never the token. |
+| Roles and Members | `InviteRevoked.v1` | A **Member** revoked a pending **Invite**, so its link stops working. |
+| Roles and Members | `MemberJoined.v1` | A **User** accepted an **Invite** and became a **Member** with its **Role**. |
+| Roles and Members | `MemberRoleChanged.v1` | A **Member** gave another **Member** a different **Role**. |
+| Roles and Members | `MemberRemoved.v1` | A **Member** left, or was removed by a **Member** with `manage-members`. |
+| Setup | `TableTypeSaved.v1` | A **Member** added a **Table type** or renamed one. |
+| Setup | `TableTypeArchived.v1` | A **Member** archived a **Table type** that no active **Table** used. |
+| Setup | `TableSaved.v1` | A **Member** added a **Table**, renamed one, or moved it to another **Table type**. |
+| Setup | `TableArchived.v1` | A **Member** archived a **Table** with no running **Session**. |
+| Setup | `TablesReordered.v1` | A **Member** put the active **Tables** in a new order, the order the **Board** shows. |
+| Setup | `RateRulesChanged.v1` | A **Member** set a **Table type**'s weekly **Time windows** and rates, as a new **Rate rules** version. |
+| Setup | `SpecialDateSaved.v1` | A **Member** added or edited a **Special date** of a **Table type**, as a new **Rate rules** version. |
+| Setup | `SpecialDateRemoved.v1` | A **Member** removed a **Special date**, so the weekly windows price its date again. |
+| Setup | `PackageSaved.v1` | A **Member** added or edited a **Package**. A **Session** copies its terms when it starts. |
+| Setup | `PackageArchived.v1` | A **Member** archived a **Package**, so new **Sessions** can't start with it. |
+| Floor | `TableReserved.v1` | A **Member** set a **Table**'s Reserved flag, or changed its note. |
+| Floor | `TableReservationCleared.v1` | A **Table**'s Reserved flag was cleared, by hand or by a **Session** starting or moving onto it. |
+| Floor | `SessionStarted.v1` | A **Member** started an **Open session** or a **Package session** on a Free **Table**. |
+| Floor | `SessionMoved.v1` | A **Member** moved a running **Session** to a Free **Table**: one **Segment** ended and the next started. |
+| Floor | `SessionStopped.v1` | A **Member** stopped a **Session**, priced its table time, and freed the **Table**. |
+| Floor | `SessionTimesOverridden.v1` | A **Member** made an **Override** of a **Session**'s times, with a reason, and repriced it if it had stopped. |
+
 ### Handlers
 
 | Handler | Reacts to | Writes |
@@ -315,6 +350,7 @@ Integration tests run in Node with `vp test`, not inside workerd. Chosen in M1 w
 - **`VenueObject` Commands** run as Effect programs, the same code the real object runs, over `tests/support/sqlite-do.ts`. It is a `node:sqlite` database behind the part of the Durable Object storage API that `@effect/sql-sqlite-do` calls: `sql.exec` and `transaction`. It applies every file in `venue-migrations` from empty.
 - **D1** is `tests/support/sqlite-d1.ts`, a `node:sqlite` database behind the part of the D1 binding that `@effect/sql-d1` calls. It can make every batch fail, to test a D1 outage.
 - **The HTTP API** runs through `tests/support/app.ts`: the Worker's HTTP app with a stand-in `VenueObject` binding that gives each **Venue** id its own stand-in object over the same D1.
+- **The outbox** is checked by `tests/outbox.test.ts`. It runs every `VenueObject` method, taken from the class's type, so a new **Command** fails type checking until it has a case. For each one it compares every table of the object's SQLite before and after. A write that changes a state table must add an `events` row with `sent_at` null, and one that changes none must add no row. It runs each write a second time to check the same rule. A read must change nothing at all, not even `d1_behind`. Every row it writes must decode as a member of `VenueEvent`, and a sample of every member must decode from its stored row.
 - **The live Board** runs through the same app. Opening `/board/live` runs the Worker's checks, then the stand-in object's: it accepts a stand-in socket that records what it was sent and how it closed, where Cloudflare would answer 101. `hibernate()` drops the object's memory, and `statements` lists every SQL statement it ran, to check what a call read.
 
 Why not `@cloudflare/vitest-pool-workers`: version 0.23 needs Vitest 4, and Vite+ 1.9 ships Vitest 5. Alchemy also declares the Worker's bindings in code, so the pool would need them described a second time. The Node harness runs in `vp run ready` and CI with nothing else to start.

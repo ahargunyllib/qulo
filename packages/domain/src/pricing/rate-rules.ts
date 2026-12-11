@@ -31,8 +31,17 @@ export const MinuteOfDay = Schema.Int.check(
 
 export type MinuteOfDay = typeof MinuteOfDay.Type;
 
-const isRealDate = (date: string) =>
-  new Date(`${date}T00:00:00Z`).toISOString().startsWith(date);
+/**
+ * Whether the date exists. A month past 12 gives no date at all, and a day
+ * past the month's end rolls over into the next month.
+ */
+const isRealDate = (date: string) => {
+  const midnight = new Date(`${date}T00:00:00Z`);
+
+  return (
+    !Number.isNaN(midnight.getTime()) && midnight.toISOString().startsWith(date)
+  );
+};
 
 /** A calendar date in the Venue's time zone, such as `2026-12-25`. */
 export const LocalDate = Schema.String.check(
