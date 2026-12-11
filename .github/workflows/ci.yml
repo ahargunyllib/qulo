@@ -1,0 +1,28 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # The "Ready" job (format, lint, types, unused code, tests) lands with the app toolchain.
+
+  secret-scan:
+    name: Secret scan
+    runs-on: ${{ vars.RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: trufflesecurity/trufflehog@v3.100.1
+        with:
+          extra_args: --exclude-paths=.github/trufflehog-exclude-paths.txt

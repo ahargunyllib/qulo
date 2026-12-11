@@ -1,0 +1,7 @@
+# Paths that the TruffleHog secret scan skips. One regular expression per line.
+# Each pattern matches a file path relative to the repository root.
+# Add only generated files to this list.
+
+# The pnpm lockfile is generated. Its peer-dependency hashes look like keys and cause false
+# positives.
+(^|/)pnpm-lock\.yaml$
