@@ -3,8 +3,8 @@ import type { DatabaseSync } from "node:sqlite";
 /**
  * Makes a User a Member of a Venue with one of its Roles, by name: a row in
  * the VenueObject's `members` and one in D1's `memberships`, as an accepted
- * Invite will write them. Invites don't exist yet, so tests seed Members here
- * and never through a production endpoint.
+ * Invite writes them. A shortcut for tests that are about something else, or
+ * that need a Role an Invite can't give, such as a Role edited by hand.
  */
 export const seedMember = (input: {
   readonly venueObject: DatabaseSync;

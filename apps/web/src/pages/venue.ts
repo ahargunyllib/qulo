@@ -59,17 +59,31 @@ export const VenuePageNoDeps = Html.component({
                       : `Your Role: ${value.role.name}.`
                   )
               ),
-            // Only for a Member who can use it. The VenueObject checks again.
-            can(
-              actorOfMembership(value),
-              { _tag: "EditSettings" },
-              { demo: false }
-            ).allowed
-              ? h.a
-                  .class("button button-quiet")
-                  .attr("href", `/venues/${value.venue.id}/settings`)
-                  .children("Venue settings")
-              : null
+            // Only what the Member can use. The VenueObject checks again.
+            h.div
+              .class("venue-actions")
+              .children(
+                can(
+                  actorOfMembership(value),
+                  { _tag: "InviteMember", role: { permissions: new Set() } },
+                  { demo: false }
+                ).allowed
+                  ? h.a
+                      .class("button button-quiet")
+                      .attr("href", `/venues/${value.venue.id}/invites`)
+                      .children("Invites")
+                  : null,
+                can(
+                  actorOfMembership(value),
+                  { _tag: "EditSettings" },
+                  { demo: false }
+                ).allowed
+                  ? h.a
+                      .class("button button-quiet")
+                      .attr("href", `/venues/${value.venue.id}/settings`)
+                      .children("Venue settings")
+                  : null
+              )
           ),
           h.div
             .class("card empty-state")

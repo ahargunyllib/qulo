@@ -1,11 +1,18 @@
 import { D1Client } from "@effect/sql-d1";
-import type { VenueCreated, VenueCreatedV1, VenueEvent } from "@qulo/domain";
+import type {
+  InviteRevoked,
+  MemberInvited,
+  MemberJoined,
+  VenueCreated,
+  VenueCreatedV1,
+  VenueEvent,
+} from "@qulo/domain";
 import { ownerRoleId } from "@qulo/domain";
 import { Context, DateTime, Effect, Layer, Match } from "effect";
 import type { SqlError } from "effect/sql";
 
 /**
- * Writes a Venue's D1 rows (`venues`, `roles`, `memberships`) from the Events
+ * Writes a Venue's D1 rows (`venues`, `roles`, `memberships`, `invites`) from the Events
  * its VenueObject wrote (ADR 0007). Every write is safe to repeat.
  */
 export class D1Rows extends Context.Service<
@@ -28,6 +35,9 @@ export const hasD1Rows = Match.type<VenueEvent>().pipe(
     "VenueCreated.v2": () => true,
     // Settings live only in the VenueObject.
     "VenueSettingsChanged.v1": () => false,
+    "MemberInvited.v1": () => true,
+    "InviteRevoked.v1": () => true,
+    "MemberJoined.v1": () => true,
   })
 );
 
@@ -59,11 +69,43 @@ export const layer = Layer.effect(
          ON CONFLICT (venue_id, user_id) DO NOTHING`,
     ];
 
+    // An Invite is sent once, so its row only ever inserts. A repeat never
+    // undoes a later revoke or accept.
+    const memberInvited = ({ venueId, occurredAt, payload }: MemberInvited) => [
+      d1`INSERT INTO invites
+           (venue_id, id, email, role_id, token_hash, expires_at, created_at)
+         VALUES (${venueId}, ${payload.inviteId}, ${payload.email},
+                 ${payload.roleId}, ${payload.tokenHash},
+                 ${DateTime.formatIso(payload.expiresAt)},
+                 ${DateTime.formatIso(occurredAt)})
+         ON CONFLICT (venue_id, id) DO NOTHING`,
+    ];
+
+    // A repeat keeps the first time.
+    const inviteRevoked = ({ venueId, occurredAt, payload }: InviteRevoked) => [
+      d1`UPDATE invites
+         SET revoked_at = COALESCE(revoked_at, ${DateTime.formatIso(occurredAt)})
+         WHERE venue_id = ${venueId} AND id = ${payload.inviteId}`,
+    ];
+
+    // A repeat changes nothing, and never undoes a later change of Role.
+    const memberJoined = ({ venueId, occurredAt, payload }: MemberJoined) => [
+      d1`INSERT INTO memberships (venue_id, user_id, role_id)
+         VALUES (${venueId}, ${payload.userId}, ${payload.roleId})
+         ON CONFLICT (venue_id, user_id) DO NOTHING`,
+      d1`UPDATE invites
+         SET accepted_at = COALESCE(accepted_at, ${DateTime.formatIso(occurredAt)})
+         WHERE venue_id = ${venueId} AND id = ${payload.inviteId}`,
+    ];
+
     const statementsFor = Match.type<VenueEvent>().pipe(
       Match.discriminatorsExhaustive("type")({
         "VenueCreated.v1": venueCreated,
         "VenueCreated.v2": venueCreated,
         "VenueSettingsChanged.v1": () => [],
+        "MemberInvited.v1": memberInvited,
+        "InviteRevoked.v1": inviteRevoked,
+        "MemberJoined.v1": memberJoined,
       })
     );
 

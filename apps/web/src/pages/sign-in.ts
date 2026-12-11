@@ -97,7 +97,11 @@ const hasStatusText = (
  */
 export const SignInPageNoDeps = Html.component({
   name: "SignInPage",
-  props: Schema.Struct({ signInError: Schema.optional(Schema.String) }),
+  props: Schema.Struct({
+    signInError: Schema.optional(Schema.String),
+    /** A page to open after sign-in, such as the Invite the visitor opened. */
+    returnTo: Schema.optional(Schema.String),
+  }),
   model: Schema.Struct({
     email: Schema.String,
     status: Status,
@@ -136,10 +140,11 @@ export const SignInPageNoDeps = Html.component({
             ? $.evolve({ status: "checking", invalid: false })
             : $.evolve({ status: "sending", invalid: false }).run(
                 SendMagicLink.make({
-                  payload:
-                    token === null
-                      ? { email }
-                      : { email, turnstileToken: token },
+                  payload: {
+                    email,
+                    turnstileToken: token ?? undefined,
+                    returnTo: $.props.returnTo,
+                  },
                 }).pipe(
                   Command.match({
                     onSuccess: () => Message.Sent(),
@@ -193,11 +198,17 @@ export const SignInPageNoDeps = Html.component({
               .attr("novalidate", "")
               .on("submit", Message.PressedSend(), { preventDefault: true })
               .children(
-                h.p
-                  .class("muted")
-                  .children(
-                    "Sign in to run your billiard hall. There’s no password."
-                  ),
+                h.props.returnTo?.startsWith("/invite") === true
+                  ? h.p
+                      .class("notice")
+                      .children(
+                        "You’re invited to join a Venue. Sign in with the email address the Invite was sent to. There’s no password."
+                      )
+                  : h.p
+                      .class("muted")
+                      .children(
+                        "Sign in to run your billiard hall. There’s no password."
+                      ),
                 isSignInErrorCode(h.props.signInError)
                   ? h.p
                       .class("alert")
@@ -207,7 +218,13 @@ export const SignInPageNoDeps = Html.component({
                 h.a
                   .class("button button-quiet button-large")
                   // `external`: a full page load, so the Worker can redirect to Google.
-                  .attrs({ href: "/api/auth/google", rel: "external" })
+                  .attrs({
+                    href:
+                      h.props.returnTo === undefined
+                        ? "/api/auth/google"
+                        : `/api/auth/google?${new URLSearchParams({ returnTo: h.props.returnTo }).toString()}`,
+                    rel: "external",
+                  })
                   .children("Continue with Google"),
                 h.p.class("divider").children("or"),
                 h.div.class("field").children(

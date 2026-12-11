@@ -1,4 +1,4 @@
-import type { UserId } from "@qulo/domain";
+import type { Permission, UserId, VenueFacts } from "@qulo/domain";
 import {
   Membership,
   ownerRoleId,
@@ -31,6 +31,13 @@ export class Memberships extends Context.Service<
     }) => Effect.Effect<Option.Option<Membership>>;
     /** Whether the User is the Owner of any Venue. */
     readonly ownsAVenue: (userId: UserId) => Effect.Effect<boolean>;
+    /** The Permissions of one of the Venue's Roles. None for the Owner, who has no row. */
+    readonly rolePermissions: (input: {
+      readonly venueId: VenueId;
+      readonly roleId: RoleId;
+    }) => Effect.Effect<Option.Option<ReadonlySet<Permission>>>;
+    /** The facts about a Venue that `can()` checks. */
+    readonly venueFacts: (venueId: VenueId) => Effect.Effect<VenueFacts>;
   }
 >()("api/venue/Memberships") {}
 
@@ -104,7 +111,38 @@ export const layer = Layer.effect(
         sql`SELECT id FROM venues WHERE owner_id = ${userId} LIMIT 1`,
     });
 
+    const role = SqlSchema.findOneOption({
+      Request: Schema.Struct({ venueId: Schema.String, roleId: Schema.String }),
+      Result: Schema.Struct({ permissions: Schema.String }),
+      execute: (request) =>
+        sql`SELECT permissions FROM roles
+            WHERE venue_id = ${request.venueId} AND id = ${request.roleId}`,
+    });
+
+    const venue = SqlSchema.findOneOption({
+      Request: Schema.String,
+      Result: Schema.Struct({ demo: Schema.Number }),
+      execute: (venueId) => sql`SELECT demo FROM venues WHERE id = ${venueId}`,
+    });
+
     return Memberships.of({
+      rolePermissions: (input) =>
+        role(input).pipe(
+          Effect.map(
+            Option.map(
+              (row): ReadonlySet<Permission> =>
+                new Set(permissionsFromJson(row.permissions))
+            )
+          ),
+          Effect.orDie
+        ),
+      venueFacts: (venueId) =>
+        venue(venueId).pipe(
+          Effect.map((row): VenueFacts => ({
+            demo: Option.exists(row, (found) => found.demo === 1),
+          })),
+          Effect.orDie
+        ),
       ownsAVenue: (userId) =>
         owned(userId).pipe(
           Effect.map((rows) => rows.length > 0),

@@ -45,9 +45,13 @@ export class MagicLinkRejected extends Schema.TaggedError<MagicLinkRejected>()(
 export class MagicLinks extends Context.Service<
   MagicLinks,
   {
-    /** Emails a new Magic link to `email`. */
+    /**
+     * Emails a new Magic link to `email`. The link opens `returnTo`, a path
+     * in the app already checked by `returnToPath`, once it signs in.
+     */
     readonly send: (
-      email: Email
+      email: Email,
+      returnTo: string
     ) => Effect.Effect<void, MailNotSent | MagicLinkLimited>;
     /** Uses up a Magic link and returns its User, created if new. */
     readonly redeem: (
@@ -89,7 +93,7 @@ export const make = (options: MagicLinksOptions) =>
     >();
 
     return MagicLinks.of({
-      send: Effect.fn("MagicLinks.send")(function* (email) {
+      send: Effect.fn("MagicLinks.send")(function* (email, returnTo) {
         const now = yield* DateTime.now;
 
         const forEmail = yield* store.countMagicLinks({
@@ -122,6 +126,10 @@ export const make = (options: MagicLinksOptions) =>
 
         const link = new URL("/sign-in/link", options.appUrl);
         link.searchParams.set("token", Redacted.value(token));
+
+        if (returnTo !== "/") {
+          link.searchParams.set("returnTo", returnTo);
+        }
 
         return yield* mailer.send({ to: email, ...message(link.toString()) });
       }, Effect.provideContext(services)),

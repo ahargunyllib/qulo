@@ -10,6 +10,14 @@ import type {
 } from "../../src/venue/commands.ts";
 import * as Commands from "../../src/venue/commands.ts";
 import * as D1Rows from "../../src/venue/d1-rows.ts";
+import type {
+  AcceptInvite,
+  InviteMember,
+  ListInvites,
+  PreviewInvite,
+  RevokeInvite,
+} from "../../src/venue/invite-commands.ts";
+import * as Invites from "../../src/venue/invite-commands.ts";
 import type { makeDatabase } from "./sqlite-d1.ts";
 import { makeVenueStorage } from "./sqlite-do.ts";
 
@@ -62,6 +70,27 @@ export const makeVenueObject = (d1: ReturnType<typeof makeDatabase>) => {
     changeSettings: async (command: ChangeSettings) =>
       await runtime.runPromise(
         Commands.toSettingsOutcome(Commands.changeSettings(command))
+      ),
+    /** Each invite call answers its encoded outcome, as the real object does. */
+    inviteMember: async (command: InviteMember) =>
+      await runtime.runPromise(
+        Invites.InvitedOutcome.to(Invites.inviteMember(command))
+      ),
+    listInvites: async (request: ListInvites) =>
+      await runtime.runPromise(
+        Invites.PendingInvitesOutcome.to(Invites.listInvites(request))
+      ),
+    revokeInvite: async (command: RevokeInvite) =>
+      await runtime.runPromise(
+        Invites.RevokedOutcome.to(Invites.revokeInvite(command))
+      ),
+    previewInvite: async (request: PreviewInvite) =>
+      await runtime.runPromise(
+        Invites.PreviewOutcome.to(Invites.previewInvite(request))
+      ),
+    acceptInvite: async (command: AcceptInvite) =>
+      await runtime.runPromise(
+        Invites.JoinedOutcome.to(Invites.acceptInvite(command))
       ),
     /** What the real object's alarm runs. */
     alarm: async () => {

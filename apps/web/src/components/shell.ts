@@ -5,6 +5,8 @@ import { Html } from "effect/ui/html";
 
 import { SignOut } from "../api/auth.ts";
 import { HomePage } from "../pages/home.ts";
+import { InvitePage } from "../pages/invite.ts";
+import { VenueInvitesPage } from "../pages/venue-invites.ts";
 import { VenueSettingsPage } from "../pages/venue-settings.ts";
 import { VenuePage } from "../pages/venue.ts";
 import { AppRoute } from "../routes.ts";
@@ -18,7 +20,11 @@ export const ShellMessage = UiSchema.TaggedEnum({
 const Message = ShellMessage;
 
 /** The page for a signed-in route. */
-const pageFor = (h: Html.H<typeof ShellMessage.Type>, route: AppRoute) =>
+const pageFor = (
+  h: Html.H<typeof ShellMessage.Type>,
+  route: AppRoute,
+  user: User
+) =>
   Match.value(route).pipe(
     Match.tagsExhaustive({
       Venue: ({ params }) =>
@@ -31,6 +37,18 @@ const pageFor = (h: Html.H<typeof ShellMessage.Type>, route: AppRoute) =>
           key: params.venueId,
           props: { venueId: params.venueId },
         }),
+      VenueInvites: ({ params }) =>
+        VenueInvitesPage(h, {
+          key: params.venueId,
+          props: { venueId: params.venueId },
+        }),
+      Invite: ({ search }) =>
+        search.token === undefined
+          ? HomePage(h, {})
+          : InvitePage(h, {
+              key: search.token,
+              props: { token: search.token, user },
+            }),
       Home: () => HomePage(h, {}),
       MagicLink: () => HomePage(h, {}),
       NotFound: () => HomePage(h, {}),
@@ -82,7 +100,9 @@ export const ShellNoDeps = Html.component({
               "We couldn’t sign you out. Check your internet connection and try again."
             )
         : null,
-      h.main.class("shell-main").children(pageFor(h, h.props.route))
+      h.main
+        .class("shell-main")
+        .children(pageFor(h, h.props.route, h.props.user))
     ),
 });
 

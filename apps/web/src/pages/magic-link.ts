@@ -1,6 +1,6 @@
 import type { MagicLinkProblem } from "@qulo/api";
 import { MagicLinkProblem as Problem } from "@qulo/api";
-import { Schema } from "effect";
+import { Option, Schema } from "effect";
 import { Command, Component, Router, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
@@ -19,9 +19,22 @@ export const MagicLinkMessage = UiSchema.TaggedEnum({
 
 const Message = MagicLinkMessage;
 
-const goHome = AppNavigation.Home.replace({}).pipe(
-  Command.map(() => Message.Navigated())
-);
+/**
+ * Opens `returnTo` if it is a page of the app, such as an Invite, else the
+ * home page.
+ */
+const goOn = (returnTo: string | undefined) =>
+  Option.match(
+    Option.flatMap(Option.fromNullishOr(returnTo), (path) =>
+      path.startsWith("/") && !path.startsWith("//")
+        ? AppRoute.parse(path)
+        : Option.none()
+    ),
+    {
+      onNone: () => AppNavigation.Home.replace({}),
+      onSome: (route) => Router.replace(AppRoute, route),
+    }
+  ).pipe(Command.map(() => Message.Navigated()));
 
 const problemText: Record<MagicLinkProblem, string> = {
   expired: "This link has expired. A sign-in link works for 15 minutes.",
@@ -36,7 +49,10 @@ const problemText: Record<MagicLinkProblem, string> = {
  */
 export const MagicLinkPageNoDeps = Html.component({
   name: "MagicLinkPage",
-  props: Schema.Struct({ token: Schema.optional(Schema.String) }),
+  props: Schema.Struct({
+    token: Schema.optional(Schema.String),
+    returnTo: Schema.optional(Schema.String),
+  }),
   model: Schema.Struct({
     state: Schema.Literals(["ready", "signing-in", "rejected", "failed"]),
     problem: Schema.NullOr(Problem),
@@ -63,7 +79,7 @@ export const MagicLinkPageNoDeps = Html.component({
             )
           ),
     // Signed in: the app shows the Home page from the refreshed GetMe query.
-    Redeemed: ($) => $.run(goHome),
+    Redeemed: ($) => $.run(goOn($.props.returnTo)),
     Rejected: ($, { problem }) => $.evolve({ state: "rejected", problem }),
     Failed: ($) => $.evolve({ state: "failed" }),
     Navigated: ($) => $.model,

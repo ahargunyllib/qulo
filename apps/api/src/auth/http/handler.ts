@@ -46,7 +46,7 @@ export const layer = HttpApiBuilder.group(
             turnstileToken: payload.turnstileToken,
             headers: request.headers,
           });
-          yield* magicLinks.send(payload.email);
+          yield* magicLinks.send(payload.email, returnToPath(payload.returnTo));
         },
         // Every answer is the same whether or not the email has an account.
         (effect) =>

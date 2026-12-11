@@ -20,6 +20,23 @@ import {
   VenueAlarm,
 } from "./commands.ts";
 import * as D1Rows from "./d1-rows.ts";
+import {
+  AcceptInvite,
+  acceptInvite,
+  InvitedOutcome,
+  InviteMember,
+  inviteMember,
+  JoinedOutcome,
+  ListInvites,
+  listInvites,
+  PendingInvitesOutcome,
+  PreviewInvite,
+  previewInvite,
+  PreviewOutcome,
+  RevokedOutcome,
+  RevokeInvite,
+  revokeInvite,
+} from "./invite-commands.ts";
 
 const columnNames = {
   transformQueryNames: Str.camelToSnake,
@@ -30,6 +47,11 @@ const decodeCreateVenue = Schema.decodeUnknownEffect(CreateVenue);
 const decodeReadSettings = Schema.decodeUnknownEffect(ReadSettings);
 const decodeChangeSettings = Schema.decodeUnknownEffect(ChangeSettings);
 const encodeVenue = Schema.encodeEffect(Venue);
+const decodeInviteMember = Schema.decodeUnknownEffect(InviteMember);
+const decodeListInvites = Schema.decodeUnknownEffect(ListInvites);
+const decodeRevokeInvite = Schema.decodeUnknownEffect(RevokeInvite);
+const decodePreviewInvite = Schema.decodeUnknownEffect(PreviewInvite);
+const decodeAcceptInvite = Schema.decodeUnknownEffect(AcceptInvite);
 
 /**
  * One per Venue, named by the Venue's id. It handles every Command for its
@@ -96,6 +118,42 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
             Effect.orDie,
             Effect.flatMap(changeSettings),
             toSettingsOutcome,
+            Effect.provide(services)
+          ),
+        /** Each invite call answers an encoded outcome: its value, or why it was refused. */
+        inviteMember: (command: typeof InviteMember.Encoded) =>
+          decodeInviteMember(command).pipe(
+            Effect.orDie,
+            Effect.flatMap(inviteMember),
+            InvitedOutcome.to,
+            Effect.provide(services)
+          ),
+        listInvites: (request: typeof ListInvites.Encoded) =>
+          decodeListInvites(request).pipe(
+            Effect.orDie,
+            Effect.flatMap(listInvites),
+            PendingInvitesOutcome.to,
+            Effect.provide(services)
+          ),
+        revokeInvite: (command: typeof RevokeInvite.Encoded) =>
+          decodeRevokeInvite(command).pipe(
+            Effect.orDie,
+            Effect.flatMap(revokeInvite),
+            RevokedOutcome.to,
+            Effect.provide(services)
+          ),
+        previewInvite: (request: typeof PreviewInvite.Encoded) =>
+          decodePreviewInvite(request).pipe(
+            Effect.orDie,
+            Effect.flatMap(previewInvite),
+            PreviewOutcome.to,
+            Effect.provide(services)
+          ),
+        acceptInvite: (command: typeof AcceptInvite.Encoded) =>
+          decodeAcceptInvite(command).pipe(
+            Effect.orDie,
+            Effect.flatMap(acceptInvite),
+            JoinedOutcome.to,
             Effect.provide(services)
           ),
         alarm: () =>

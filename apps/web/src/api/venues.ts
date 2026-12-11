@@ -65,3 +65,42 @@ export class ChangeVenueSettings extends UiHttpApi.CommandService<ChangeVenueSet
     invalidates: () => [GetVenueSettings],
   }
 ) {}
+
+/**
+ * The pending Invites and the Roles the Member may invite with. Fails with
+ * `VenueNotFound` or `NotAllowed`.
+ */
+export class ListInvites extends UiHttpApi.QueryService<ListInvites>()(
+  "web/api/ListInvites",
+  {
+    api: Api,
+    client: ApiClient,
+    group: "venues",
+    endpoint: "listInvites",
+    staleTime: "1 minute",
+  }
+) {}
+
+/** Invites an email with a Role. Answers with the Invite and its link. */
+export class SendInvite extends UiHttpApi.CommandService<SendInvite>()(
+  "web/api/SendInvite",
+  {
+    api: Api,
+    client: ApiClient,
+    group: "venues",
+    endpoint: "invite",
+    invalidates: () => [ListInvites],
+  }
+) {}
+
+/** Revokes a pending Invite. */
+export class RevokeInvite extends UiHttpApi.CommandService<RevokeInvite>()(
+  "web/api/RevokeInvite",
+  {
+    api: Api,
+    client: ApiClient,
+    group: "venues",
+    endpoint: "revokeInvite",
+    invalidates: () => [ListInvites],
+  }
+) {}

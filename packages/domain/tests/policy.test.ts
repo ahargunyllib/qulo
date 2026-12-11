@@ -210,6 +210,44 @@ const table: Table = {
     ),
   ],
   RevokeInvite: simple({ _tag: "RevokeInvite" }, "invite-members"),
+  AcceptInvite: [
+    row(
+      "a signed-in User with the invited email",
+      user,
+      { _tag: "AcceptInvite", emailMatches: true },
+      "allowed"
+    ),
+    row(
+      "a signed-in User with another email",
+      user,
+      { _tag: "AcceptInvite", emailMatches: false },
+      "wrong-email"
+    ),
+    row(
+      "a Member with the invited email",
+      member("start-sessions"),
+      { _tag: "AcceptInvite", emailMatches: true },
+      "already-member"
+    ),
+    row(
+      "a Member whose Role holds nothing",
+      nobody,
+      { _tag: "AcceptInvite", emailMatches: true },
+      "already-member"
+    ),
+    row(
+      "the Owner, with the invited email",
+      owner,
+      { _tag: "AcceptInvite", emailMatches: true },
+      "already-member"
+    ),
+    row(
+      "a Member with another email",
+      member("invite-members"),
+      { _tag: "AcceptInvite", emailMatches: false },
+      "wrong-email"
+    ),
+  ],
   ChangeMemberRole: [
     row(
       "the Owner",
@@ -343,8 +381,14 @@ const table: Table = {
   ],
 };
 
-/** Actions for a Venue that doesn't exist yet, so nobody is its Member. */
-const forUsers: ReadonlySet<ActionTag> = new Set(["CreateVenue"]);
+/**
+ * Actions for a User who isn't a Member yet: creating a Venue, which doesn't
+ * exist yet, and accepting an Invite.
+ */
+const forUsers: ReadonlySet<ActionTag> = new Set([
+  "CreateVenue",
+  "AcceptInvite",
+]);
 
 const outcome = (decision: Decision): Expected =>
   decision.allowed ? "allowed" : decision.reason;

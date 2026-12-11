@@ -1,13 +1,19 @@
 import {
+  EmailInput,
+  Invite,
+  InviteId,
+  InviteProblem,
+  InviteRole,
   Membership,
   Permission,
+  RoleId,
   VenueId,
   VenueNameInput,
   VenueSettings,
 } from "@qulo/domain";
 import { Schema } from "effect";
 import { HttpStatus } from "effect/http";
-import { HttpApi, HttpApiMiddleware } from "effect/http-api";
+import { HttpApi, HttpApiMiddleware, HttpApiSchema } from "effect/http-api";
 import * as HttpApiEndpoint from "effect/http-api/HttpApiEndpoint";
 import * as HttpApiGroup from "effect/http-api/HttpApiGroup";
 
@@ -43,6 +49,61 @@ export class NotAllowed extends Schema.TaggedError<NotAllowed>()(
   },
   { httpApiStatus: HttpStatus.fromLiteral("Forbidden") }
 ) {}
+
+/** The Venue has no Role with this id. The Owner Role is handed over, never offered. */
+export class RoleNotFound extends Schema.TaggedError<RoleNotFound>()(
+  "RoleNotFound",
+  {},
+  { httpApiStatus: HttpStatus.fromLiteral("NotFound") }
+) {}
+
+/**
+ * The email can't be invited: it already has a pending Invite, or it belongs
+ * to a Member of the Venue.
+ */
+export class InviteConflict extends Schema.TaggedError<InviteConflict>()(
+  "InviteConflict",
+  { reason: Schema.Literals(["already-invited", "already-a-member"]) },
+  { httpApiStatus: HttpStatus.fromLiteral("Conflict") }
+) {}
+
+/** The Invite expired, was revoked or accepted, or no Invite matches. */
+export class InviteInvalid extends Schema.TaggedError<InviteInvalid>()(
+  "InviteInvalid",
+  { problem: InviteProblem },
+  { httpApiStatus: HttpStatus.fromLiteral("BadRequest") }
+) {}
+
+/**
+ * What happened to the invite email. `not-set-up`: no email provider is set
+ * up. `limited`: today's invite emails ran out. Either way, the link works.
+ */
+export const InviteEmail = Schema.Literals([
+  "sent",
+  "not-set-up",
+  "limited",
+  "failed",
+]);
+
+export type InviteEmail = typeof InviteEmail.Type;
+
+/** A new Invite, its link to copy, and what happened to its email. */
+export const SentInvite = Schema.Struct({
+  invite: Invite,
+  /** The only copy of the link: Qulo stores just a hash of its token. */
+  link: Schema.String,
+  email: InviteEmail,
+});
+
+/**
+ * The pending Invites, the Roles the Member may invite people with, and the
+ * Venue's time zone, to show when each Invite expires.
+ */
+export const PendingInvites = Schema.Struct({
+  invites: Schema.Array(Invite),
+  roles: Schema.Array(InviteRole),
+  timeZone: Schema.TimeZoneNamedFromString,
+});
 
 /** One value a request can't take: where it is, and why. */
 export const RequestIssue = Schema.Struct({
@@ -112,6 +173,31 @@ export class VenuesApiGroup extends HttpApiGroup.make("venues")
       payload: VenueSettings,
       success: VenueSettings,
       error: [VenueNotFound, NotAllowed],
+    })
+  )
+  .add(
+    // The pending Invites, for a Member who can invite.
+    HttpApiEndpoint.get("listInvites", "/:venueId/invites", {
+      params: { venueId: VenueId },
+      success: PendingInvites,
+      error: [VenueNotFound, NotAllowed],
+    })
+  )
+  .add(
+    // Invites an email with one of the Venue's Roles, and emails the link.
+    HttpApiEndpoint.post("invite", "/:venueId/invites", {
+      params: { venueId: VenueId },
+      payload: Schema.Struct({ email: EmailInput, roleId: RoleId }),
+      success: SentInvite,
+      error: [VenueNotFound, NotAllowed, RoleNotFound, InviteConflict],
+    })
+  )
+  .add(
+    // Revokes a pending Invite, so its link stops working.
+    HttpApiEndpoint.delete("revokeInvite", "/:venueId/invites/:inviteId", {
+      params: { venueId: VenueId, inviteId: InviteId },
+      success: HttpApiSchema.NoContent,
+      error: [VenueNotFound, NotAllowed, InviteInvalid],
     })
   )
   // Report every invalid value, not only the first.
