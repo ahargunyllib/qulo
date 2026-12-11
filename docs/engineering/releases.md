@@ -57,5 +57,8 @@ Production values live in the GitHub environment `production`, which only `main`
 | --- | --- | --- |
 | `CLOUDFLARE_API_TOKEN` | secret | Lets Alchemy deploy the Worker, D1, the Durable Object class and the queues |
 | `CLOUDFLARE_ACCOUNT_ID` | variable | The Cloudflare account to deploy to |
+| `RESEND_API_KEY` | secret, optional | Sends **Magic link** emails through Resend from a verified `qulo.ahargunyllib.dev` domain. Without it, "send magic link" answers that email sign-in is unavailable. |
+
+The Worker reads these when it deploys and has defaults, so they need no GitHub value: `APP_URL` (`https://qulo.ahargunyllib.dev`, the origin that **Magic links** point to) and `MAIL_FROM` (`Qulo <sign-in@qulo.ahargunyllib.dev>`).
 
 Adding a required name is a breaking change for the deploy: put `!` in the pull request title and set the value before merging.

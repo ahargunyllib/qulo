@@ -1,35 +1,78 @@
-import { Schema } from "effect";
-import { Head } from "effect/ui";
+import { Option, Schema } from "effect";
+import { AsyncResult } from "effect/reactivity";
+import { Component, Head, Router, UiSchema } from "effect/ui";
 import { Html, HtmlHead } from "effect/ui/html";
 
-/**
- * The placeholder page until M5 builds the landing page. It says what Qulo
- * is and where to follow along.
- */
-export const App = Html.component({
-  name: "App",
-  model: Schema.Struct({}),
-  message: Schema.Never,
-}).make({
-  init: () => ({}),
-  update: ($) => $.model,
-  head: () => [Head.title("Qulo"), HtmlHead.lang("en")],
-  view: (h) =>
-    h.main
-      .class("placeholder")
-      .children(
-        h.h1.class("wordmark").children("Qulo"),
-        h.p
-          .class("lede")
-          .children(
-            "Run your billiard hall from a tablet: tables, food and drinks, checkout and reports."
-          ),
-        h.p
-          .class("status")
-          .children("Qulo is being built. Nothing to try yet."),
-        h.a
-          .class("link")
-          .attr("href", "https://github.com/ahargunyllib/qulo")
-          .children("Follow along on GitHub")
-      ),
+import { ApiClient } from "./api/api-client.ts";
+import { GetMe } from "./api/auth.ts";
+import { Shell } from "./components/shell.ts";
+import { MagicLinkPage } from "./pages/magic-link.ts";
+import { SignInPage } from "./pages/sign-in.ts";
+import { AppRoute } from "./routes.ts";
+
+type MeResult = AsyncResult.AsyncResult<unknown, { readonly _tag: string }>;
+
+const isSignedOut = (me: MeResult) =>
+  Option.exists(
+    AsyncResult.error(me),
+    (failure) => failure._tag === "Unauthorized"
+  );
+
+export const AppMessage = UiSchema.TaggedEnum({
+  ChangedRoute: { route: AppRoute },
 });
+
+/**
+ * The root: it holds the route and chooses the sign-in page or the signed-in
+ * Shell from the `GetMe` query. A Magic link page shows either way.
+ */
+export const AppNoDeps = Html.component({
+  name: "App",
+  props: Schema.Struct({ route: AppRoute }),
+  model: Schema.Struct({ route: AppRoute }),
+  message: AppMessage,
+  queries: { me: { query: GetMe, args: () => ({}) } },
+}).make({
+  init: ($) => ({ route: $.props.route }),
+  update: {
+    ChangedRoute: (_, { route }) => ({ route }),
+  },
+  subscriptions: ({ model }) => [
+    Router.subscription(AppRoute, model.route, (route) =>
+      AppMessage.ChangedRoute({ route })
+    ),
+  ],
+  head: ($) => [
+    Head.title(isSignedOut($.queries.me) ? "Sign in · Qulo" : "Qulo"),
+    HtmlHead.lang("en"),
+  ],
+  view: (h, { route }) =>
+    route._tag === "MagicLink"
+      ? MagicLinkPage(h, { props: { token: route.search.token } })
+      : AsyncResult.match(h.queries.me, {
+          onInitial: () => h.p.class("loading").children("Loading…"),
+          onFailure: (failure) =>
+            isSignedOut(failure)
+              ? SignInPage(h, {})
+              : h.main
+                  .class("sign-in")
+                  .children(
+                    h.div
+                      .class("card sign-in-card")
+                      .children(
+                        h.p
+                          .class("alert")
+                          .attr("role", "alert")
+                          .children(
+                            "Qulo couldn’t reach its server. Check your internet connection and reload the page."
+                          )
+                      )
+                  ),
+          onSuccess: ({ value }) => Shell(h, { props: { user: value.user } }),
+        }),
+});
+
+export const App = AppNoDeps.pipe(
+  Component.provide(GetMe.layer),
+  Component.provide(ApiClient.layer)
+);
