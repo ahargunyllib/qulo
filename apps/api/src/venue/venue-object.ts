@@ -116,8 +116,13 @@ import {
   MovedSessionOutcome,
   MoveSession,
   moveSession,
+  OverrideSessionTimes,
+  overrideSessionTimes,
   ReadBoard,
   readBoard,
+  ReadSessionTimes,
+  readSessionTimes,
+  SessionTimesOutcome,
   StartedSessionOutcome,
   StartSession,
   startSession,
@@ -186,8 +191,12 @@ const decodeReadBoard = Schema.decodeUnknownEffect(ReadBoard);
 const decodeStartSession = Schema.decodeUnknownEffect(StartSession);
 const decodeMoveSession = Schema.decodeUnknownEffect(MoveSession);
 const decodeStopSession = Schema.decodeUnknownEffect(StopSession);
+const decodeReadSessionTimes = Schema.decodeUnknownEffect(ReadSessionTimes);
 const decodeReserveTable = Schema.decodeUnknownEffect(ReserveTable);
 const decodeClearReservation = Schema.decodeUnknownEffect(ClearReservation);
+
+const decodeOverrideSessionTimes =
+  Schema.decodeUnknownEffect(OverrideSessionTimes);
 
 declare global {
   /** workerd's pair for a WebSocket auto-response: a global with no import. */
@@ -630,6 +639,22 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
             Effect.orDie,
             Effect.flatMap(stopSession),
             StoppedSessionOutcome.to,
+            afterCall,
+            Effect.provide(services)
+          ),
+        readSessionTimes: (request: typeof ReadSessionTimes.Encoded) =>
+          decodeReadSessionTimes(request).pipe(
+            Effect.orDie,
+            Effect.flatMap(readSessionTimes),
+            SessionTimesOutcome.to,
+            afterCall,
+            Effect.provide(services)
+          ),
+        overrideSessionTimes: (command: typeof OverrideSessionTimes.Encoded) =>
+          decodeOverrideSessionTimes(command).pipe(
+            Effect.orDie,
+            Effect.flatMap(overrideSessionTimes),
+            SessionTimesOutcome.to,
             afterCall,
             Effect.provide(services)
           ),

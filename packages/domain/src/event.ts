@@ -15,6 +15,7 @@ import {
 import { PricingSettings } from "./pricing/settings.ts";
 import { RateRulesVersion, SpecialDateId, SpecialDateName } from "./rates.ts";
 import { ReservationNote } from "./reservation.ts";
+import { OverriddenTime, OverrideReason } from "./session-times.ts";
 import { SegmentId, SessionId, SessionKind } from "./session.ts";
 import { TableId, TableName, TableTypeName } from "./table.ts";
 import { Email, Timestamp, UserId } from "./user.ts";
@@ -455,6 +456,33 @@ export const SessionMoved = makeEvent("SessionMoved.v1", {
 
 export type SessionMoved = typeof SessionMoved.Type;
 
+/**
+ * A Member made an Override of a Session's times, at `occurredAt` by the
+ * server clock, with a `reason`. Each change names a time by its Segment and
+ * edge, with the time in force before (`previous`) and the new one (`at`). A
+ * move is the start of the Segment after it, so it moves the end of the
+ * Segment before it too. The recorded times never change: pricing and the
+ * Board use the effective ones. `repriced` is the table time of a stopped
+ * Session priced again with the effective times, each Segment by its Rate
+ * rules version and `settings`, the Venue's pricing settings at this
+ * Override. Empty while the Session runs.
+ */
+export const SessionTimesOverridden = makeEvent("SessionTimesOverridden.v1", {
+  sessionId: SessionId,
+  reason: OverrideReason,
+  changes: Schema.NonEmptyArray(OverriddenTime),
+  repriced: Schema.OptionFromNullOr(
+    Schema.Struct({
+      minutes: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+      billedMinutes: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+      tableTime: Rupiah,
+      settings: PricingSettings,
+    })
+  ),
+});
+
+export type SessionTimesOverridden = typeof SessionTimesOverridden.Type;
+
 /** Every Event a Venue writes. */
 export const VenueEvent = Schema.Union([
   VenueCreatedV1,
@@ -484,6 +512,7 @@ export const VenueEvent = Schema.Union([
   TableReserved,
   TableReservationCleared,
   SessionMoved,
+  SessionTimesOverridden,
 ]);
 
 export type VenueEvent = typeof VenueEvent.Type;

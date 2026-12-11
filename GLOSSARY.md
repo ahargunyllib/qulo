@@ -86,7 +86,7 @@ Use these words in code, events, the UI and docs. When a word under _Avoid_ show
 
 **Tip**: Money paid above a **Bill** that the customer leaves for the **Venue** instead of taking change. _Avoid_: Gratuity, overpayment (that is either change or a **Tip**)
 
-**Override**: A change, with a reason, to something Qulo recorded or worked out, such as a **Session**'s start time or a **Line**'s amount. Only a **Member** whose **Role** has the matching **Permission** can make one. _Avoid_: Manual edit, adjustment, hack
+**Override**: A change, with a reason, to something Qulo recorded or worked out, such as a **Session**'s start time or a **Line**'s amount. Only a **Member** whose **Role** has the matching **Permission** can make one. The recorded value stays: the one in force after an **Override** is the effective one, such as a **Session**'s effective start. _Avoid_: Manual edit, adjustment, hack
 
 **Correction**: A change to a paid **Bill**, added as new **Lines** with a reason. The **Lines** that were paid never change. _Avoid_: Amendment, revision, edit
 

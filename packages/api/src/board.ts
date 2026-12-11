@@ -8,10 +8,15 @@ import {
   priceTableTime,
   RateRules,
   RateRulesVersion,
+  OverrideReason,
+  OverrideReasonInput,
+  OverriddenTime,
   Rupiah,
   SegmentId,
   SessionId,
   SessionKind,
+  SessionTimeChange,
+  SessionTimesProblem,
   TableId,
   TableName,
   TableStatus,
@@ -19,6 +24,7 @@ import {
   TableTypeId,
   TableTypeName,
   Timestamp,
+  UserId,
   VenueId,
 } from "@qulo/domain";
 import type { DateTime } from "effect";
@@ -97,6 +103,22 @@ export class SessionNotRunning extends Schema.TaggedError<SessionNotRunning>()(
 ) {}
 
 /**
+ * The Override of a Session's times was refused, so nothing changed: the
+ * times would fall out of order, in the future, or too far from the ones
+ * recorded. `segmentId` is the Segment it is about, and `message` says it in
+ * plain words.
+ */
+export class SessionTimesRefused extends Schema.TaggedError<SessionTimesRefused>()(
+  "SessionTimesRefused",
+  {
+    problem: SessionTimesProblem,
+    segmentId: Schema.OptionFromNullOr(SegmentId),
+    message: Schema.String,
+  },
+  { httpApiStatus: HttpStatus.fromLiteral("UnprocessableEntity") }
+) {}
+
+/**
  * An active Table type on the Board. Without Rate rules, no Session can
  * start on its Tables.
  */
@@ -158,6 +180,8 @@ export const RunningSession = Schema.Struct({
   package: Schema.OptionFromNullOr(RunningPackage),
   pricedAs: SessionKind,
   segments: Schema.Array(RunningSegment),
+  /** Whether an Override changed any of its times. `startedAt` is the effective start. */
+  timesOverridden: Schema.Boolean,
 });
 
 export type RunningSession = typeof RunningSession.Type;
@@ -185,6 +209,11 @@ export const AwaitingPayment = Schema.Struct({
   stoppedAt: Timestamp,
   minutes: Schema.Int,
   tableTime: Rupiah,
+  /**
+   * Whether an Override changed any of its times. The times, minutes and
+   * table time are the effective ones, priced again after the Override.
+   */
+  timesOverridden: Schema.Boolean,
 });
 
 export type AwaitingPayment = typeof AwaitingPayment.Type;
@@ -346,6 +375,67 @@ export const StoppedSession = Schema.Struct({
 export type StoppedSession = typeof StoppedSession.Type;
 
 /**
+ * One Segment's times: as Qulo recorded them, from the server clock, and
+ * as they are in force, after any Override. The end is empty while the
+ * Segment runs. A Segment's end before the last is the next one's start.
+ */
+export const SegmentTimes = Schema.Struct({
+  segmentId: SegmentId,
+  tableName: TableName,
+  recordedStartedAt: Timestamp,
+  recordedEndedAt: Schema.OptionFromNullOr(Timestamp),
+  startedAt: Timestamp,
+  endedAt: Schema.OptionFromNullOr(Timestamp),
+});
+
+export type SegmentTimes = typeof SegmentTimes.Type;
+
+/**
+ * One Override of a Session's times: when it was made, by the server clock,
+ * who made it (`actorName` is empty for an account that was deleted), why,
+ * and each time it changed.
+ */
+export const TimesOverride = Schema.Struct({
+  overriddenAt: Timestamp,
+  actorId: UserId,
+  actorName: Schema.OptionFromNullOr(Schema.String),
+  reason: OverrideReason,
+  changes: Schema.Array(OverriddenTime),
+});
+
+export type TimesOverride = typeof TimesOverride.Type;
+
+/**
+ * A Session's times and their history: each Segment's recorded and
+ * effective times, and every Override, oldest first. A stopped Session also
+ * carries its table time, priced with the effective times.
+ */
+export const SessionTimes = Schema.Struct({
+  sessionId: SessionId,
+  running: Schema.Boolean,
+  segments: Schema.Array(SegmentTimes),
+  overrides: Schema.Array(TimesOverride),
+  tableTime: Schema.OptionFromNullOr(
+    Schema.Struct({
+      minutes: Schema.Int,
+      billedMinutes: Schema.Int,
+      tableTime: Rupiah,
+    })
+  ),
+});
+
+export type SessionTimes = typeof SessionTimes.Type;
+
+/**
+ * What a Member sends to fix a Session's times: each time to change, by its
+ * Segment and edge, and why. The reason is trimmed, and required.
+ */
+export const OverrideSessionTimesInput = Schema.Struct({
+  changes: Schema.NonEmptyArray(SessionTimeChange),
+  reason: OverrideReasonInput,
+});
+
+/**
  * What a Member sends to start a Session: an Open session, or a Package
  * session with one of the active Packages of the Table's Table type.
  */
@@ -409,6 +499,33 @@ export class BoardApiGroup extends HttpApiGroup.make("board")
       success: StoppedSession,
       error: [VenueNotFound, NotAllowed, SessionNotFound, SessionNotRunning],
     })
+  )
+  .add(
+    // A Session's recorded and effective times, and every Override of them.
+    // Any Member may see them, as they may see the Board.
+    HttpApiEndpoint.get("sessionTimes", "/:venueId/sessions/:sessionId/times", {
+      params: { venueId: VenueId, sessionId: SessionId },
+      success: SessionTimes,
+      error: [VenueNotFound, NotAllowed, SessionNotFound],
+    })
+  )
+  .add(
+    // An Override of a running or unpaid Session's times, with a reason.
+    HttpApiEndpoint.post(
+      "overrideSessionTimes",
+      "/:venueId/sessions/:sessionId/times",
+      {
+        params: { venueId: VenueId, sessionId: SessionId },
+        payload: OverrideSessionTimesInput,
+        success: SessionTimes,
+        error: [
+          VenueNotFound,
+          NotAllowed,
+          SessionNotFound,
+          SessionTimesRefused,
+        ],
+      }
+    )
   )
   // Report every invalid value, not only the first.
   .annotate(HttpApi.PayloadParseOptions, { errors: "all" })

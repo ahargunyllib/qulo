@@ -1,6 +1,7 @@
 import type {
   Board,
   MovedSession,
+  SessionTimes,
   StartedSession,
   StoppedSession,
 } from "@qulo/api";
@@ -14,6 +15,7 @@ import {
   PackageStaysOnTableType,
   SessionNotFound,
   SessionNotRunning,
+  SessionTimesRefused,
   TableAlreadyPlaying,
   TableNotFound,
   VenueNotFound,
@@ -24,6 +26,8 @@ import {
   can,
   CorrelationId,
   moveSession,
+  overrideSessionTimes,
+  sessionTimesProblemText,
   startSession,
   stopSession,
   viewBoard,
@@ -41,10 +45,13 @@ import type {
   PackageForOtherTableType,
   PackageMoveRefused,
   SessionRejected,
+  TimesRefused,
 } from "./session-commands.ts";
 import {
   MoveSession,
+  OverrideSessionTimes,
   ReadBoard,
+  ReadSessionTimes,
   StartSession,
   StopSession,
 } from "./session-commands.ts";
@@ -55,7 +62,8 @@ type Refusal =
   | SessionRejected
   | NoRateRulesYet
   | PackageForOtherTableType
-  | PackageMoveRefused;
+  | PackageMoveRefused
+  | TimesRefused;
 
 /**
  * Sends Board reads and Session Commands to a Venue's VenueObject. The
@@ -74,6 +82,12 @@ export class SessionCommands extends Context.Service<
     readonly stopSession: (
       command: StopSession
     ) => Effect.Effect<StoppedSession, Refusal>;
+    readonly readSessionTimes: (
+      request: ReadSessionTimes
+    ) => Effect.Effect<SessionTimes, Refusal>;
+    readonly overrideSessionTimes: (
+      command: OverrideSessionTimes
+    ) => Effect.Effect<SessionTimes, Refusal>;
   }
 >()("api/venue/SessionCommands") {}
 
@@ -164,6 +178,15 @@ const stopRefused = (rejected: SessionRejected) => {
   }
 };
 
+/**
+ * Why the VenueObject refused to read or fix a Session's times, as the API
+ * answers it. Only the Session can be missing.
+ */
+const timesRefused = (rejected: SessionRejected) =>
+  rejected.problem === "session-not-found"
+    ? Effect.fail(new SessionNotFound())
+    : Effect.die(rejected);
+
 const handlers = HttpApiBuilder.group(
   Api,
   "board",
@@ -184,6 +207,7 @@ const handlers = HttpApiBuilder.group(
         | typeof startSession
         | typeof moveSession
         | typeof stopSession
+        | ReturnType<typeof overrideSessionTimes>
     ) {
       const { user } = yield* CurrentUser;
       const found = yield* memberships.find({ userId: user.id, venueId });
@@ -206,7 +230,11 @@ const handlers = HttpApiBuilder.group(
     /** The Venue and actor, with a new correlation id for a Command. */
     const command = Effect.fn("api.board.command")(function* (
       venueId: VenueId,
-      action: typeof startSession | typeof moveSession | typeof stopSession
+      action:
+        | typeof startSession
+        | typeof moveSession
+        | typeof stopSession
+        | ReturnType<typeof overrideSessionTimes>
     ) {
       const who = yield* member(venueId, action);
       const correlationId = CorrelationId.make(yield* random.uuidV4());
@@ -214,6 +242,40 @@ const handlers = HttpApiBuilder.group(
       yield* Effect.annotateLogsScoped({ correlation_id: correlationId });
 
       return { ...who, correlationId };
+    });
+
+    /** Reading or fixing times refuses only these. */
+    const timesCatches = {
+      CommandRefused: notAllowed,
+      VenueGone: venueGone,
+      SessionRejected: timesRefused,
+      NoRateRulesYet: Effect.die,
+      PackageForOtherTableType: Effect.die,
+      PackageMoveRefused: Effect.die,
+      TimesRefused: Effect.die,
+    } as const;
+
+    /**
+     * Names who made each Override, from D1: their name, or their email
+     * without one. A deleted account has neither.
+     */
+    const withNames = Effect.fn("api.board.withNames")(function* (
+      times: SessionTimes
+    ) {
+      const people = yield* memberships.people([
+        ...new Set(times.overrides.map((override) => override.actorId)),
+      ]);
+
+      return {
+        ...times,
+        overrides: times.overrides.map((override) => ({
+          ...override,
+          actorName: Option.map(
+            Option.fromUndefinedOr(people.get(override.actorId)),
+            (person) => Option.getOrElse(person.name, () => person.email)
+          ),
+        })),
+      };
     });
 
     return group.handleAll({
@@ -229,6 +291,7 @@ const handlers = HttpApiBuilder.group(
             NoRateRulesYet: Effect.die,
             PackageForOtherTableType: Effect.die,
             PackageMoveRefused: Effect.die,
+            TimesRefused: Effect.die,
           })
         );
       }, Effect.scoped),
@@ -261,6 +324,7 @@ const handlers = HttpApiBuilder.group(
                 ),
               // Starting moves nothing.
               PackageMoveRefused: Effect.die,
+              TimesRefused: Effect.die,
             })
           );
       }, Effect.scoped),
@@ -293,6 +357,7 @@ const handlers = HttpApiBuilder.group(
                 ),
               // Moving never picks a Package.
               PackageForOtherTableType: Effect.die,
+              TimesRefused: Effect.die,
             })
           );
       }, Effect.scoped),
@@ -313,9 +378,54 @@ const handlers = HttpApiBuilder.group(
               NoRateRulesYet: Effect.die,
               PackageForOtherTableType: Effect.die,
               PackageMoveRefused: Effect.die,
+              TimesRefused: Effect.die,
             })
           );
       }, Effect.scoped),
+      sessionTimes: Effect.fn("api.board.sessionTimes")(function* ({ params }) {
+        const who = yield* member(params.venueId, viewBoard);
+
+        return yield* commands
+          .readSessionTimes(
+            new ReadSessionTimes({ ...who, sessionId: params.sessionId })
+          )
+          .pipe(Effect.catchTags(timesCatches), Effect.flatMap(withNames));
+      }, Effect.scoped),
+      overrideSessionTimes: Effect.fn("api.board.overrideSessionTimes")(
+        function* ({ params, payload }) {
+          // The Worker can't see a Bill, so it checks only the Permission
+          // here. The VenueObject checks it again with the Session's Bill.
+          const who = yield* command(
+            params.venueId,
+            overrideSessionTimes(false)
+          );
+
+          return yield* commands
+            .overrideSessionTimes(
+              new OverrideSessionTimes({
+                ...who,
+                sessionId: params.sessionId,
+                changes: payload.changes,
+                reason: payload.reason,
+              })
+            )
+            .pipe(
+              Effect.catchTags({
+                ...timesCatches,
+                TimesRefused: (refused) =>
+                  Effect.fail(
+                    new SessionTimesRefused({
+                      problem: refused.problem,
+                      segmentId: refused.segmentId,
+                      message: sessionTimesProblemText(refused.problem),
+                    })
+                  ),
+              }),
+              Effect.flatMap(withNames)
+            );
+        },
+        Effect.scoped
+      ),
     });
   })
 );

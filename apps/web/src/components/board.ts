@@ -31,6 +31,7 @@ import {
 } from "../api/board.ts";
 import { ClearReservation, ReserveTable } from "../api/reservations.ts";
 import { rupiahText } from "./rate-windows.ts";
+import { SessionTimesPanel } from "./session-times.ts";
 
 /** A refusal in plain words, next to the Table or Session it is about. */
 const Problem = Schema.Struct({ about: Schema.String, text: Schema.String });
@@ -99,6 +100,9 @@ export const BoardMessage = UiSchema.TaggedEnum({
   },
   ClearedReservation: { tableName: Schema.String },
   ReservationRefused: { tableId: Schema.String, text: Schema.String },
+  /** Opens a Session's times: the form to fix them, and their history. */
+  PressedTimes: { sessionId: Schema.String },
+  PressedCloseTimes: {},
 });
 
 const Message = BoardMessage;
@@ -389,6 +393,7 @@ export const BoardViewNoDeps = Html.component({
     canMove: Schema.Boolean,
     canStop: Schema.Boolean,
     canReserve: Schema.Boolean,
+    canOverrideTimes: Schema.Boolean,
     canManageRates: Schema.Boolean,
     canManageTables: Schema.Boolean,
   }),
@@ -411,6 +416,8 @@ export const BoardViewNoDeps = Html.component({
     noteDraft: Schema.String,
     /** The Table being reserved or cleared, until the server answers. */
     savingReservation: Schema.NullOr(Schema.String),
+    /** The Session whose times are open. */
+    timesOf: Schema.NullOr(Schema.String),
   }),
   message: BoardMessage,
   queries: {
@@ -443,6 +450,7 @@ export const BoardViewNoDeps = Html.component({
     reservingFor: null,
     noteDraft: "",
     savingReservation: null,
+    timesOf: null,
   }),
   update: {
     BoardArrived: ($, { serverNow }) =>
@@ -654,6 +662,17 @@ export const BoardViewNoDeps = Html.component({
         savingReservation: null,
         problem: { about: tableId, text },
       }),
+    PressedTimes: ($, { sessionId }) =>
+      $.evolve({
+        timesOf: sessionId,
+        moving: null,
+        choosing: null,
+        reservingFor: null,
+        confirmingStop: null,
+        problem: null,
+        notice: null,
+      }),
+    PressedCloseTimes: ($) => $.evolve({ timesOf: null }),
   },
   subscriptions: ($) => [
     // The clock ticks only while a Table is playing.
@@ -1174,6 +1193,61 @@ export const BoardViewNoDeps = Html.component({
         );
     };
 
+    /**
+     * A Session's times, opened under its card or row: the form to fix them
+     * for a Member who may, and their history for everyone.
+     */
+    const timesView = (read: Board, sessionId: string, title: string) =>
+      h.section
+        .class("board-times-panel stack-tight")
+        .attr("aria-label", title)
+        .children(
+          h.div
+            .class("board-times-head")
+            .children(
+              h.h3.class("board-move-title").children(title),
+              h.button
+                .class("button button-quiet")
+                .attr("type", "button")
+                .on("click", Message.PressedCloseTimes())
+                .children("Close")
+            ),
+          SessionTimesPanel(h, {
+            key: sessionId,
+            props: {
+              venueId: h.props.venueId,
+              sessionId,
+              timeZone: DateTime.zoneToString(read.timeZone),
+              canOverride: h.props.canOverrideTimes,
+            },
+          })
+        );
+
+    /**
+     * Opens a Session's times: "Fix times" for a Member who may, else its
+     * history once an Override changed them. None otherwise.
+     */
+    const timesButton = (sessionId: string, overridden: boolean) => {
+      if (!h.props.canOverrideTimes && !overridden) {
+        return null;
+      }
+
+      return h.button
+        .class("button button-quiet board-action")
+        .attr("type", "button")
+        .on("click", Message.PressedTimes({ sessionId }))
+        .children(h.props.canOverrideTimes ? "Fix times" : "Fixed times");
+    };
+
+    /** Says an Override changed a Session's times. */
+    const fixedBadge = (overridden: boolean) =>
+      overridden
+        ? h.span
+            .class("board-fixed")
+            .attr("title", "A Member fixed this Session's times")
+            .children("Times fixed")
+        : null;
+
     const tableCard = (
       read: Board,
       table: BoardTable,
@@ -1210,6 +1284,7 @@ export const BoardViewNoDeps = Html.component({
         onSome: (session) => {
           const confirming = model.confirmingStop === session.sessionId;
           const moving = model.moving === session.sessionId;
+          const timing = model.timesOf === session.sessionId;
           const now = nowOf(read);
 
           const phase = Option.map(session.package, (running) =>
@@ -1230,7 +1305,11 @@ export const BoardViewNoDeps = Html.component({
           };
 
           return h.li
-            .class(moving ? "board-table board-table-moving" : "board-table")
+            .class(
+              moving || timing
+                ? "board-table board-table-moving"
+                : "board-table"
+            )
             .attrs({
               "data-status": marked.status,
               "data-reserved": Option.isSome(table.reservation)
@@ -1239,6 +1318,7 @@ export const BoardViewNoDeps = Html.component({
             })
             .children(
               cardHead(table, marked.label, true),
+              fixedBadge(session.timesOverridden),
               Option.match(session.package, {
                 onNone: () => openBody(priced, now, time, reservation),
                 onSome: (running) =>
@@ -1246,10 +1326,14 @@ export const BoardViewNoDeps = Html.component({
               }),
               editingNote ? reserveForm(table) : null,
               moving ? movePicker(read, table, session) : null,
-              (h.props.canMove || h.props.canStop) &&
-                !confirming &&
-                !moving &&
-                !editingNote
+              timing
+                ? timesView(
+                    read,
+                    session.sessionId,
+                    `Times on Table ${table.name}`
+                  )
+                : null,
+              !confirming && !moving && !editingNote && !timing
                 ? h.div.class("board-actions").children(
                     h.props.canMove
                       ? h.button
@@ -1274,7 +1358,8 @@ export const BoardViewNoDeps = Html.component({
                             })
                           )
                           .children("Stop")
-                      : null
+                      : null,
+                    timesButton(session.sessionId, session.timesOverridden)
                   )
                 : null,
               confirming
@@ -1376,11 +1461,22 @@ export const BoardViewNoDeps = Html.component({
                       .children(
                         `${time(session.startedAt)}–${time(
                           session.stoppedAt
-                        )} · ${minutesText(session.minutes)}`
+                        )} · ${minutesText(session.minutes)}`,
+                        fixedBadge(session.timesOverridden)
                       ),
                     h.span
                       .class("money")
-                      .children(rupiahText(session.tableTime))
+                      .children(rupiahText(session.tableTime)),
+                    model.timesOf === session.sessionId
+                      ? null
+                      : timesButton(session.sessionId, session.timesOverridden),
+                    model.timesOf === session.sessionId
+                      ? timesView(
+                          read,
+                          session.sessionId,
+                          `Times on Table ${session.tableName}`
+                        )
+                      : null
                   )
               )
             ),

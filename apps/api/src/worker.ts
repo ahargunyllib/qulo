@@ -92,7 +92,10 @@ import {
   BoardOutcome,
   MovedSessionOutcome,
   MoveSession,
+  OverrideSessionTimes,
   ReadBoard,
+  ReadSessionTimes,
+  SessionTimesOutcome,
   StartedSessionOutcome,
   StartSession,
   StoppedSessionOutcome,
@@ -313,6 +316,26 @@ export default Cloudflare.Worker(
                       .pipe(
                         Effect.orDie,
                         Effect.flatMap(StoppedSessionOutcome.from)
+                      ),
+                  readSessionTimes: (request) =>
+                    venues
+                      .getByName(request.venueId)
+                      .readSessionTimes(
+                        Schema.encodeSync(ReadSessionTimes)(request)
+                      )
+                      .pipe(
+                        Effect.orDie,
+                        Effect.flatMap(SessionTimesOutcome.from)
+                      ),
+                  overrideSessionTimes: (command) =>
+                    venues
+                      .getByName(command.venueId)
+                      .overrideSessionTimes(
+                        Schema.encodeSync(OverrideSessionTimes)(command)
+                      )
+                      .pipe(
+                        Effect.orDie,
+                        Effect.flatMap(SessionTimesOutcome.from)
                       ),
                 })
               )

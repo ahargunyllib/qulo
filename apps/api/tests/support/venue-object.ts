@@ -69,7 +69,9 @@ import type {
 import * as Roles from "../../src/venue/role-commands.ts";
 import type {
   MoveSession,
+  OverrideSessionTimes,
   ReadBoard,
+  ReadSessionTimes,
   StartSession,
   StopSession,
 } from "../../src/venue/session-commands.ts";
@@ -270,6 +272,14 @@ export const makeVenueObject = (d1: ReturnType<typeof makeDatabase>) => {
     stopSession: async (command: StopSession) =>
       await run(
         Sessions.StoppedSessionOutcome.to(Sessions.stopSession(command))
+      ),
+    readSessionTimes: async (request: ReadSessionTimes) =>
+      await run(
+        Sessions.SessionTimesOutcome.to(Sessions.readSessionTimes(request))
+      ),
+    overrideSessionTimes: async (command: OverrideSessionTimes) =>
+      await run(
+        Sessions.SessionTimesOutcome.to(Sessions.overrideSessionTimes(command))
       ),
     /** Each Reserved flag call answers its encoded outcome, as the real object does. */
     reserveTable: async (command: ReserveTable) =>

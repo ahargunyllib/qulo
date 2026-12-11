@@ -1,10 +1,20 @@
-import { Board, MovedSession, StartedSession, StoppedSession } from "@qulo/api";
+import type { TimesOverride } from "@qulo/api";
+import {
+  Board,
+  MovedSession,
+  SessionTimes,
+  StartedSession,
+  StoppedSession,
+} from "@qulo/api";
 import type { SessionKind, TableTypeId } from "@qulo/domain";
 import {
   can,
   CorrelationId,
   lineView,
   moveSession as moveSessionAction,
+  OverrideReason,
+  overrideSessionTimes as overrideSessionTimesAction,
+  overrideTimes,
   PackageId,
   pricingSettingKeys,
   priceTableTime,
@@ -13,6 +23,9 @@ import {
   SessionMoved,
   SessionStarted,
   SessionStopped,
+  SessionTimeChange,
+  SessionTimesOverridden,
+  SessionTimesProblem,
   startSession as startSessionAction,
   stopSession as stopSessionAction,
   TableId,
@@ -21,7 +34,7 @@ import {
   VenueId,
   viewBoard,
 } from "@qulo/domain";
-import { DateTime, Effect, Option, Schema, Struct } from "effect";
+import { DateTime, Effect, Option, Result, Schema, Struct } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { SqlClient } from "effect/sql";
 
@@ -40,16 +53,22 @@ import {
 import { loadPackages } from "./package-rows.ts";
 import { loadRatesOf } from "./rate-rows.ts";
 import { clearReservation } from "./reservation-commands.ts";
+import type { StoredOverride, StoredSession } from "./session-rows.ts";
 import {
   insertSession,
+  insertTimeOverrides,
+  loadOverridesOf,
   loadSegmentsOf,
+  loadSessionPrice,
   pricedSegments,
   loadSession,
   loadTableName,
   loadVersionsOf,
   moveSessionRow,
+  repriceSessionRow,
   stopSessionRow,
   tableInPlay,
+  timeOverridesOf,
 } from "./session-rows.ts";
 import { envelopeOf } from "./table-commands.ts";
 import { loadTables, loadTableTypes } from "./table-rows.ts";
@@ -101,6 +120,18 @@ export class NoRateRulesYet extends Schema.TaggedError<NoRateRulesYet>()(
   { tableTypeName: TableTypeName }
 ) {}
 
+/**
+ * An Override of a Session's times was refused, so nothing changed. See
+ * `SessionTimesProblem`. `segmentId` is the Segment it is about.
+ */
+export class TimesRefused extends Schema.TaggedError<TimesRefused>()(
+  "TimesRefused",
+  {
+    problem: SessionTimesProblem,
+    segmentId: Schema.OptionFromNullOr(SegmentId),
+  }
+) {}
+
 /** Read the Board, for any Member. */
 export class ReadBoard extends Schema.Class<ReadBoard>("ReadBoard")({
   venueId: VenueId,
@@ -140,6 +171,30 @@ export class MoveSession extends Schema.Class<MoveSession>("MoveSession")({
   correlationId: CorrelationId,
   sessionId: SessionId,
   tableId: TableId,
+}) {}
+
+/** Read a Session's times and their Overrides, for any Member. */
+export class ReadSessionTimes extends Schema.Class<ReadSessionTimes>(
+  "ReadSessionTimes"
+)({
+  venueId: VenueId,
+  actorId: UserId,
+  sessionId: SessionId,
+}) {}
+
+/**
+ * Override Session Times: change a running or unpaid Session's start, a
+ * move, or its stop, with a reason. The recorded times stay.
+ */
+export class OverrideSessionTimes extends Schema.Class<OverrideSessionTimes>(
+  "OverrideSessionTimes"
+)({
+  venueId: VenueId,
+  actorId: UserId,
+  correlationId: CorrelationId,
+  sessionId: SessionId,
+  changes: Schema.NonEmptyArray(SessionTimeChange),
+  reason: OverrideReason,
 }) {}
 
 /** Names the Command in the logs, resolves the actor and checks `can()`. */
@@ -297,7 +352,6 @@ export const startSession = Effect.fn("VenueObject.startSession")(function* (
           tableId: table.id,
           tableTypeId: table.tableTypeId,
           rateRulesVersion: rates.value.version,
-          startedAt: now,
         },
         iso(now)
       );
@@ -568,7 +622,8 @@ export const stopSession = Effect.fn("VenueObject.stopSession")(function* (
         sessionId: session.value.id,
         tableId: last.tableId,
         tableName: names.at(-1) ?? (yield* loadTableName(last.tableId)),
-        startedAt: session.value.startedAt,
+        // The effective start, after any Override.
+        startedAt: segments[0]?.startedAt ?? session.value.startedAt,
         stoppedAt: now,
         minutes: priced.minutes,
         billedMinutes: priced.billedMinutes,
@@ -586,6 +641,233 @@ export const stopSession = Effect.fn("VenueObject.stopSession")(function* (
   );
 }, Effect.scoped);
 
+/**
+ * Whether the Session's Bill is paid. Only a Correction changes a paid Bill
+ * (ADR 0009), so an Override of its times is refused then. Checkout (M3)
+ * fills this in from the Session's Bill. Until then no Bill is paid.
+ */
+export const billPaidOf = (_sessionId: SessionId) => Effect.succeed(false);
+
+/**
+ * The Overrides of one Session, one entry per Override, oldest first. Each
+ * Override has one row per time it changed, under its Event's id. The
+ * actor's name is left empty: only the Worker can read it, from D1.
+ */
+const overridesFrom = (rows: readonly StoredOverride[]): TimesOverride[] => {
+  const byEvent = new Map<string, StoredOverride[]>();
+
+  for (const row of rows) {
+    byEvent.set(row.eventId, [...(byEvent.get(row.eventId) ?? []), row]);
+  }
+
+  return [...byEvent.values()].flatMap((changes) => {
+    const [first] = changes;
+
+    return first === undefined
+      ? []
+      : [
+          {
+            overriddenAt: first.overriddenAt,
+            actorId: first.overriddenBy,
+            actorName: Option.none(),
+            reason: first.reason,
+            changes: changes.map((change) => ({
+              segmentId: change.segmentId,
+              edge: change.edge,
+              previous: change.previousAt,
+              at: change.at,
+            })),
+          },
+        ];
+  });
+};
+
+/**
+ * A Session's times: each Segment's recorded and effective times, every
+ * Override of them, and a stopped Session's table time.
+ */
+const sessionTimesOf = Effect.fn("VenueObject.sessionTimesOf")(function* (
+  session: StoredSession
+) {
+  const segments = yield* Effect.forEach(
+    yield* loadSegmentsOf(session.id),
+    (segment) =>
+      Effect.map(loadTableName(segment.tableId), (tableName) => ({
+        ...segment,
+        tableName,
+      }))
+  );
+
+  return SessionTimes.make({
+    sessionId: session.id,
+    running: Option.isNone(session.stoppedAt),
+    segments: segments.map((segment) => ({
+      segmentId: segment.id,
+      tableName: segment.tableName,
+      recordedStartedAt: segment.recordedStartedAt,
+      recordedEndedAt: Option.fromNullishOr(segment.recordedEndedAt),
+      startedAt: segment.startedAt,
+      endedAt: Option.fromNullishOr(segment.endedAt),
+    })),
+    overrides: overridesFrom(yield* loadOverridesOf([session.id])),
+    tableTime: yield* loadSessionPrice(session.id),
+  });
+});
+
+/** A Session by its id, or `session-not-found`. */
+const requireSession = Effect.fn("VenueObject.requireSession")(function* (
+  sessionId: SessionId
+) {
+  const session = yield* loadSession(sessionId);
+
+  if (Option.isNone(session)) {
+    return yield* new SessionRejected({ problem: "session-not-found" });
+  }
+
+  return session.value;
+});
+
+/**
+ * Read a Session's times: each Segment's recorded and effective times, and
+ * every Override with who made it and why. Any Member who may see the
+ * Board may see them (Proposed).
+ */
+export const readSessionTimes = Effect.fn("VenueObject.readSessionTimes")(
+  function* (request: ReadSessionTimes) {
+    yield* allowed(request, viewBoard, { session_id: request.sessionId });
+
+    return yield* sessionTimesOf(yield* requireSession(request.sessionId));
+  },
+  Effect.scoped
+);
+
+/**
+ * Override Session Times. In one transaction: the Session must exist and
+ * its Bill must not be paid, checked by `can()` with the Permission. The
+ * changes must keep the times in order (`overrideTimes`). Each changed time
+ * is a row in `session_time_overrides`, and the recorded times stay. A
+ * stopped Session is priced again with the effective times: each Segment by
+ * the Rate rules version in force when it first started, and the Venue's
+ * pricing settings as they are now (Proposed). Writes
+ * `SessionTimesOverridden.v1`, which changes the Board.
+ */
+export const overrideSessionTimes = Effect.fn(
+  "VenueObject.overrideSessionTimes"
+)(function* (command: OverrideSessionTimes) {
+  const sql = yield* SqlClient.SqlClient;
+
+  yield* Effect.annotateLogsScoped({
+    venue_id: command.venueId,
+    actor_id: command.actorId,
+    correlation_id: command.correlationId,
+    command: "OverrideSessionTimes",
+    session_id: command.sessionId,
+  });
+
+  const actor = yield* actorOf(command.actorId);
+  const now = yield* DateTime.now;
+  const envelope = yield* envelopeOf(command, now);
+
+  return yield* sql.withTransaction(
+    Effect.gen(function* () {
+      const session = yield* requireSession(command.sessionId);
+
+      yield* refuseUnless(
+        can(
+          actor,
+          overrideSessionTimesAction(yield* billPaidOf(session.id)),
+          yield* loadVenueFacts()
+        )
+      );
+
+      const segments = yield* loadSegmentsOf(session.id);
+
+      const outcome = overrideTimes({
+        segments: segments.map((segment) => ({
+          id: segment.id,
+          startedAt: segment.recordedStartedAt,
+          endedAt: Option.fromNullishOr(segment.recordedEndedAt),
+        })),
+        overrides: timeOverridesOf(yield* loadOverridesOf([session.id])),
+        changes: command.changes,
+        now,
+      });
+
+      if (Result.isFailure(outcome)) {
+        return yield* new TimesRefused(outcome.failure);
+      }
+
+      const { changes } = outcome.success;
+
+      yield* insertTimeOverrides({
+        eventId: envelope.id,
+        sessionId: session.id,
+        changes,
+        reason: command.reason,
+        overriddenBy: command.actorId,
+        overriddenAt: iso(now),
+      });
+
+      const repriced = yield* Option.match(session.stoppedAt, {
+        onNone: () => Effect.succeedNone,
+        onSome: () =>
+          Effect.gen(function* () {
+            const effective = yield* loadSegmentsOf(session.id);
+            const settings = yield* loadPricingSettings();
+
+            const priced = priceTableTime({
+              settings,
+              kind: session.kind,
+              segments: pricedSegments(
+                effective,
+                yield* loadVersionsOf(effective)
+              ),
+              until: now,
+            });
+
+            const price = {
+              minutes: priced.minutes,
+              billedMinutes: priced.billedMinutes,
+              tableTime: priced.amount,
+              settings,
+            };
+
+            yield* repriceSessionRow({ sessionId: session.id, ...price });
+
+            return Option.some(price);
+          }),
+      });
+
+      const [first, ...rest] = changes;
+
+      // overrideTimes refuses an Override that changes nothing, so this is a bug.
+      if (first === undefined) {
+        return yield* Effect.die(new Error("An Override changed no time"));
+      }
+
+      yield* appendEvents([
+        SessionTimesOverridden.make({
+          ...envelope,
+          payload: {
+            sessionId: session.id,
+            reason: command.reason,
+            changes: [first, ...rest],
+            repriced,
+          },
+        }),
+      ]);
+
+      yield* Effect.annotateLogsScoped({
+        event_id: envelope.id,
+        changes: String(changes.length),
+      });
+      yield* Effect.logInfo("Session times overridden");
+
+      return yield* sessionTimesOf(session);
+    })
+  );
+}, Effect.scoped);
+
 /** Any refusal a Session call can answer with, besides its value. */
 type Refusal =
   | CommandRefused
@@ -593,7 +875,8 @@ type Refusal =
   | SessionRejected
   | NoRateRulesYet
   | PackageForOtherTableType
-  | PackageMoveRefused;
+  | PackageMoveRefused
+  | TimesRefused;
 
 const isRefusal = (failure: unknown): failure is Refusal =>
   failure instanceof CommandRefused ||
@@ -601,7 +884,8 @@ const isRefusal = (failure: unknown): failure is Refusal =>
   failure instanceof SessionRejected ||
   failure instanceof NoRateRulesYet ||
   failure instanceof PackageForOtherTableType ||
-  failure instanceof PackageMoveRefused;
+  failure instanceof PackageMoveRefused ||
+  failure instanceof TimesRefused;
 
 /**
  * What a Session call answers across the VenueObject's RPC boundary: its
@@ -617,6 +901,7 @@ const outcomeOf = <A, I>(value: Schema.Codec<A, I>) => {
     NoRateRulesYet,
     PackageForOtherTableType,
     PackageMoveRefused,
+    TimesRefused,
   ]);
 
   const encode = Schema.encodeEffect(schema);
@@ -653,3 +938,5 @@ export const StartedSessionOutcome = outcomeOf(StartedSession);
 export const MovedSessionOutcome = outcomeOf(MovedSession);
 
 export const StoppedSessionOutcome = outcomeOf(StoppedSession);
+
+export const SessionTimesOutcome = outcomeOf(SessionTimes);
