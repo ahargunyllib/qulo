@@ -155,3 +155,66 @@ export class DeleteRole extends UiHttpApi.CommandService<DeleteRole>()(
     invalidates: () => [ListRoles, ListInvites],
   }
 ) {}
+
+/**
+ * Every Member with their Role, the Owner first, and the Roles to offer.
+ * Fails with `VenueNotFound` or `NotAllowed`.
+ */
+export class ListMembers extends UiHttpApi.QueryService<ListMembers>()(
+  "web/api/ListMembers",
+  {
+    api: Api,
+    client: ApiClient,
+    group: "venues",
+    endpoint: "listMembers",
+    staleTime: "1 minute",
+  }
+) {}
+
+/** Gives a Member another Role. Roles count their Members again after. */
+export class ChangeMemberRole extends UiHttpApi.CommandService<ChangeMemberRole>()(
+  "web/api/ChangeMemberRole",
+  {
+    api: Api,
+    client: ApiClient,
+    group: "venues",
+    endpoint: "changeMemberRole",
+    invalidates: () => [ListMembers, ListRoles],
+  }
+) {}
+
+/** Removes a Member. They lose access from their next request. */
+export class RemoveMember extends UiHttpApi.CommandService<RemoveMember>()(
+  "web/api/RemoveMember",
+  {
+    api: Api,
+    client: ApiClient,
+    group: "venues",
+    endpoint: "removeMember",
+    invalidates: () => [ListMembers, ListRoles],
+  }
+) {}
+
+/** The signed-in Member leaves the Venue. */
+export class LeaveVenue extends UiHttpApi.CommandService<LeaveVenue>()(
+  "web/api/LeaveVenue",
+  {
+    api: Api,
+    client: ApiClient,
+    group: "venues",
+    endpoint: "leave",
+    invalidates: () => [ListVenues, GetVenue],
+  }
+) {}
+
+/** The Owner hands the Owner Role to another Member and keeps a Role. */
+export class HandOverOwner extends UiHttpApi.CommandService<HandOverOwner>()(
+  "web/api/HandOverOwner",
+  {
+    api: Api,
+    client: ApiClient,
+    group: "venues",
+    endpoint: "handOverOwner",
+    invalidates: () => [ListMembers, ListRoles, ListVenues, GetVenue],
+  }
+) {}

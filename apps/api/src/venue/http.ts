@@ -5,6 +5,7 @@ import {
   CurrentUser,
   InviteConflict,
   InviteInvalid,
+  MemberNotFound,
   NotAllowed,
   RoleInUse,
   RoleNameTaken,
@@ -30,8 +31,10 @@ import {
   can,
   CorrelationId,
   InviteProblem,
+  MemberSummary,
   orderedPermissions,
   ownerRoleId,
+  seeMembers,
   seeRoles,
   VenueId,
 } from "@qulo/domain";
@@ -54,6 +57,14 @@ import {
 } from "./invite-commands.ts";
 import * as InviteDirectory from "./invite-directory.ts";
 import * as InviteMail from "./invite-mail.ts";
+import type { MemberRejected, MembersOfVenue } from "./member-commands.ts";
+import {
+  ChangeMemberRole,
+  HandOverOwner,
+  LeaveVenue,
+  ListMembers,
+  RemoveMember,
+} from "./member-commands.ts";
 import * as Memberships from "./memberships.ts";
 import type {
   RoleInUse as RoleStillHeld,
@@ -105,6 +116,24 @@ export class VenueCommands extends Context.Service<
     readonly deleteRole: (
       command: DeleteRole
     ) => Effect.Effect<RoleId, CommandRefused | RoleRejected | RoleStillHeld>;
+    readonly listMembers: (
+      request: ListMembers
+    ) => Effect.Effect<
+      typeof MembersOfVenue.Type,
+      CommandRefused | MemberRejected
+    >;
+    readonly changeMemberRole: (
+      command: ChangeMemberRole
+    ) => Effect.Effect<UserId, CommandRefused | MemberRejected>;
+    readonly removeMember: (
+      command: RemoveMember
+    ) => Effect.Effect<UserId, CommandRefused | MemberRejected>;
+    readonly leaveVenue: (
+      command: LeaveVenue
+    ) => Effect.Effect<UserId, CommandRefused | MemberRejected>;
+    readonly handOverOwner: (
+      command: HandOverOwner
+    ) => Effect.Effect<UserId, CommandRefused | MemberRejected>;
   }
 >()("api/venue/VenueCommands") {}
 
@@ -162,6 +191,14 @@ const inviteNotSent = (rejected: InviteRejected) => {
 const roleRejected = (rejected: RoleRejected) =>
   Effect.fail(
     rejected.problem === "name-taken" ? new RoleNameTaken() : new RoleNotFound()
+  );
+
+/** Why the VenueObject couldn't find the Member or Role, as the API answers it. */
+const memberRejected = (rejected: MemberRejected) =>
+  Effect.fail(
+    rejected.problem === "member-not-found"
+      ? new MemberNotFound()
+      : new RoleNotFound()
   );
 
 const roleInUse = (held: RoleStillHeld) =>
@@ -242,6 +279,36 @@ const handlers = HttpApiBuilder.group(
       const facts = yield* memberships.venueFacts(membership.venue.id);
 
       return can(actorOfMembership(membership), action, facts);
+    });
+
+    /**
+     * Who another User is to the actor in this Venue, from D1's copy, for
+     * `can()`. A User D1 doesn't list is neither the actor nor the Owner, and
+     * the VenueObject finds them, or refuses, from its own tables.
+     */
+    const targetIn = Effect.fn("api.venues.targetIn")(function* (
+      membership: Membership,
+      actorId: UserId,
+      userId: UserId
+    ) {
+      const found = yield* memberships.find({
+        userId,
+        venueId: membership.venue.id,
+      });
+
+      return {
+        isSelf: userId === actorId,
+        isOwner: Option.exists(found, (them) => them.role.id === ownerRoleId),
+      };
+    });
+
+    /** A new correlation id for a Command, in the request's logs too. */
+    const correlate = Effect.fn("api.venues.correlate")(function* () {
+      const correlationId = CorrelationId.make(yield* random.uuidV4());
+
+      yield* Effect.annotateLogsScoped({ correlation_id: correlationId });
+
+      return correlationId;
     });
 
     /** Make a Role, or edit one, after `can()` agrees in the Worker. */
@@ -605,6 +672,202 @@ const handlers = HttpApiBuilder.group(
                   ? Effect.fail(new RoleNotFound())
                   : Effect.die(rejected),
               RoleInUse: roleInUse,
+            })
+          );
+      }, Effect.scoped),
+      listMembers: Effect.fn("api.venues.listMembers")(function* ({ params }) {
+        const { user } = yield* CurrentUser;
+
+        const membership = yield* membershipIn({
+          userId: user.id,
+          venueId: params.venueId,
+        });
+
+        // Seeing the Members goes with managing them.
+        yield* allowedOrNotAllowed(yield* check(membership, seeMembers));
+
+        const listed = yield* commands
+          .listMembers(
+            new ListMembers({ venueId: membership.venue.id, actorId: user.id })
+          )
+          .pipe(
+            Effect.catchTags({
+              CommandRefused: notAllowed,
+              MemberRejected: Effect.die,
+            })
+          );
+
+        const people = yield* memberships.people(
+          listed.members.map((member) => member.userId)
+        );
+
+        const members = listed.members.flatMap((member) => {
+          const person = people.get(member.userId);
+
+          return person === undefined
+            ? []
+            : [new MemberSummary({ ...member, ...person })];
+        });
+
+        // Every Member has an account, so a missing one is a bug to look at.
+        if (members.length < listed.members.length) {
+          yield* Effect.logWarning("Some Members have no account in D1", {
+            missing: listed.members.length - members.length,
+          });
+        }
+
+        return { members, roles: listed.roles, timeZone: listed.timeZone };
+      }, Effect.scoped),
+      changeMemberRole: Effect.fn("api.venues.changeMemberRole")(function* ({
+        params,
+        payload,
+      }) {
+        const { user } = yield* CurrentUser;
+
+        const membership = yield* membershipIn({
+          userId: user.id,
+          venueId: params.venueId,
+        });
+
+        // A Role D1 doesn't know grants nothing here. The VenueObject finds
+        // it, or refuses it, from its own tables.
+        const rolePermissions = yield* memberships.rolePermissions({
+          venueId: membership.venue.id,
+          roleId: payload.roleId,
+        });
+
+        yield* allowedOrNotAllowed(
+          yield* check(membership, {
+            _tag: "ChangeMemberRole",
+            member: yield* targetIn(membership, user.id, params.userId),
+            role: {
+              permissions: Option.getOrElse(
+                rolePermissions,
+                () => new Set<Permission>()
+              ),
+            },
+          })
+        );
+
+        yield* commands
+          .changeMemberRole(
+            new ChangeMemberRole({
+              venueId: membership.venue.id,
+              actorId: user.id,
+              correlationId: yield* correlate(),
+              userId: params.userId,
+              roleId: payload.roleId,
+            })
+          )
+          .pipe(
+            Effect.catchTags({
+              CommandRefused: notAllowed,
+              MemberRejected: memberRejected,
+            })
+          );
+      }, Effect.scoped),
+      removeMember: Effect.fn("api.venues.removeMember")(function* ({
+        params,
+      }) {
+        const { user } = yield* CurrentUser;
+
+        const membership = yield* membershipIn({
+          userId: user.id,
+          venueId: params.venueId,
+        });
+
+        yield* allowedOrNotAllowed(
+          yield* check(membership, {
+            _tag: "RemoveMember",
+            member: yield* targetIn(membership, user.id, params.userId),
+          })
+        );
+
+        yield* commands
+          .removeMember(
+            new RemoveMember({
+              venueId: membership.venue.id,
+              actorId: user.id,
+              correlationId: yield* correlate(),
+              userId: params.userId,
+            })
+          )
+          .pipe(
+            Effect.catchTags({
+              CommandRefused: notAllowed,
+              // Removing names no Role.
+              MemberRejected: (rejected) =>
+                rejected.problem === "member-not-found"
+                  ? Effect.fail(new MemberNotFound())
+                  : Effect.die(rejected),
+            })
+          );
+      }, Effect.scoped),
+      leave: Effect.fn("api.venues.leave")(function* ({ params }) {
+        const { user } = yield* CurrentUser;
+
+        const membership = yield* membershipIn({
+          userId: user.id,
+          venueId: params.venueId,
+        });
+
+        yield* allowedOrNotAllowed(
+          yield* check(membership, { _tag: "LeaveVenue" })
+        );
+
+        yield* commands
+          .leaveVenue(
+            new LeaveVenue({
+              venueId: membership.venue.id,
+              actorId: user.id,
+              correlationId: yield* correlate(),
+            })
+          )
+          .pipe(
+            Effect.catchTags({
+              CommandRefused: notAllowed,
+              // D1 still listed the Member, but the VenueObject had removed them.
+              MemberRejected: () => Effect.fail(new VenueNotFound()),
+            })
+          );
+      }, Effect.scoped),
+      handOverOwner: Effect.fn("api.venues.handOverOwner")(function* ({
+        params,
+        payload,
+      }) {
+        const { user } = yield* CurrentUser;
+
+        const membership = yield* membershipIn({
+          userId: user.id,
+          venueId: params.venueId,
+        });
+
+        // One account owns one Venue, so the new Owner can't own another.
+        const toOwnsAVenue = yield* memberships.ownsAVenue(payload.to);
+
+        yield* allowedOrNotAllowed(
+          yield* check(membership, {
+            _tag: "HandOverOwner",
+            to: yield* targetIn(membership, user.id, payload.to),
+            toOwnsAVenue,
+          })
+        );
+
+        yield* commands
+          .handOverOwner(
+            new HandOverOwner({
+              venueId: membership.venue.id,
+              actorId: user.id,
+              correlationId: yield* correlate(),
+              to: payload.to,
+              keepRoleId: payload.keepRoleId,
+              toOwnsAVenue,
+            })
+          )
+          .pipe(
+            Effect.catchTags({
+              CommandRefused: notAllowed,
+              MemberRejected: memberRejected,
             })
           );
       }, Effect.scoped),

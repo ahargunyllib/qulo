@@ -38,6 +38,20 @@ import {
   revokeInvite,
 } from "./invite-commands.ts";
 import {
+  ChangeMemberRole,
+  changeMemberRole,
+  HandOverOwner,
+  handOverOwner,
+  LeaveVenue,
+  leaveVenue,
+  ListMembers,
+  listMembers,
+  MemberOutcome,
+  MembersOutcome,
+  RemoveMember,
+  removeMember,
+} from "./member-commands.ts";
+import {
   DeletedRoleOutcome,
   DeleteRole,
   deleteRole,
@@ -66,6 +80,11 @@ const decodeAcceptInvite = Schema.decodeUnknownEffect(AcceptInvite);
 const decodeListRoles = Schema.decodeUnknownEffect(ListRoles);
 const decodeSaveRole = Schema.decodeUnknownEffect(SaveRole);
 const decodeDeleteRole = Schema.decodeUnknownEffect(DeleteRole);
+const decodeListMembers = Schema.decodeUnknownEffect(ListMembers);
+const decodeChangeMemberRole = Schema.decodeUnknownEffect(ChangeMemberRole);
+const decodeRemoveMember = Schema.decodeUnknownEffect(RemoveMember);
+const decodeLeaveVenue = Schema.decodeUnknownEffect(LeaveVenue);
+const decodeHandOverOwner = Schema.decodeUnknownEffect(HandOverOwner);
 
 /**
  * One per Venue, named by the Venue's id. It handles every Command for its
@@ -190,6 +209,42 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
             Effect.orDie,
             Effect.flatMap(deleteRole),
             DeletedRoleOutcome.to,
+            Effect.provide(services)
+          ),
+        /** Each Member call answers an encoded outcome: its value, or why it was refused. */
+        listMembers: (request: typeof ListMembers.Encoded) =>
+          decodeListMembers(request).pipe(
+            Effect.orDie,
+            Effect.flatMap(listMembers),
+            MembersOutcome.to,
+            Effect.provide(services)
+          ),
+        changeMemberRole: (command: typeof ChangeMemberRole.Encoded) =>
+          decodeChangeMemberRole(command).pipe(
+            Effect.orDie,
+            Effect.flatMap(changeMemberRole),
+            MemberOutcome.to,
+            Effect.provide(services)
+          ),
+        removeMember: (command: typeof RemoveMember.Encoded) =>
+          decodeRemoveMember(command).pipe(
+            Effect.orDie,
+            Effect.flatMap(removeMember),
+            MemberOutcome.to,
+            Effect.provide(services)
+          ),
+        leaveVenue: (command: typeof LeaveVenue.Encoded) =>
+          decodeLeaveVenue(command).pipe(
+            Effect.orDie,
+            Effect.flatMap(leaveVenue),
+            MemberOutcome.to,
+            Effect.provide(services)
+          ),
+        handOverOwner: (command: typeof HandOverOwner.Encoded) =>
+          decodeHandOverOwner(command).pipe(
+            Effect.orDie,
+            Effect.flatMap(handOverOwner),
+            MemberOutcome.to,
             Effect.provide(services)
           ),
         alarm: () =>

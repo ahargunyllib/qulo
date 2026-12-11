@@ -1,5 +1,6 @@
-import type { Permission, UserId, VenueFacts } from "@qulo/domain";
+import type { Permission, VenueFacts } from "@qulo/domain";
 import {
+  Email,
   Membership,
   ownerRoleId,
   ownerRoleName,
@@ -7,6 +8,7 @@ import {
   RoleId,
   RoleName,
   Timestamp,
+  UserId,
   Venue,
   VenueId,
   VenueName,
@@ -19,7 +21,8 @@ import { permissionsFromJson } from "./actors.ts";
 /**
  * Reads the Venues a User is a Member of, from the D1 rows the VenueObjects
  * write (ADR 0007). Every query starts from the User's own memberships, so a
- * Venue id from a request only ever narrows them.
+ * Venue id from a request only ever narrows them. A removed Member's row
+ * stays as a marker, and no query here counts it.
  */
 export class Memberships extends Context.Service<
   Memberships,
@@ -46,8 +49,24 @@ export class Memberships extends Context.Service<
     }) => Effect.Effect<{ readonly members: number; readonly invites: number }>;
     /** The facts about a Venue that `can()` checks. */
     readonly venueFacts: (venueId: VenueId) => Effect.Effect<VenueFacts>;
+    /** The email and name of each of these Users that has an account. */
+    readonly people: (
+      userIds: readonly UserId[]
+    ) => Effect.Effect<ReadonlyMap<UserId, Person>>;
   }
 >()("api/venue/Memberships") {}
+
+/** Who a User is, as the Members page shows them. */
+export interface Person {
+  readonly email: Email;
+  readonly name: Option.Option<string>;
+}
+
+const PersonRow = Schema.Struct({
+  id: UserId,
+  email: Email,
+  name: Schema.OptionFromNullOr(Schema.String),
+});
 
 const MembershipRow = Schema.Struct({
   venueId: VenueId,
@@ -96,20 +115,21 @@ export const layer = Layer.effect(
              r.permissions
       FROM memberships m
       JOIN venues v ON v.id = m.venue_id
-      LEFT JOIN roles r ON r.venue_id = m.venue_id AND r.id = m.role_id`;
+      LEFT JOIN roles r ON r.venue_id = m.venue_id AND r.id = m.role_id
+      WHERE m.removed_at IS NULL`;
 
     const list = SqlSchema.findAll({
       Request: Schema.String,
       Result: MembershipRow,
       execute: (userId) =>
-        sql`${select} WHERE m.user_id = ${userId} ORDER BY v.created_at, v.id`,
+        sql`${select} AND m.user_id = ${userId} ORDER BY v.created_at, v.id`,
     });
 
     const find = SqlSchema.findOneOption({
       Request: Schema.Struct({ userId: Schema.String, venueId: Schema.String }),
       Result: MembershipRow,
       execute: (request) =>
-        sql`${select} WHERE m.user_id = ${request.userId} AND m.venue_id = ${request.venueId}`,
+        sql`${select} AND m.user_id = ${request.userId} AND m.venue_id = ${request.venueId}`,
     });
 
     const owned = SqlSchema.findAll({
@@ -143,7 +163,8 @@ export const layer = Layer.effect(
       execute: (request) => sql`
         SELECT
           (SELECT COUNT(*) FROM memberships
-           WHERE venue_id = ${request.venueId} AND role_id = ${request.roleId})
+           WHERE venue_id = ${request.venueId} AND role_id = ${request.roleId}
+             AND removed_at IS NULL)
             AS members,
           (SELECT COUNT(*) FROM invites
            WHERE venue_id = ${request.venueId} AND role_id = ${request.roleId}
@@ -152,7 +173,29 @@ export const layer = Layer.effect(
             AS invites`,
     });
 
+    // One JSON parameter, so any number of ids fits D1's limit on bound parameters.
+    const people = SqlSchema.findAll({
+      Request: Schema.String,
+      Result: PersonRow,
+      execute: (ids) => sql`
+        SELECT id, email, name FROM users
+        WHERE id IN (SELECT value FROM json_each(${ids}))`,
+    });
+
     return Memberships.of({
+      people: (userIds) =>
+        people(JSON.stringify(userIds)).pipe(
+          Effect.map(
+            (rows) =>
+              new Map(
+                rows.map((row): [UserId, Person] => [
+                  row.id,
+                  { email: row.email, name: row.name },
+                ])
+              )
+          ),
+          Effect.orDie
+        ),
       roleHolders: (input) =>
         DateTime.now.pipe(
           Effect.flatMap((now) =>

@@ -152,6 +152,45 @@ export const RoleDeleted = makeEvent("RoleDeleted.v1", {
 
 export type RoleDeleted = typeof RoleDeleted.Type;
 
+/**
+ * A Member gave another Member a different Role. `previousRoleId` is the Role
+ * they held before. The new Role applies from their next request.
+ */
+export const MemberRoleChanged = makeEvent("MemberRoleChanged.v1", {
+  userId: UserId,
+  roleId: RoleId,
+  previousRoleId: RoleId,
+});
+
+export type MemberRoleChanged = typeof MemberRoleChanged.Type;
+
+/**
+ * A Member left the Venue. `roleId` is the Role they held. When the actor is
+ * the Member themselves, they left on their own. Otherwise a Member with
+ * `manage-members` removed them. Either way they lose access from their next
+ * request.
+ */
+export const MemberRemoved = makeEvent("MemberRemoved.v1", {
+  userId: UserId,
+  roleId: RoleId,
+});
+
+export type MemberRemoved = typeof MemberRemoved.Type;
+
+/**
+ * The Owner handed the Owner Role to another Member. `from` is the Owner
+ * before, who now holds `fromRoleId`, a Role they picked. `to` is the new
+ * Owner, who held `toPreviousRoleId` before.
+ */
+export const OwnerHandedOver = makeEvent("OwnerHandedOver.v1", {
+  from: UserId,
+  fromRoleId: RoleId,
+  to: UserId,
+  toPreviousRoleId: RoleId,
+});
+
+export type OwnerHandedOver = typeof OwnerHandedOver.Type;
+
 /** Every Event a Venue writes. */
 export const VenueEvent = Schema.Union([
   VenueCreatedV1,
@@ -162,6 +201,9 @@ export const VenueEvent = Schema.Union([
   MemberJoined,
   RoleSaved,
   RoleDeleted,
+  MemberRoleChanged,
+  MemberRemoved,
+  OwnerHandedOver,
 ]);
 
 export type VenueEvent = typeof VenueEvent.Type;

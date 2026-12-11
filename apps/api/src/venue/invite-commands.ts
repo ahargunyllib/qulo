@@ -122,8 +122,8 @@ const InviteRow = Schema.Struct({
 
 type InviteRow = typeof InviteRow.Type;
 
-/** Shown for an Invite whose Role is gone. Deleting a held Role is refused. */
-const deletedRoleName = RoleName.make("Deleted Role");
+/** Shown for an Invite or Member whose Role is gone. Deleting a held Role is refused. */
+export const deletedRoleName = RoleName.make("Deleted Role");
 
 /** Why an Invite no longer works at `now`, if it doesn't. */
 const problemOf = (

@@ -17,13 +17,27 @@ export const HomeMessage = UiSchema.TaggedEnum({
 
 const Message = HomeMessage;
 
+/** Why a Venue page sent the User here. */
+const noticeText: ReadonlyMap<string, string> = new Map([
+  ["left", "You left the Venue. It no longer shows here."],
+  [
+    "not-a-member",
+    "You aren’t a Member of that Venue anymore, or the link is wrong. If you need it again, ask its Owner for a new Invite.",
+  ],
+]);
+
+const noticeFor = (notice: string | undefined) =>
+  notice === undefined ? undefined : noticeText.get(notice);
+
 /**
  * Where a signed-in User lands. A User with no Venue is asked to create one.
  * A Member of one Venue goes straight to it. A Member of several, such as an
- * Owner who joined another Venue through an Invite, picks one.
+ * Owner who joined another Venue through an Invite, picks one. With a
+ * `notice`, such as after leaving a Venue, the page stays to show it.
  */
 export const HomePageNoDeps = Html.component({
   name: "HomePage",
+  props: Schema.Struct({ notice: Schema.optional(Schema.String) }),
   model: Schema.Struct({}),
   message: HomeMessage,
   queries: {
@@ -48,16 +62,26 @@ export const HomePageNoDeps = Html.component({
 }).make({
   init: () => ({}),
   update: {
+    // A notice stays on screen, so the User picks the Venue themselves.
     FoundVenue: ($, { venueId }) =>
-      $.run(
-        AppNavigation.Venue.replace({ params: { venueId } }).pipe(
-          Command.map(() => Message.Navigated())
-        )
-      ),
+      noticeFor($.props.notice) === undefined
+        ? $.run(
+            AppNavigation.Venue.replace({ params: { venueId } }).pipe(
+              Command.map(() => Message.Navigated())
+            )
+          )
+        : $.model,
     Navigated: ($) => $.model,
   },
-  view: (h) =>
-    AsyncResult.match(h.queries.venues, {
+  view: (h) => {
+    const text = noticeFor(h.props.notice);
+
+    const notice =
+      text === undefined
+        ? null
+        : h.p.class("notice").attr("role", "status").children(text);
+
+    return AsyncResult.match(h.queries.venues, {
       onInitial: () => h.p.class("loading").children("Loading…"),
       onFailure: () =>
         h.p
@@ -68,14 +92,17 @@ export const HomePageNoDeps = Html.component({
           ),
       onSuccess: ({ value }) => {
         if (value.length === 0) {
-          return CreateVenuePage(h, {});
+          return notice === null
+            ? CreateVenuePage(h, {})
+            : h.div.class("stack").children(notice, CreateVenuePage(h, {}));
         }
 
-        if (value.length === 1) {
+        if (value.length === 1 && notice === null) {
           return h.p.class("loading").children("Opening your Venue…");
         }
 
         return h.section.class("stack").children(
+          notice,
           h.h1.children("Your Venues"),
           h.ul.class("venue-list").children(
             ...value.map((membership) =>
@@ -100,7 +127,8 @@ export const HomePageNoDeps = Html.component({
           )
         );
       },
-    }),
+    });
+  },
 });
 
 export const HomePage = HomePageNoDeps.pipe(

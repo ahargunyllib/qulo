@@ -3,9 +3,15 @@ import { Route } from "effect/ui";
 
 // `/api/*` belongs to the Worker and never reaches the app.
 export const AppRoute = Route.union({
-  /** `signInError` explains why a Google sign-in came back here. */
+  /**
+   * `signInError` explains why a Google sign-in came back here. `notice`
+   * says why a Venue page sent the User here, such as after they left it.
+   */
   Home: Route.make("/", {
-    search: { signInError: Schema.optional(Schema.String) },
+    search: {
+      signInError: Schema.optional(Schema.String),
+      notice: Schema.optional(Schema.String),
+    },
   }),
   /**
    * Where a Magic link email points. The token is used only when the person
@@ -31,6 +37,10 @@ export const AppRoute = Route.union({
   }),
   /** The Roles of a Venue, for a Member who can make them. */
   VenueRoles: Route.make("/venues/:venueId/roles", {
+    params: { venueId: Schema.String },
+  }),
+  /** The Members of a Venue, for a Member who can manage them. */
+  VenueMembers: Route.make("/venues/:venueId/members", {
     params: { venueId: Schema.String },
   }),
   /** One Venue the signed-in User is a Member of. */

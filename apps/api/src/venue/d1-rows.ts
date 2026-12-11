@@ -3,6 +3,9 @@ import type {
   InviteRevoked,
   MemberInvited,
   MemberJoined,
+  MemberRemoved,
+  MemberRoleChanged,
+  OwnerHandedOver,
   RoleDeleted,
   RoleSaved,
   VenueCreated,
@@ -15,7 +18,9 @@ import type { SqlError } from "effect/sql";
 
 /**
  * Writes a Venue's D1 rows (`venues`, `roles`, `memberships`, `invites`) from the Events
- * its VenueObject wrote (ADR 0007). Every write is safe to repeat.
+ * its VenueObject wrote (ADR 0007). Every write is safe to repeat, and a row
+ * that more than one Event changes keeps the id of the newest, so an older
+ * Event written late never undoes a newer one.
  */
 export class D1Rows extends Context.Service<
   D1Rows,
@@ -42,6 +47,9 @@ export const hasD1Rows = Match.type<VenueEvent>().pipe(
     "MemberJoined.v1": () => true,
     "RoleSaved.v1": () => true,
     "RoleDeleted.v1": () => true,
+    "MemberRoleChanged.v1": () => true,
+    "MemberRemoved.v1": () => true,
+    "OwnerHandedOver.v1": () => true,
   })
 );
 
@@ -92,14 +100,86 @@ export const layer = Layer.effect(
          WHERE venue_id = ${venueId} AND id = ${payload.inviteId}`,
     ];
 
-    // A repeat changes nothing, and never undoes a later change of Role.
-    const memberJoined = ({ venueId, occurredAt, payload }: MemberJoined) => [
-      d1`INSERT INTO memberships (venue_id, user_id, role_id)
-         VALUES (${venueId}, ${payload.userId}, ${payload.roleId})
-         ON CONFLICT (venue_id, user_id) DO NOTHING`,
+    // One Member's row as Event `eventId` leaves it. Only a newer Event
+    // changes the row, so a repeat, or an older Event written late, never
+    // undoes a later change. A removed Member keeps a row with `removed_at`,
+    // so a late older Event can't bring them back.
+    const memberRow = (row: {
+      readonly venueId: string;
+      readonly userId: string;
+      readonly roleId: string;
+      readonly eventId: string;
+      readonly removedAt: string | null;
+    }) =>
+      d1`INSERT INTO memberships (venue_id, user_id, role_id, saved_by, removed_at)
+         VALUES (${row.venueId}, ${row.userId}, ${row.roleId}, ${row.eventId},
+                 ${row.removedAt})
+         ON CONFLICT (venue_id, user_id) DO UPDATE
+         SET role_id = excluded.role_id, saved_by = excluded.saved_by,
+             removed_at = excluded.removed_at
+         WHERE excluded.saved_by > memberships.saved_by`;
+
+    const memberJoined = ({
+      id,
+      venueId,
+      occurredAt,
+      payload,
+    }: MemberJoined) => [
+      memberRow({
+        venueId,
+        userId: payload.userId,
+        roleId: payload.roleId,
+        eventId: id,
+        removedAt: null,
+      }),
       d1`UPDATE invites
          SET accepted_at = COALESCE(accepted_at, ${DateTime.formatIso(occurredAt)})
          WHERE venue_id = ${venueId} AND id = ${payload.inviteId}`,
+    ];
+
+    const memberRoleChanged = ({ id, venueId, payload }: MemberRoleChanged) => [
+      memberRow({
+        venueId,
+        userId: payload.userId,
+        roleId: payload.roleId,
+        eventId: id,
+        removedAt: null,
+      }),
+    ];
+
+    const memberRemoved = ({
+      id,
+      venueId,
+      occurredAt,
+      payload,
+    }: MemberRemoved) => [
+      memberRow({
+        venueId,
+        userId: payload.userId,
+        roleId: payload.roleId,
+        eventId: id,
+        removedAt: DateTime.formatIso(occurredAt),
+      }),
+    ];
+
+    // The Owner on `venues` follows the same rule: only a newer Event moves it.
+    const ownerHandedOver = ({ id, venueId, payload }: OwnerHandedOver) => [
+      memberRow({
+        venueId,
+        userId: payload.to,
+        roleId: ownerRoleId,
+        eventId: id,
+        removedAt: null,
+      }),
+      memberRow({
+        venueId,
+        userId: payload.from,
+        roleId: payload.fromRoleId,
+        eventId: id,
+        removedAt: null,
+      }),
+      d1`UPDATE venues SET owner_id = ${payload.to}, owner_saved_by = ${id}
+         WHERE id = ${venueId} AND owner_saved_by < ${id}`,
     ];
 
     // Only a newer Event changes a saved Role, so a repeat, or an older Event
@@ -130,6 +210,9 @@ export const layer = Layer.effect(
         "MemberJoined.v1": memberJoined,
         "RoleSaved.v1": roleSaved,
         "RoleDeleted.v1": roleDeleted,
+        "MemberRoleChanged.v1": memberRoleChanged,
+        "MemberRemoved.v1": memberRemoved,
+        "OwnerHandedOver.v1": ownerHandedOver,
       })
     );
 

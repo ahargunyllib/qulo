@@ -105,23 +105,40 @@ const table: Table = {
     row("a Member without any", nobody, { _tag: "DeleteVenue" }, "owner-only"),
   ],
   HandOverOwner: [
-    row("the Owner", owner, { _tag: "HandOverOwner", to: someone }, "allowed"),
+    row(
+      "the Owner",
+      owner,
+      { _tag: "HandOverOwner", to: someone, toOwnsAVenue: false },
+      "allowed"
+    ),
     row(
       "the Owner, to themselves",
       owner,
-      { _tag: "HandOverOwner", to: self },
+      { _tag: "HandOverOwner", to: self, toOwnsAVenue: false },
       "already-owner"
+    ),
+    row(
+      "the Owner, to a Member who owns another Venue",
+      owner,
+      { _tag: "HandOverOwner", to: someone, toOwnsAVenue: true },
+      "owns-a-venue"
     ),
     row(
       "a Member with every Permission",
       member(...permissions),
-      { _tag: "HandOverOwner", to: someone },
+      { _tag: "HandOverOwner", to: someone, toOwnsAVenue: false },
+      "owner-only"
+    ),
+    row(
+      "a Member with every Permission, to themselves",
+      member(...permissions),
+      { _tag: "HandOverOwner", to: self, toOwnsAVenue: false },
       "owner-only"
     ),
     row(
       "a Member without any",
       nobody,
-      { _tag: "HandOverOwner", to: someone },
+      { _tag: "HandOverOwner", to: someone, toOwnsAVenue: false },
       "owner-only"
     ),
   ],
@@ -350,6 +367,28 @@ const table: Table = {
       member("manage-members"),
       { _tag: "RemoveMember", member: theOwner },
       "owner-is-fixed"
+    ),
+    row(
+      "a Member with manage-members, removing themselves",
+      member("manage-members"),
+      { _tag: "RemoveMember", member: self },
+      "allowed"
+    ),
+  ],
+  LeaveVenue: [
+    row("the Owner", owner, { _tag: "LeaveVenue" }, "owner-is-fixed"),
+    row(
+      "a Member with every Permission",
+      member(...permissions),
+      { _tag: "LeaveVenue" },
+      "allowed"
+    ),
+    row("a Member without any", nobody, { _tag: "LeaveVenue" }, "allowed"),
+    row(
+      "a User who isn't a Member",
+      user,
+      { _tag: "LeaveVenue" },
+      "not-a-member"
     ),
   ],
   ManageTables: simple({ _tag: "ManageTables" }, "manage-tables"),

@@ -41,6 +41,15 @@ import {
   RevokeInvite,
 } from "./venue/invite-commands.ts";
 import {
+  ChangeMemberRole,
+  HandOverOwner,
+  LeaveVenue,
+  ListMembers,
+  MemberOutcome,
+  MembersOutcome,
+  RemoveMember,
+} from "./venue/member-commands.ts";
+import {
   DeletedRoleOutcome,
   DeleteRole,
   ListRoles,
@@ -191,6 +200,33 @@ export default Cloudflare.Worker(
                   .getByName(command.venueId)
                   .deleteRole(Schema.encodeSync(DeleteRole)(command))
                   .pipe(Effect.orDie, Effect.flatMap(DeletedRoleOutcome.from)),
+              listMembers: (request) =>
+                venues
+                  .getByName(request.venueId)
+                  .listMembers(Schema.encodeSync(ListMembers)(request))
+                  .pipe(Effect.orDie, Effect.flatMap(MembersOutcome.from)),
+              changeMemberRole: (command) =>
+                venues
+                  .getByName(command.venueId)
+                  .changeMemberRole(
+                    Schema.encodeSync(ChangeMemberRole)(command)
+                  )
+                  .pipe(Effect.orDie, Effect.flatMap(MemberOutcome.from)),
+              removeMember: (command) =>
+                venues
+                  .getByName(command.venueId)
+                  .removeMember(Schema.encodeSync(RemoveMember)(command))
+                  .pipe(Effect.orDie, Effect.flatMap(MemberOutcome.from)),
+              leaveVenue: (command) =>
+                venues
+                  .getByName(command.venueId)
+                  .leaveVenue(Schema.encodeSync(LeaveVenue)(command))
+                  .pipe(Effect.orDie, Effect.flatMap(MemberOutcome.from)),
+              handOverOwner: (command) =>
+                venues
+                  .getByName(command.venueId)
+                  .handOverOwner(Schema.encodeSync(HandOverOwner)(command))
+                  .pipe(Effect.orDie, Effect.flatMap(MemberOutcome.from)),
             })
           ),
           Layer.provide(Auth.layer(authOptions)),

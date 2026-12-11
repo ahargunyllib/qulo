@@ -4,12 +4,14 @@ import {
   InviteId,
   InviteProblem,
   InviteRole,
+  MemberSummary,
   Membership,
   Permission,
   Role,
   RoleId,
   RoleNameInput,
   RoleSummary,
+  UserId,
   VenueId,
   VenueNameInput,
   VenueSettings,
@@ -76,6 +78,24 @@ export class RoleInUse extends Schema.TaggedError<RoleInUse>()(
   { members: Schema.Int, invites: Schema.Int },
   { httpApiStatus: HttpStatus.fromLiteral("Conflict") }
 ) {}
+
+/** The User isn't a Member of the Venue. They may have left or been removed. */
+export class MemberNotFound extends Schema.TaggedError<MemberNotFound>()(
+  "MemberNotFound",
+  {},
+  { httpApiStatus: HttpStatus.fromLiteral("NotFound") }
+) {}
+
+/**
+ * Every Member, the Owner first, then by when they joined. Also the Venue's
+ * Roles, to offer when changing a Member's Role or handing over the Owner
+ * Role, and its time zone, to show when each Member joined.
+ */
+export const VenueMembers = Schema.Struct({
+  members: Schema.Array(MemberSummary),
+  roles: Schema.Array(Role),
+  timeZone: Schema.TimeZoneNamedFromString,
+});
 
 /** A Role as a Member saves it: its name and every Permission it holds. */
 export const RoleInput = Schema.Struct({
@@ -258,6 +278,48 @@ export class VenuesApiGroup extends HttpApiGroup.make("venues")
       params: { venueId: VenueId, roleId: RoleId },
       success: HttpApiSchema.NoContent,
       error: [VenueNotFound, NotAllowed, RoleNotFound, RoleInUse],
+    })
+  )
+  .add(
+    // Every Member with their Role, for a Member who can manage Members.
+    HttpApiEndpoint.get("listMembers", "/:venueId/members", {
+      params: { venueId: VenueId },
+      success: VenueMembers,
+      error: [VenueNotFound, NotAllowed],
+    })
+  )
+  .add(
+    // Gives a Member another of the Venue's Roles.
+    HttpApiEndpoint.put("changeMemberRole", "/:venueId/members/:userId/role", {
+      params: { venueId: VenueId, userId: UserId },
+      payload: Schema.Struct({ roleId: RoleId }),
+      success: HttpApiSchema.NoContent,
+      error: [VenueNotFound, NotAllowed, MemberNotFound, RoleNotFound],
+    })
+  )
+  .add(
+    // Removes a Member. They lose access from their next request.
+    HttpApiEndpoint.delete("removeMember", "/:venueId/members/:userId", {
+      params: { venueId: VenueId, userId: UserId },
+      success: HttpApiSchema.NoContent,
+      error: [VenueNotFound, NotAllowed, MemberNotFound],
+    })
+  )
+  .add(
+    // The signed-in Member leaves the Venue. The Owner hands over first.
+    HttpApiEndpoint.post("leave", "/:venueId/leave", {
+      params: { venueId: VenueId },
+      success: HttpApiSchema.NoContent,
+      error: [VenueNotFound, NotAllowed],
+    })
+  )
+  .add(
+    // The Owner hands the Owner Role to another Member and keeps `keepRoleId`.
+    HttpApiEndpoint.post("handOverOwner", "/:venueId/owner", {
+      params: { venueId: VenueId },
+      payload: Schema.Struct({ to: UserId, keepRoleId: RoleId }),
+      success: HttpApiSchema.NoContent,
+      error: [VenueNotFound, NotAllowed, MemberNotFound, RoleNotFound],
     })
   )
   // Report every invalid value, not only the first.

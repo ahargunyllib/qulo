@@ -109,7 +109,9 @@ export const loadRoles = Effect.fn("VenueObject.loadRoles")(function* () {
 });
 
 /** The id of the Role the User holds in this Venue, if they are a Member. */
-const roleIdOf = Effect.fn("VenueObject.roleIdOf")(function* (userId: UserId) {
+export const roleIdOf = Effect.fn("VenueObject.roleIdOf")(function* (
+  userId: UserId
+) {
   const sql = yield* SqlClient.SqlClient;
 
   const member = yield* SqlSchema.findOneOption({

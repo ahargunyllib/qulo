@@ -7,6 +7,7 @@ import { SignOut } from "../api/auth.ts";
 import { HomePage } from "../pages/home.ts";
 import { InvitePage } from "../pages/invite.ts";
 import { VenueInvitesPage } from "../pages/venue-invites.ts";
+import { VenueMembersPage } from "../pages/venue-members.ts";
 import { VenueRolesPage } from "../pages/venue-roles.ts";
 import { VenueSettingsPage } from "../pages/venue-settings.ts";
 import { VenuePage } from "../pages/venue.ts";
@@ -43,6 +44,11 @@ const pageFor = (
           key: params.venueId,
           props: { venueId: params.venueId },
         }),
+      VenueMembers: ({ params }) =>
+        VenueMembersPage(h, {
+          key: params.venueId,
+          props: { venueId: params.venueId, userId: user.id },
+        }),
       VenueRoles: ({ params }) =>
         VenueRolesPage(h, {
           key: params.venueId,
@@ -55,7 +61,11 @@ const pageFor = (
               key: search.token,
               props: { token: search.token, user },
             }),
-      Home: () => HomePage(h, {}),
+      Home: ({ search }) =>
+        HomePage(h, {
+          key: search.notice ?? "",
+          props: { notice: search.notice },
+        }),
       MagicLink: () => HomePage(h, {}),
       NotFound: () => HomePage(h, {}),
     })

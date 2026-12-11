@@ -2,6 +2,7 @@ import type { Actor, Membership, RoleSummary } from "@qulo/domain";
 import {
   actorOfMembership,
   can,
+  canManageMembers,
   ownerRoleId,
   Permission,
   permissionDescriptions,
@@ -581,18 +582,43 @@ export const VenueRolesPageNoDeps = Html.component({
           )
         );
 
-    const deleteArea = (role: RoleSummary) => {
+    // Members move to another Role on the Members page, if the actor may.
+    const heldAlert = (
+      membership: Membership,
+      name: string,
+      members: number,
+      invites: number
+    ) =>
+      h.p
+        .class("alert")
+        .children(
+          heldText(name, members, invites),
+          members > 0 && canManageMembers(membership)
+            ? h.span.children(
+                " ",
+                h.a
+                  .attr("href", `${venueHref}/members`)
+                  .children("Change their Role on the Members page")
+              )
+            : null
+        );
+
+    const deleteArea = (membership: Membership, role: RoleSummary) => {
       const problem = model.deleteProblem;
 
       if (problem !== null && problem.roleId === role.id) {
-        return h.p
-          .class("alert")
-          .attr("role", "alert")
-          .children(
-            problem._tag === "Held"
-              ? heldText(role.name, problem.members, problem.invites)
-              : problem.text
-          );
+        return problem._tag === "Held"
+          ? h.div
+              .attr("role", "alert")
+              .children(
+                heldAlert(
+                  membership,
+                  role.name,
+                  problem.members,
+                  problem.invites
+                )
+              )
+          : h.p.class("alert").attr("role", "alert").children(problem.text);
       }
 
       if (model.confirming !== role.id) {
@@ -605,9 +631,7 @@ export const VenueRolesPageNoDeps = Html.component({
           .class("stack-tight")
           .attr("role", "alert")
           .children(
-            h.p
-              .class("alert")
-              .children(heldText(role.name, role.members, role.invites)),
+            heldAlert(membership, role.name, role.members, role.invites),
             h.div
               .class("venue-actions")
               .children(
@@ -726,7 +750,7 @@ export const VenueRolesPageNoDeps = Html.component({
           )
         ),
         why === null ? null : h.p.class("muted").children(why),
-        deleteArea(role),
+        deleteArea(membership, role),
         h.details
           .class("role-permissions")
           // A Role with every Permission starts closed: its list is long.
