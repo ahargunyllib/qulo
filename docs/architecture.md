@@ -72,8 +72,9 @@ Every change to a venue is a **Command** sent to its `VenueObject`:
 3. The `VenueObject` loads what it needs from its SQLite database and runs the pure policy check, `can(actor, action, resource)`.
 4. It runs the domain logic and gets the new state and a list of **Events**.
 5. It writes the state and the **Events** in one transaction. Either both are saved or neither is.
-6. It sends the change to every WebSocket on the **Board**.
-7. It sets an alarm, if one isn't set already, to send the new **Events** on.
+6. If the **Command** changed a **Venue**, its **Members**, **Roles** or **Invites**, it updates the matching D1 rows, safely repeatable, before it answers. A failed D1 write is retried from the alarm. See [ADR 0007](./adr/0007-venue-object-writes-its-d1-rows.md).
+7. It sends the change to every WebSocket on the **Board**.
+8. It sets an alarm, if one isn't set already, to send the new **Events** on.
 
 Because the `VenueObject` handles one **Command** at a time, two cashiers can't start the same **Table**, and a **Bill** can't be paid twice. See [ADR 0002](./adr/0002-one-durable-object-per-venue.md).
 
@@ -91,12 +92,15 @@ The `events` table in each venue's SQLite is append-only. It is the audit log an
 
 | Area | Events |
 | --- | --- |
-| Venue | `VenueCreated`, `VenueSettingsChanged`, `VenueDeleted` |
-| Members | `MemberInvited`, `InviteRevoked`, `MemberJoined`, `MemberRoleChanged`, `MemberRemoved` |
-| Setup | `TableTypeSaved`, `TableSaved`, `TableRemoved`, `RateRulesChanged`, `PackageSaved`, `MenuItemSaved`, `MenuItemAvailabilityChanged` |
-| Floor | `TableReserved`, `TableReservationCleared`, `SessionStarted`, `SessionMoved`, `SessionStopped` |
-| Orders | `OrderAdded`, `OrderVoided` |
-| Checkout | `DiscountApplied`, `BillPaid` |
+| Venue | `VenueCreated`, `VenueSettingsChanged`, `OwnerHandedOver`, `VenueDeleted` |
+| Roles and Members | `RoleSaved`, `RoleDeleted`, `MemberInvited`, `InviteRevoked`, `MemberJoined`, `MemberRoleChanged`, `MemberRemoved` |
+| Setup | `TableTypeSaved`, `TableSaved`, `TableRemoved`, `RateRulesChanged`, `SpecialDateSaved`, `SpecialDateRemoved`, `PackageSaved`, `MenuItemSaved`, `MenuItemAvailabilityChanged` |
+| Floor | `TableReserved`, `TableReservationCleared`, `SessionStarted`, `SessionMoved`, `SessionStopped`, `SessionTimesOverridden` |
+| Orders | `OrderAdded`, `OrderVoided`, `OrderOverridden` |
+| Checkout | `DiscountApplied`, `LineOverridden`, `PaymentRecorded`, `BillPaid`, `BalanceOwedRecorded`, `WriteOffRecorded`, `BalanceOwedPaid` |
+| Corrections | `BillCorrected` |
+
+Each ticket fixes the exact name and fields of its **Events** before they merge.
 
 Every type ends in `.v1`. A merged event version never changes. A breaking change adds `.v2`, and **Handlers** accept both. CI fails when a merged event schema changes, the same way `padukan` protects merged migrations.
 
@@ -120,8 +124,9 @@ The **Board** does not go through the queue. The `VenueObject` pushes to WebSock
 | `users` | id, email, name, Google subject, created at |
 | `auth_sessions` | hashed token, user, expires at |
 | `magic_links` | hashed token, email, expires at (15 minutes), used at |
-| `venues` | id, name, demo flag, expires at (demo only), created at |
-| `memberships` | venue, user, role |
+| `venues` | id, name, owner, demo flag, expires at (demo only), created at |
+| `roles` | venue, id, name, **Permissions**. A copy of the `VenueObject`'s `roles`. |
+| `memberships` | venue, user, role id |
 | `invites` | venue, email, role, hashed token, expires at |
 | `receipts` | token, venue, snapshot (JSON), paid at |
 | `report_daily_revenue`, `report_table_usage`, `report_item_sales` | read models per venue and **Business day** |
@@ -133,16 +138,22 @@ Every query on venue data in D1 is scoped by a `venue_id` that comes from a chec
 
 | Table | Holds |
 | --- | --- |
-| `settings` | time zone, business day cutoff, rounding step, minimum charge, tax, service charge |
-| `table_types`, `rate_rules`, `packages` | pricing setup |
+| `settings` | every **Venue setting**: see [the list in the product doc](./product.md#venue-settings) |
+| `roles`, `members`, `invites` | custom **Roles** and their **Permissions**, **Members** and pending **Invites** |
+| `table_types`, `rate_rules`, `special_dates`, `packages` | pricing setup |
 | `tables` | name, table type, reserved note |
 | `menu_categories`, `menu_items` | the menu, with prices and the available flag |
 | `sessions` | kind (open or package), package, started at, stopped at |
 | `segments` | session, table, started at, ended at |
 | `orders` | session, menu item, quantity, price copy, note, voided at |
-| `bills` | session, lines (JSON), totals, discount, payment method, paid at, paid by |
+| `bills`, `bill_lines` | session, totals, paid at, paid by. **Lines** only grow once a **Bill** is paid: **Corrections** add new ones. |
+| `payments` | bill, **Payment method**, amount, change, **Tip** |
+| `balances_owed` | bill, customer name, amount, paid at, or written off with a reason |
+| `overrides` | what was changed, the old and new value, reason, who and when |
 | `events` | the append-only event log and outbox, with a `sent_at` column |
 | `migrations` | which schema migrations have run in this object |
+
+Every timestamp in D1 and in the `VenueObject` is stored in UTC. Local time, from the **Venue**'s time zone setting, is used only to split **Time windows**, find the **Business day** and show times.
 
 Schema migrations live in the code and run when a `VenueObject` starts, before it handles its first **Command**. Like events, merged migrations are append-only.
 
@@ -151,7 +162,7 @@ Schema migrations live in the code and run when a `VenueObject` starts, before i
 - **Google**: OpenID Connect with PKCE and a signed, short-lived `state`.
 - **Magic link**: a random token, stored only as a hash, single use, and expired after 15 minutes. Sent through Resend.
 - **Auth session**: a random token in an `HttpOnly`, `Secure`, `SameSite=Lax` cookie, stored as a hash in D1.
-- **Policy**: one pure function, `can(actor, action, resource)`, in `packages/domain`. **Admins** can do everything. **Cashiers** run **Sessions**, **Orders** and checkout, and see today's report. Rules based on the resource: **Orders** can only be voided while the **Session** is unpaid, paid **Bills** never change, and **Demo venues** can't send email or **Invites**. See [ADR 0005](./adr/0005-authorization-policy.md).
+- **Policy**: one pure function, `can(actor, action, resource)`, in `packages/domain`. Each **Venue** makes its own **Roles** from a fixed list of **Permissions**. The built-in **Owner** holds every **Permission**. Rules on top: only the **Owner** deletes the **Venue** or hands over the **Owner** **Role**, nobody grants a **Permission** they don't hold, a paid **Bill** changes only through a **Correction**, and **Demo venues** can't send email or **Invites**. See [ADR 0006](./adr/0006-custom-roles-with-a-built-in-owner.md) and [ADR 0009](./adr/0009-overrides-and-corrections.md).
 
 See [ADR 0004](./adr/0004-google-and-magic-link-sign-in.md) for why we write sign-in ourselves.
 
@@ -159,7 +170,7 @@ See [ADR 0004](./adr/0004-google-and-magic-link-sign-in.md) for why we write sig
 
 1. "Try the demo" checks Turnstile, then creates a **Venue** with the demo flag and an expiry 24 hours ahead.
 2. The `VenueObject` loads seed data: tables, rates, a menu, a few running **Sessions** and two weeks of history.
-3. The visitor gets a temporary **User** and auth session and is the venue's **Admin**.
+3. The visitor gets a temporary **User** and auth session and is the venue's **Owner**. The **Demo venue** skips setup and uses seed **Venue settings**.
 4. Cron deletes expired **Demo venues** through the normal deletion path, so `VenueDeleted` cleans up D1.
 
 Seeded history is written straight into the read models instead of through the queue, so one demo costs a fixed, small number of queue messages.

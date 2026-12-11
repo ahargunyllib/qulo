@@ -27,9 +27,11 @@ How the parts talk is in [docs/architecture.md](docs/architecture.md). The order
 - Effect 4 everywhere. Before writing Effect code, run `pnpm exec effect-solutions show <topic>...` for the relevant topics, and check `~/.local/share/effect-solutions/effect` for the v4 API. The Effect docs online mostly describe v3.
 - Name things with the terms in `GLOSSARY.md`. Write "auth session" for a sign-in and "Session" only for play time.
 - Every write to a Venue is a Command handled by its `VenueObject`, which writes state and Events in one transaction ([ADR 0002](docs/adr/0002-one-durable-object-per-venue.md), [ADR 0003](docs/adr/0003-event-log-as-outbox-with-queues.md)). A Venue write that skips the `VenueObject` is a design bug.
-- Every permission check goes through `can()` in `packages/domain` ([ADR 0005](docs/adr/0005-authorization-policy.md)).
+- Every permission check goes through `can()` in `packages/domain`. **Roles** are data, so check a **Permission**, never a **Role** name ([ADR 0006](docs/adr/0006-custom-roles-with-a-built-in-owner.md)).
+- When a business rule could differ between **Venues**, make it a **Venue setting** with a suggested answer in setup, and test every answer. Don't hardcode one hall's rule ([ADR 0008](docs/adr/0008-every-business-rule-is-a-venue-setting.md)).
+- Every after-the-fact fix is an **Override** or a **Correction**, with a **Permission**, a reason and an **Event**. Never edit a paid **Bill** or rewrite a recorded time in place ([ADR 0009](docs/adr/0009-overrides-and-corrections.md)).
 - Every queue Handler must give the same result when it sees an Event twice.
-- Money is whole rupiah in an integer. Time comes from the server clock.
+- Money is whole rupiah in an integer. Percentages are whole basis points (11% is 1100). Time comes from the server clock and is stored in UTC. Convert to the **Venue**'s time zone only to split **Time windows**, find the **Business day** or show a time.
 - Model an absent value as `Option` in Effect code. At a JSON or SQL boundary it stays `null`: use `Schema.OptionFromNullOr`.
 - Check every runtime path against the Cloudflare Free plan limits in [docs/architecture.md](docs/architecture.md), especially 10 ms of CPU per request and the daily queue operations.
 
