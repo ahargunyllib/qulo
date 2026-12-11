@@ -260,8 +260,45 @@ const utcPlay = (from: string, to: string) => ({
   endedAt: DateTime.makeUnsafe(to),
 });
 
+/** From 10:00 to 01:30 at Rp60,000, then free: an edge in the repeated hour. */
+const lateRules = rulesFor({
+  weekly: [
+    {
+      days: weekdays,
+      start: hm("10:00"),
+      end: hm("01:30"),
+      hourlyRate: 60_000,
+    },
+    { days: weekdays, start: hm("01:30"), end: hm("10:00"), hourlyRate: 0 },
+  ],
+  specialDates: [],
+});
+
 describe("daylight saving time", () => {
   checkRows([
+    {
+      // 06:00Z to 06:30Z is 01:00 to 01:30 EST, the second pass through it.
+      name: "a window edge inside the repeated hour holds on its second pass",
+      input: {
+        settings: settingsWith({ timeZone: newYork, roundingStep: 1 }),
+        rateRules: lateRules,
+        segments: [utcPlay("2026-11-01T06:00:00Z", "2026-11-01T06:30:00Z")],
+      },
+      lines: ["table-time 30000"],
+      total: 30_000,
+    },
+    {
+      // 01:00 to 01:30 EDT at Rp60,000, 01:30 EDT to 01:00 EST free, then
+      // 01:00 to 01:30 EST at Rp60,000 again, then free.
+      name: "the wall clock prices both passes through the repeated hour",
+      input: {
+        settings: settingsWith({ timeZone: newYork, roundingStep: 1 }),
+        rateRules: lateRules,
+        segments: [utcPlay("2026-11-01T05:00:00Z", "2026-11-01T07:00:00Z")],
+      },
+      lines: ["table-time 60000"],
+      total: 60_000,
+    },
     {
       // 00:30 EDT to 02:30 EST is three hours: 01:00 to 02:00 happens twice.
       name: "the repeated hour counts, at the wall-clock window",

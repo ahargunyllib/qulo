@@ -1,6 +1,7 @@
 import { DateTime } from "effect";
 
 import { coverage, joinTouching } from "./coverage.ts";
+import type { Covered } from "./coverage.ts";
 import {
   specialDateIntervals,
   weekdays,
@@ -16,6 +17,8 @@ const millisPerMinute = 60_000;
 
 const minutesPerDay = 24 * 60;
 
+const minutesPerWeek = 7 * minutesPerDay;
+
 /** An instant, with any seconds dropped. */
 export const toEpochMinute = (instant: DateTime.DateTime): EpochMinute =>
   Math.floor(DateTime.toEpochMillis(instant) / millisPerMinute);
@@ -30,140 +33,222 @@ export interface TimePiece {
   readonly hourlyRate: number;
 }
 
-interface CalendarDate {
-  readonly year: number;
-  readonly month: number;
-  readonly day: number;
+/**
+ * Wall-clock minutes since 1970-01-01 00:00 in the Venue's time zone. A local
+ * minute divided by a day gives the local date, with no time zone lookup.
+ */
+type LocalMinute = number;
+
+/** 1970-01-05, the first Monday of the local minute count. */
+const firstMonday: LocalMinute = 4 * minutesPerDay;
+
+/** `value` modulo `cycle`, never negative. */
+const modulo = (value: number, cycle: number) =>
+  ((value % cycle) + cycle) % cycle;
+
+const isoDateOfDay = (day: number) =>
+  new Date(day * minutesPerDay * millisPerMinute).toISOString().slice(0, 10);
+
+/**
+ * A Table type's Rate rules laid out once for pricing: the weekly windows on
+ * the week from Monday 00:00, and each Special date's windows on its own day,
+ * from `dayStart` minutes after local midnight.
+ */
+interface LaidOutRules {
+  readonly week: readonly Covered<number>[];
+  readonly dayStart: number;
+  readonly specialDates: ReadonlySet<string>;
+  readonly specialDays: Map<string, readonly Covered<number>[]>;
+  readonly rules: RateRules;
 }
 
-const pad = (value: number, length: number) =>
-  String(value).padStart(length, "0");
+const laidOutCache = new WeakMap<RateRules, Map<number, LaidOutRules>>();
 
-const isoDate = (date: CalendarDate) =>
-  `${pad(date.year, 4)}-${pad(date.month, 2)}-${pad(date.day, 2)}`;
+const layOut = (rules: RateRules, dayStart: number): LaidOutRules => {
+  const byDayStart = laidOutCache.get(rules) ?? new Map<number, LaidOutRules>();
+  laidOutCache.set(rules, byDayStart);
 
-const asUtcDate = (date: CalendarDate) =>
-  new Date(Date.UTC(date.year, date.month - 1, date.day));
+  const cached = byDayStart.get(dayStart);
 
-const addDays = (date: CalendarDate, days: number): CalendarDate => {
-  const moved = new Date(Date.UTC(date.year, date.month - 1, date.day + days));
+  if (cached !== undefined) {
+    return cached;
+  }
+
+  const laidOut: LaidOutRules = {
+    week: coverage(weeklyIntervals(rules.weekly), minutesPerWeek),
+    dayStart,
+    specialDates: new Set(rules.specialDates.map((special) => special.date)),
+    specialDays: new Map(),
+    rules,
+  };
+
+  byDayStart.set(dayStart, laidOut);
+
+  return laidOut;
+};
+
+const specialDay = (laidOut: LaidOutRules, date: string) => {
+  const cached = laidOut.specialDays.get(date);
+
+  if (cached !== undefined) {
+    return cached;
+  }
+
+  const pieces = coverage(
+    specialDateIntervals(
+      windowsOn(laidOut.rules.specialDates, date),
+      laidOut.dayStart
+    ),
+    minutesPerDay
+  );
+
+  laidOut.specialDays.set(date, pieces);
+
+  return pieces;
+};
+
+/** The piece that holds `position`, which must have exactly one rate. */
+const rateAt = (
+  pieces: readonly Covered<number>[],
+  position: number,
+  at: () => string
+) => {
+  let low = 0;
+  let high = pieces.length - 1;
+
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+
+    if ((pieces[middle]?.start ?? 0) <= position) {
+      low = middle;
+    } else {
+      high = middle - 1;
+    }
+  }
+
+  const piece = pieces[low];
+  const [hourlyRate] = piece?.keys ?? [];
+
+  if (
+    piece === undefined ||
+    piece.keys.length !== 1 ||
+    hourlyRate === undefined
+  ) {
+    throw new Error(
+      `Rate rules must cover ${at()} exactly once. Validate them before pricing.`
+    );
+  }
+
+  return { end: piece.end, hourlyRate };
+};
+
+/**
+ * The hourly rate at a local minute, and the local minute where that rate's
+ * window ends. A Special date replaces the weekly windows for its day.
+ */
+const windowAt = (laidOut: LaidOutRules, local: LocalMinute) => {
+  const day = Math.floor((local - laidOut.dayStart) / minutesPerDay);
+  const dayStart = day * minutesPerDay + laidOut.dayStart;
+  const date = laidOut.specialDates.size > 0 ? isoDateOfDay(day) : "";
+
+  if (laidOut.specialDates.has(date)) {
+    const found = rateAt(
+      specialDay(laidOut, date),
+      local - dayStart,
+      () => date
+    );
+
+    return { end: dayStart + found.end, hourlyRate: found.hourlyRate };
+  }
+
+  const position = modulo(local - firstMonday, minutesPerWeek);
+
+  const found = rateAt(
+    laidOut.week,
+    position,
+    () => weekdays[Math.floor(position / minutesPerDay)] ?? ""
+  );
+
+  const end = local + found.end - position;
 
   return {
-    year: moved.getUTCFullYear(),
-    month: moved.getUTCMonth() + 1,
-    day: moved.getUTCDate(),
+    end:
+      laidOut.specialDates.size > 0
+        ? Math.min(end, dayStart + minutesPerDay)
+        : end,
+    hourlyRate: found.hourlyRate,
   };
 };
 
-const localDateOf = (
-  minute: EpochMinute,
-  timeZone: DateTime.TimeZone
-): CalendarDate => {
-  const parts = DateTime.toParts(
-    DateTime.setZone(fromEpochMinute(minute), timeZone)
+/** The time zone's offset at an instant, in minutes. */
+const offsetAt = (minute: EpochMinute, timeZone: DateTime.TimeZone) =>
+  Math.round(
+    DateTime.zonedOffset(
+      DateTime.makeZonedUnsafe(minute * millisPerMinute, { timeZone })
+    ) / millisPerMinute
   );
 
-  return { year: parts.year, month: parts.month, day: parts.day };
-};
-
-/**
- * The instant of a local wall-clock time. In a daylight saving gap it takes
- * the later instant, and in a repeated hour the earlier one, so local times in
- * order stay in order.
- */
-const instantOf = (
-  date: CalendarDate,
-  minuteOfDay: number,
-  timeZone: DateTime.TimeZone
-): EpochMinute => {
-  const day = minuteOfDay === minutesPerDay ? addDays(date, 1) : date;
-  const minute = minuteOfDay % minutesPerDay;
-
-  return toEpochMinute(
-    DateTime.makeZonedUnsafe(
-      {
-        ...day,
-        hour: Math.floor(minute / 60),
-        minute: minute % 60,
-      },
-      { timeZone, adjustForTimeZone: true, disambiguation: "compatible" }
-    )
-  );
-};
-
-/** Monday is 0. */
-const weekdayIndex = (date: CalendarDate) =>
-  (asUtcDate(date).getUTCDay() + 6) % 7;
-
-interface DayWindow {
-  readonly start: number;
-  readonly end: number;
-  readonly hourlyRate: number;
+interface OffsetRun {
+  readonly start: EpochMinute;
+  readonly end: EpochMinute;
+  /** Local minute minus epoch minute. */
+  readonly offset: number;
 }
 
-const onlyRate = (keys: readonly number[], at: string) => {
-  const [rate] = keys;
-
-  if (keys.length !== 1 || rate === undefined) {
-    throw new Error(
-      `Rate rules must cover ${at} exactly once. Validate them before pricing.`
-    );
-  }
-
-  return rate;
-};
-
 /**
- * The windows that price one local date, from 00:00 to 24:00. A Special date
- * replaces the weekly windows for its date only.
+ * Cuts `[start, end)` wherever the time zone's offset changes. It looks up the
+ * offset once a day, and searches for the minute of the change only in a day
+ * where the offset changed. It assumes the offset never changes twice in one
+ * day.
  */
-const windowsForDate = (
-  rules: RateRules,
-  date: CalendarDate
-): readonly DayWindow[] => {
-  const special = windowsOn(rules.specialDates, isoDate(date));
+const offsetRuns = (
+  start: EpochMinute,
+  end: EpochMinute,
+  timeZone: DateTime.TimeZone
+): readonly OffsetRun[] => {
+  const runs: OffsetRun[] = [];
+  let runStart = start;
+  let offset = offsetAt(start, timeZone);
+  let known = start;
 
-  if (special.length > 0) {
-    return coverage(specialDateIntervals(special), minutesPerDay).map(
-      (piece) => ({
-        start: piece.start,
-        end: piece.end,
-        hourlyRate: onlyRate(piece.keys, isoDate(date)),
-      })
-    );
+  while (known < end - 1) {
+    const probe = Math.min(known + minutesPerDay, end - 1);
+
+    if (offsetAt(probe, timeZone) === offset) {
+      known = probe;
+    } else {
+      let low = known;
+      let high = probe;
+
+      while (high - low > 1) {
+        const middle = Math.floor((low + high) / 2);
+
+        if (offsetAt(middle, timeZone) === offset) {
+          low = middle;
+        } else {
+          high = middle;
+        }
+      }
+
+      runs.push({ start: runStart, end: high, offset });
+      runStart = high;
+      known = high;
+      offset = offsetAt(high, timeZone);
+    }
   }
 
-  const dayStart = weekdayIndex(date) * minutesPerDay;
+  runs.push({ start: runStart, end, offset });
 
-  return coverage(weeklyIntervals(rules.weekly), 7 * minutesPerDay)
-    .filter(
-      (piece) => piece.end > dayStart && piece.start < dayStart + minutesPerDay
-    )
-    .map((piece) => ({
-      start: Math.max(piece.start, dayStart) - dayStart,
-      end: Math.min(piece.end, dayStart + minutesPerDay) - dayStart,
-      hourlyRate: onlyRate(piece.keys, weekdays[weekdayIndex(date)] ?? ""),
-    }));
-};
-
-const localDatesBetween = (
-  first: CalendarDate,
-  last: CalendarDate
-): readonly CalendarDate[] => {
-  const days = Math.round(
-    (asUtcDate(last).getTime() - asUtcDate(first).getTime()) /
-      (minutesPerDay * millisPerMinute)
-  );
-
-  return Array.from({ length: days + 1 }, (_, offset) =>
-    addDays(first, offset)
-  );
+  return runs;
 };
 
 /**
  * Splits `[start, end)` wherever a Time window begins or ends, in the Venue's
- * local time, and gives each piece its hourly rate. Daylight saving changes
- * count real elapsed minutes.
+ * local time, and gives each piece its hourly rate.
+ *
+ * Each minute is priced by the window that the Venue's wall clock shows then.
+ * Daylight saving changes count real elapsed minutes: both passes through a
+ * repeated hour are priced by the clock, and a skipped hour is never played.
  */
 export const splitByTimeWindows = (
   start: EpochMinute,
@@ -175,21 +260,29 @@ export const splitByTimeWindows = (
     return [];
   }
 
-  const dates = localDatesBetween(
-    localDateOf(start, timeZone),
-    localDateOf(end - 1, timeZone)
-  );
+  const laidOut = layOut(rules, 0);
+  const pieces: TimePiece[] = [];
 
-  const pieces = dates.flatMap((date) =>
-    windowsForDate(rules, date).map((window) => ({
-      start: Math.max(start, instantOf(date, window.start, timeZone)),
-      end: Math.min(end, instantOf(date, window.end, timeZone)),
-      hourlyRate: window.hourlyRate,
-    }))
-  );
+  for (const run of offsetRuns(start, end, timeZone)) {
+    let local = run.start + run.offset;
+    const localEnd = run.end + run.offset;
+
+    while (local < localEnd) {
+      const window = windowAt(laidOut, local);
+      const next = Math.min(window.end, localEnd);
+
+      pieces.push({
+        start: local - run.offset,
+        end: next - run.offset,
+        hourlyRate: window.hourlyRate,
+      });
+
+      local = next;
+    }
+  }
 
   return joinTouching(
-    pieces.filter((piece) => piece.end > piece.start),
+    pieces,
     (last, next) => last.hourlyRate === next.hourlyRate
   );
 };

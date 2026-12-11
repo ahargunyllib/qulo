@@ -102,13 +102,17 @@ export const weeklyIntervals = (
     )
   );
 
-/** A Special date's windows on the date's own cycle. */
+/**
+ * A Special date's windows on the date's own cycle, which starts `dayStart`
+ * minutes after local midnight. Positions count from that start.
+ */
 export const specialDateIntervals = (
-  windows: readonly SpecialDateWindow[]
+  windows: readonly SpecialDateWindow[],
+  dayStart = 0
 ): readonly Interval<number>[] =>
   windows.flatMap((window) =>
     onCycle(
-      window.start,
+      (window.start - dayStart + minutesPerDay) % minutesPerDay,
       windowMinutes(window),
       minutesPerDay,
       window.hourlyRate
