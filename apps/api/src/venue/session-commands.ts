@@ -1,12 +1,22 @@
-import type { BoardTable } from "@qulo/api";
+import type { BoardTable, RunningPackage } from "@qulo/api";
 import { Board, StartedSession, StoppedSession } from "@qulo/api";
-import type { SessionSegment, VenueEvent } from "@qulo/domain";
+import type {
+  SessionKind,
+  SessionSegment,
+  VenueEvent,
+  VenueSettings,
+  TableTypeId,
+} from "@qulo/domain";
 import {
   can,
   CorrelationId,
   lineView,
+  packageClockOf,
+  PackageId,
+  packagePhaseAt,
   pricingSettingKeys,
   priceTableTime,
+  runningTableStatus,
   SegmentId,
   SessionId,
   SessionStarted,
@@ -34,6 +44,7 @@ import {
   requireVenue,
   VenueGone,
 } from "./commands.ts";
+import { loadPackages } from "./package-rows.ts";
 import { loadRatesOf } from "./rate-rows.ts";
 import type { StoredSegment } from "./session-rows.ts";
 import {
@@ -60,6 +71,8 @@ import { loadTables, loadTableTypes } from "./table-rows.ts";
  * - `table-in-play`: a Session is already running on the Table.
  * - `session-not-found`: the Venue has no Session with this id.
  * - `session-not-running`: the Session already stopped.
+ * - `package-not-found`: the Venue has no active Package with this id. It may
+ *   be archived.
  */
 export class SessionRejected extends Schema.TaggedError<SessionRejected>()(
   "SessionRejected",
@@ -69,8 +82,15 @@ export class SessionRejected extends Schema.TaggedError<SessionRejected>()(
       "table-in-play",
       "session-not-found",
       "session-not-running",
+      "package-not-found",
     ]),
   }
+) {}
+
+/** The Package belongs to another Table type than the Table's. */
+export class PackageForOtherTableType extends Schema.TaggedError<PackageForOtherTableType>()(
+  "PackageForOtherTableType",
+  { tableTypeName: TableTypeName }
 ) {}
 
 /** The Table's Table type has no Rate rules yet, so no Session can start there. */
@@ -85,12 +105,16 @@ export class ReadBoard extends Schema.Class<ReadBoard>("ReadBoard")({
   actorId: UserId,
 }) {}
 
-/** Start Session: an Open session on a Free Table, from the server clock. */
+/**
+ * Start Session on a Free Table, from the server clock: an Open session, or a
+ * Package session with one of the Table type's active Packages.
+ */
 export class StartSession extends Schema.Class<StartSession>("StartSession")({
   venueId: VenueId,
   actorId: UserId,
   correlationId: CorrelationId,
   tableId: TableId,
+  packageId: Schema.OptionFromNullOr(PackageId),
 }) {}
 
 /**
@@ -162,10 +186,40 @@ const pricedSegments = (
   });
 
 /**
+ * A running Package session's Package as the Board shows it: when it runs
+ * out and warns, by the Venue's settings now, and its phase at `now`. None
+ * for an Open session.
+ */
+const runningPackageOf = (
+  kind: SessionKind,
+  segments: readonly SessionSegment[],
+  settings: Pick<VenueSettings, "packageOnMove" | "packageWarningMinutes">,
+  now: DateTime.Utc
+): Option.Option<RunningPackage> => {
+  if (kind.kind === "open") {
+    return Option.none();
+  }
+
+  return Option.map(
+    packageClockOf(segments, kind.package, settings),
+    (clock) => ({
+      packageId: kind.packageId,
+      packageName: kind.packageName,
+      minutes: kind.package.minutes,
+      runsOutAt: clock.runsOutAt,
+      warnsAt: clock.warnsAt,
+      phase: packagePhaseAt(clock, now),
+    })
+  );
+};
+
+/**
  * The Board: every active Table in order with its Table status, and the
  * running Session's time and estimate, priced at the server's `now` by the
- * pricing engine with the Venue's settings as they are now. Read in one
- * transaction, so a Command can't land halfway through.
+ * pricing engine with the Venue's settings as they are now. A Package
+ * session's Table is Time's up once its Package runs out. With the active
+ * Packages, for the start picker. Read in one transaction, so a Command
+ * can't land halfway through.
  */
 export const readBoard = Effect.fn("VenueObject.readBoard")(function* (
   request: ReadBoard
@@ -187,6 +241,7 @@ export const readBoard = Effect.fn("VenueObject.readBoard")(function* (
       const segments = yield* loadRunningSegments();
       const versions = yield* loadVersionsOf(segments);
       const awaiting = yield* loadAwaitingPayment(awaitingPaymentShown + 1);
+      const packages = yield* loadPackages();
 
       const running = new Map(
         segments.flatMap((segment) =>
@@ -210,27 +265,39 @@ export const readBoard = Effect.fn("VenueObject.readBoard")(function* (
           };
         }
 
+        const played = pricedSegments(
+          segments.filter((one) => one.sessionId === session.id),
+          versions
+        );
+
         const estimate = priceTableTime({
           settings: pricing,
           kind: session.kind,
-          segments: pricedSegments(
-            segments.filter((one) => one.sessionId === session.id),
-            versions
-          ),
+          segments: played,
           until: now,
         });
+
+        const packageNow = runningPackageOf(
+          session.kind,
+          played,
+          settings,
+          now
+        );
 
         return {
           id: table.id,
           name: table.name,
           tableTypeId: table.tableTypeId,
-          status: "playing",
+          status: runningTableStatus(
+            Option.map(packageNow, (found) => found.phase)
+          ),
           session: Option.some({
             sessionId: session.id,
             kind: session.kind.kind,
             startedAt: session.startedAt,
             minutes: estimate.minutes,
             estimate: estimate.amount,
+            package: packageNow,
           }),
         };
       };
@@ -244,6 +311,7 @@ export const readBoard = Effect.fn("VenueObject.readBoard")(function* (
           hasRateRules: withRates.has(type.id),
         })),
         tables: tables.map(boardTable),
+        packages,
         awaitingPayment: awaiting.slice(0, awaitingPaymentShown),
         moreAwaitingPayment: awaiting.length > awaitingPaymentShown,
       });
@@ -252,11 +320,51 @@ export const readBoard = Effect.fn("VenueObject.readBoard")(function* (
 }, Effect.scoped);
 
 /**
- * Start Session. In one transaction: the Table must be active and Free, and
- * its Table type must have Rate rules. Writes the Session, its first Segment
- * with the Rate rules version in force now, and `SessionStarted.v1`. The
- * VenueObject handles Commands one at a time, so of two starts on one Table
- * the second finds it playing.
+ * What a new Session is priced as: Open, or a Package session that copies the
+ * terms of one of the Table type's active Packages now, so editing or
+ * archiving the Package later never changes it.
+ */
+const sessionKindFor = Effect.fn("VenueObject.sessionKindFor")(function* (
+  packageId: Option.Option<PackageId>,
+  tableTypeId: TableTypeId
+) {
+  if (Option.isNone(packageId)) {
+    return { kind: "open" } satisfies SessionKind;
+  }
+
+  const found = (yield* loadPackages()).find(
+    (candidate) => candidate.id === packageId.value
+  );
+
+  if (found === undefined) {
+    return yield* new SessionRejected({ problem: "package-not-found" });
+  }
+
+  if (found.terms.tableTypeId !== tableTypeId) {
+    const tableType = (yield* loadTableTypes()).find(
+      (type) => type.id === tableTypeId
+    );
+
+    return yield* new PackageForOtherTableType({
+      tableTypeName: tableType?.name ?? TableTypeName.make("This Table type"),
+    });
+  }
+
+  return {
+    kind: "package",
+    packageId: found.id,
+    packageName: found.name,
+    package: found.terms,
+  } satisfies SessionKind;
+});
+
+/**
+ * Start Session. In one transaction: the Table must be active and Free, its
+ * Table type must have Rate rules, and a Package must be active and of that
+ * Table type. Writes the Session, with the Package's terms copied for a
+ * Package session, its first Segment with the Rate rules version in force
+ * now, and `SessionStarted.v1`. The VenueObject handles Commands one at a
+ * time, so of two starts on one Table the second finds it playing.
  */
 export const startSession = Effect.fn("VenueObject.startSession")(function* (
   command: StartSession
@@ -268,6 +376,10 @@ export const startSession = Effect.fn("VenueObject.startSession")(function* (
     correlation_id: command.correlationId,
     command: "StartSession",
     table_id: command.tableId,
+    ...Option.match(command.packageId, {
+      onNone: () => ({}),
+      onSome: (packageId) => ({ package_id: packageId }),
+    }),
   });
 
   const now = yield* DateTime.now;
@@ -302,10 +414,12 @@ export const startSession = Effect.fn("VenueObject.startSession")(function* (
         });
       }
 
+      const kind = yield* sessionKindFor(command.packageId, table.tableTypeId);
+
       yield* insertSession(
         {
           id: sessionId,
-          kind: { kind: "open" },
+          kind,
           startedBy: command.actorId,
         },
         {
@@ -327,7 +441,7 @@ export const startSession = Effect.fn("VenueObject.startSession")(function* (
             tableId: table.id,
             tableTypeId: table.tableTypeId,
             rateRulesVersion: rates.value.version,
-            session: { kind: "open" },
+            session: kind,
           },
         }),
         ...(yield* clearReservation(table.id)),
@@ -458,13 +572,19 @@ export const stopSession = Effect.fn("VenueObject.stopSession")(function* (
 }, Effect.scoped);
 
 /** Any refusal a Session call can answer with, besides its value. */
-type Refusal = CommandRefused | VenueGone | SessionRejected | NoRateRulesYet;
+type Refusal =
+  | CommandRefused
+  | VenueGone
+  | SessionRejected
+  | NoRateRulesYet
+  | PackageForOtherTableType;
 
 const isRefusal = (failure: unknown): failure is Refusal =>
   failure instanceof CommandRefused ||
   failure instanceof VenueGone ||
   failure instanceof SessionRejected ||
-  failure instanceof NoRateRulesYet;
+  failure instanceof NoRateRulesYet ||
+  failure instanceof PackageForOtherTableType;
 
 /**
  * What a Session call answers across the VenueObject's RPC boundary: its
@@ -478,6 +598,7 @@ const outcomeOf = <A, I>(value: Schema.Codec<A, I>) => {
     VenueGone,
     SessionRejected,
     NoRateRulesYet,
+    PackageForOtherTableType,
   ]);
 
   const encode = Schema.encodeEffect(schema);

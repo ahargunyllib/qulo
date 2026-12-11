@@ -1,4 +1,8 @@
 import {
+  Package,
+  PackageId,
+  PackageName,
+  PackagePhase,
   Rupiah,
   SegmentId,
   SessionId,
@@ -18,6 +22,7 @@ import * as HttpApiEndpoint from "effect/http-api/HttpApiEndpoint";
 import * as HttpApiGroup from "effect/http-api/HttpApiGroup";
 
 import { RequireAuth } from "./auth.ts";
+import { PackageNotFound } from "./packages.ts";
 import { TableNotFound } from "./tables.ts";
 import { ExplainInvalidRequest, NotAllowed, VenueNotFound } from "./venues.ts";
 
@@ -37,6 +42,16 @@ export class TableAlreadyPlaying extends Schema.TaggedError<TableAlreadyPlaying>
  */
 export class NoRateRules extends Schema.TaggedError<NoRateRules>()(
   "NoRateRules",
+  { tableTypeName: TableTypeName },
+  { httpApiStatus: HttpStatus.fromLiteral("Conflict") }
+) {}
+
+/**
+ * The Package belongs to another Table type than the Table's, so it can't
+ * start there. The start picker offers only the Table type's own Packages.
+ */
+export class PackageNotForTableType extends Schema.TaggedError<PackageNotForTableType>()(
+  "PackageNotForTableType",
   { tableTypeName: TableTypeName },
   { httpApiStatus: HttpStatus.fromLiteral("Conflict") }
 ) {}
@@ -68,8 +83,27 @@ export const BoardTableType = Schema.Struct({
 export type BoardTableType = typeof BoardTableType.Type;
 
 /**
+ * A running Package session's Package, as it copied it when it started:
+ * when it runs out by the server clock, when the Board warns (none when the
+ * Venue doesn't warn), and its phase at the Board's `now`. A tablet moves
+ * through the phases between reads with `packagePhaseAt`, from the server's
+ * clock.
+ */
+export const RunningPackage = Schema.Struct({
+  packageId: PackageId,
+  packageName: PackageName,
+  minutes: Schema.Int,
+  runsOutAt: Timestamp,
+  warnsAt: Schema.OptionFromNullOr(Timestamp),
+  phase: PackagePhase,
+});
+
+export type RunningPackage = typeof RunningPackage.Type;
+
+/**
  * The Session running on a Table. `estimate` is its table time so far, in
- * whole rupiah, priced by the pricing engine at the Board's `now`.
+ * whole rupiah, priced by the pricing engine at the Board's `now`: for a
+ * Package session, the Package's price and any overtime.
  */
 export const RunningSession = Schema.Struct({
   sessionId: SessionId,
@@ -77,6 +111,7 @@ export const RunningSession = Schema.Struct({
   startedAt: Timestamp,
   minutes: Schema.Int,
   estimate: Rupiah,
+  package: Schema.OptionFromNullOr(RunningPackage),
 });
 
 export type RunningSession = typeof RunningSession.Type;
@@ -115,6 +150,8 @@ export const Board = Schema.Struct({
   timeZone: Schema.TimeZoneNamedFromString,
   tableTypes: Schema.Array(BoardTableType),
   tables: Schema.Array(BoardTable),
+  /** The active Packages a Session can start with, as the Packages page orders them. */
+  packages: Schema.Array(Package),
   /** The newest Sessions awaiting payment, newest first. */
   awaitingPayment: Schema.Array(AwaitingPayment),
   /** Whether more Sessions await payment than are listed. */
@@ -151,8 +188,16 @@ export const StoppedSession = Schema.Struct({
 
 export type StoppedSession = typeof StoppedSession.Type;
 
-/** What a Member sends to start a Session. */
-export const StartSessionInput = Schema.Struct({ tableId: TableId });
+/**
+ * What a Member sends to start a Session: an Open session, or a Package
+ * session with one of the active Packages of the Table's Table type.
+ */
+export const StartSessionInput = Schema.Struct({
+  tableId: TableId,
+  packageId: Schema.OptionFromOptionalNullOr(PackageId, {
+    onNoneEncoding: null,
+  }),
+});
 
 /** For every Member: the Board, and starting and stopping Sessions on it. */
 export class BoardApiGroup extends HttpApiGroup.make("board")
@@ -165,7 +210,7 @@ export class BoardApiGroup extends HttpApiGroup.make("board")
     })
   )
   .add(
-    // Starts an Open session on a Free Table, by the server clock.
+    // Starts an Open or a Package session on a Free Table, by the server clock.
     HttpApiEndpoint.post("startSession", "/:venueId/sessions", {
       params: { venueId: VenueId },
       payload: StartSessionInput,
@@ -176,6 +221,8 @@ export class BoardApiGroup extends HttpApiGroup.make("board")
         TableNotFound,
         TableAlreadyPlaying,
         NoRateRules,
+        PackageNotFound,
+        PackageNotForTableType,
       ],
     })
   )

@@ -19,6 +19,10 @@
   --line: oklch(24% 0.012 160 / 0.12);
   --danger: oklch(52% 0.17 28);
   --danger-bg: oklch(52% 0.17 28 / 0.1);
+  --danger-text: oklch(98.8% 0.004 160);
+  --warning: oklch(80% 0.15 80);
+  --warning-bg: oklch(80% 0.15 80 / 0.16);
+  --warning-text: oklch(24% 0.04 70);
   --radius: 0.75rem;
   --tap: 3rem;
 }
@@ -34,6 +38,10 @@
     --line: oklch(94% 0.006 160 / 0.14);
     --danger: oklch(74% 0.14 28);
     --danger-bg: oklch(74% 0.14 28 / 0.14);
+    --danger-text: oklch(18% 0.012 160);
+    --warning: oklch(84% 0.15 85);
+    --warning-bg: oklch(84% 0.15 85 / 0.14);
+    --warning-text: oklch(22% 0.04 70);
   }
 }
 
@@ -824,6 +832,59 @@ select.input {
 .board-table[data-status="playing"] {
   border-color: var(--accent);
   box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+/* A Package session: amber in the warning before time is up, red from
+   Time's up, so a glance across the hall finds the Tables to talk to. */
+
+.board-table[data-status="warning"] {
+  border-color: var(--warning);
+  box-shadow: inset 0 0 0 2px var(--warning);
+  background: var(--warning-bg);
+}
+
+.board-table[data-status="times-up"] {
+  border-color: var(--danger);
+  box-shadow: inset 0 0 0 2px var(--danger);
+  background: var(--danger-bg);
+}
+
+.board-table[data-status="warning"] .board-status {
+  background: var(--warning);
+  color: var(--warning-text);
+}
+
+.board-table[data-status="times-up"] .board-status {
+  background: var(--danger);
+  color: var(--danger-text);
+}
+
+.board-times-up {
+  color: var(--danger);
+  font-size: 1.75rem;
+  font-weight: 700;
+  line-height: 1.1;
+}
+
+.board-overtime {
+  font-size: 1.125rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.board-package-name {
+  font-weight: 600;
+}
+
+.board-picker {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.board-picker .button {
+  justify-content: space-between;
+  gap: 0.5rem;
+  text-align: start;
 }
 
 .board-table-head {
