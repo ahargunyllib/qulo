@@ -19,6 +19,9 @@ const member = (...held: readonly Permission[]): Actor => ({
 
 const nobody = member();
 
+/** A signed-in User who isn't a Member of the Venue. */
+const user: Actor = { role: "user" };
+
 const role = (...held: readonly Permission[]) => ({
   permissions: new Set(held),
 });
@@ -77,6 +80,9 @@ const beforePaid = (
 type Table = { readonly [Tag in ActionTag]: readonly Row[] };
 
 const table: Table = {
+  CreateVenue: [
+    row("a signed-in User", user, { _tag: "CreateVenue" }, "allowed"),
+  ],
   DeleteVenue: [
     row("the Owner", owner, { _tag: "DeleteVenue" }, "allowed"),
     row(
@@ -326,6 +332,9 @@ const table: Table = {
   ],
 };
 
+/** Actions for a Venue that doesn't exist yet, so nobody is its Member. */
+const forUsers: ReadonlySet<ActionTag> = new Set(["CreateVenue"]);
+
 const outcome = (decision: Decision): Expected =>
   decision.allowed ? "allowed" : decision.reason;
 
@@ -338,16 +347,31 @@ describe(can, () => {
     });
   });
 
-  it.each(actionTags)("%s has rows for the Owner and for Members", (tag) => {
-    const rows = table[tag];
-    expect(rows.some((r) => r.actor.role === "owner")).toBeTruthy();
-    expect(rows.some((r) => r.actor === nobody)).toBeTruthy();
-    expect(
-      rows.some(
-        (r) => r.actor.role === "member" && r.actor.permissions.size > 0
-      )
-    ).toBeTruthy();
+  it("keeps a User who isn't a Member from every Venue action", () => {
+    const rows = actionTags
+      .filter((tag) => !forUsers.has(tag))
+      .flatMap((tag) => table[tag]);
+
+    for (const r of rows) {
+      expect(outcome(can(user, r.action, r.venue ?? realVenue))).not.toBe(
+        "allowed"
+      );
+    }
   });
+
+  it.each(actionTags.filter((tag) => !forUsers.has(tag)))(
+    "%s has rows for the Owner and for Members",
+    (tag) => {
+      const rows = table[tag];
+      expect(rows.some((r) => r.actor.role === "owner")).toBeTruthy();
+      expect(rows.some((r) => r.actor === nobody)).toBeTruthy();
+      expect(
+        rows.some(
+          (r) => r.actor.role === "member" && r.actor.permissions.size > 0
+        )
+      ).toBeTruthy();
+    }
+  );
 
   it.each(permissions)("%s allows at least one action", (permission) => {
     const allowedAlone = actionTags

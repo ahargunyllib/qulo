@@ -4,14 +4,16 @@ import type { Permission } from "./permission.ts";
 
 /**
  * Who is asking. The Owner holds every Permission. Any other Member holds
- * exactly the Permissions of their Role (ADR 0006).
+ * exactly the Permissions of their Role (ADR 0006). A signed-in User who
+ * isn't a Member of the Venue, such as one creating it, holds none.
  */
 export type Actor =
   | { readonly role: "owner" }
   | {
       readonly role: "member";
       readonly permissions: ReadonlySet<Permission>;
-    };
+    }
+  | { readonly role: "user" };
 
 /** The facts about the Venue that every check may need. */
 export interface VenueFacts {
@@ -38,6 +40,7 @@ interface BillState {
  * each one needs. Each action is a Command, or a page the UI may show.
  */
 interface Actions {
+  readonly CreateVenue: object;
   readonly DeleteVenue: object;
   readonly HandOverOwner: { readonly to: TargetMember };
   readonly EditSettings: object;
@@ -123,7 +126,8 @@ export type Decision =
   | ({ readonly allowed: false } & Denial);
 
 const holds = (actor: Actor, permission: Permission) =>
-  actor.role === "owner" || actor.permissions.has(permission);
+  actor.role === "owner" ||
+  (actor.role === "member" && actor.permissions.has(permission));
 
 const holdsAll = (actor: Actor, wanted: ReadonlySet<Permission>) =>
   [...wanted].every((permission) => holds(actor, permission));
@@ -157,6 +161,8 @@ type Rules = { readonly [Tag in ActionTag]: Rule<Tag> };
 
 /** The checks for each action. The first denial wins. */
 const rules: Rules = {
+  // Any signed-in User may create a Venue and become its Owner.
+  CreateVenue: () => [],
   DeleteVenue: (actor) => [ownerOnly(actor)],
   HandOverOwner: (actor, action) => [
     ownerOnly(actor),

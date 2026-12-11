@@ -1,0 +1,59 @@
+import type { DateTime } from "effect";
+import { Effect, Layer, ManagedRuntime } from "effect";
+import { SecureRandom } from "effect/crypto";
+import { afterEach } from "vite-plus/test";
+
+import type { CreateVenue } from "../../src/venue/commands.ts";
+import * as Commands from "../../src/venue/commands.ts";
+import * as D1Rows from "../../src/venue/d1-rows.ts";
+import type { makeDatabase } from "./sqlite-d1.ts";
+import { makeVenueStorage } from "./sqlite-do.ts";
+
+const disposers: (() => Promise<void>)[] = [];
+
+afterEach(async () => {
+  await Promise.all(
+    disposers.splice(0).map(async (dispose) => {
+      await dispose();
+    })
+  );
+});
+
+/**
+ * One VenueObject's Command logic, as the real object runs it, over an
+ * in-memory SQLite for its storage and the given in-memory D1. The alarm only
+ * records when it was asked to wake.
+ */
+export const makeVenueObject = (d1: ReturnType<typeof makeDatabase>) => {
+  const storage = makeVenueStorage();
+  const alarms: DateTime.Utc[] = [];
+
+  const runtime = ManagedRuntime.make(
+    Layer.mergeAll(
+      storage.layer,
+      D1Rows.layer.pipe(Layer.provide(d1.layer)),
+      Layer.succeed(Commands.VenueAlarm)({
+        wakeAt: (at) =>
+          Effect.sync(() => {
+            alarms.push(at);
+          }),
+      }),
+      SecureRandom.layerWebCrypto
+    )
+  );
+
+  disposers.push(runtime.dispose);
+
+  return {
+    sqlite: storage.sqlite,
+    alarms,
+    createVenue: async (command: CreateVenue) =>
+      await runtime.runPromise(Commands.createVenue(command)),
+    /** What the real object's alarm runs. */
+    alarm: async () => {
+      await runtime.runPromise(Commands.catchUpD1());
+    },
+  };
+};
+
+export type VenueObjectStandIn = ReturnType<typeof makeVenueObject>;

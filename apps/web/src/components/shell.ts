@@ -4,6 +4,9 @@ import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { SignOut } from "../api/auth.ts";
+import { HomePage } from "../pages/home.ts";
+import { VenuePage } from "../pages/venue.ts";
+import { AppRoute } from "../routes.ts";
 
 export const ShellMessage = UiSchema.TaggedEnum({
   PressedSignOut: {},
@@ -13,10 +16,10 @@ export const ShellMessage = UiSchema.TaggedEnum({
 
 const Message = ShellMessage;
 
-/** The signed-in frame: who is signed in, and the way out. */
+/** The signed-in frame: who is signed in, the way out, and the page for the route. */
 export const ShellNoDeps = Html.component({
   name: "Shell",
-  props: Schema.Struct({ user: User }),
+  props: Schema.Struct({ user: User, route: AppRoute }),
   model: Schema.Struct({ signingOut: Schema.Boolean, failed: Schema.Boolean }),
   message: ShellMessage,
 }).make({
@@ -58,12 +61,14 @@ export const ShellNoDeps = Html.component({
               "We couldn’t sign you out. Check your internet connection and try again."
             )
         : null,
-      h.main
-        .class("shell-main")
-        .children(
-          h.h1.children("You’re signed in"),
-          h.p.class("muted").children("Next, you’ll create your Venue here.")
-        )
+      h.main.class("shell-main").children(
+        h.props.route._tag === "Venue"
+          ? VenuePage(h, {
+              key: h.props.route.params.venueId,
+              props: { venueId: h.props.route.params.venueId },
+            })
+          : HomePage(h, {})
+      )
     ),
 });
 

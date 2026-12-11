@@ -11,6 +11,10 @@ export const AppRoute = Route.union({
   MagicLink: Route.make("/sign-in/link", {
     search: { token: Schema.optional(Schema.String) },
   }),
+  /** One Venue the signed-in User is a Member of. */
+  Venue: Route.make("/venues/:venueId", {
+    params: { venueId: Schema.String },
+  }),
   NotFound: Route.make("/*"),
 });
 

@@ -1,5 +1,6 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as SQL from "@alchemy.run/cloudflare/D1/SQL";
+import { Venue } from "@qulo/domain";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -9,6 +10,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpPlatform from "effect/http/HttpPlatform";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 
 import * as Guard from "./abuse/guard.ts";
@@ -16,17 +18,12 @@ import { RateLimiter } from "./abuse/rate-limiter.ts";
 import * as Turnstile from "./abuse/turnstile.ts";
 import * as Api from "./api.ts";
 import * as Auth from "./auth/auth.ts";
+import { Database } from "./database.ts";
 import * as Consumer from "./events/consumer.ts";
 import * as Mailer from "./mail/mailer.ts";
+import { CreateVenue } from "./venue/commands.ts";
+import * as Venues from "./venue/http.ts";
 import { VenueObject } from "./venue/venue-object.ts";
-
-/** Shared data: users, auth sessions, memberships, venues, receipts and read models. */
-export const Database = Cloudflare.D1.Database("Database", {
-  name: "qulo",
-  primaryLocationHint: "apac",
-  // Append-only once merged (docs/engineering/releases.md).
-  migrations: "./migrations",
-});
 
 /** Every Venue's Events, sent in batches by each VenueObject's alarm (ADR 0003). */
 export const Events = Cloudflare.Queues.Queue("Events", {
@@ -101,6 +98,20 @@ export default Cloudflare.Worker(
             Layer.succeed(Api.VenuePing)(() =>
               venues.getByName(healthVenue).ping()
             )
+          ),
+          Layer.provide(Venues.layer),
+          Layer.provide(
+            Layer.succeed(Venues.VenueCommands)({
+              createVenue: (command) =>
+                venues
+                  .getByName(command.venueId)
+                  .createVenue(Schema.encodeSync(CreateVenue)(command))
+                  .pipe(
+                    Effect.flatMap(Schema.decodeEffect(Venue)),
+                    // Create Venue is never refused, so any failure is a bug or an outage.
+                    Effect.orDie
+                  ),
+            })
           ),
           Layer.provide(Auth.layer(authOptions)),
           Layer.provide(Mailer.resend(mailerOptions)),
