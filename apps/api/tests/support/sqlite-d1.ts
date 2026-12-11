@@ -47,6 +47,10 @@ export const makeDatabase = () => {
     sqlite.exec(readFileSync(path.join(MIGRATIONS, file), "utf-8"));
   }
 
+  // While `outage.batches` is true, every batch fails, as when a VenueObject
+  // can't reach D1. Single statements, such as sign-in's, still work.
+  const outage = { batches: false };
+
   const prepare = (sql: string) => ({
     bind: (...params: SQLInputValue[]): Bound => {
       const rows = () => sqlite.prepare(sql).all(...params);
@@ -70,6 +74,11 @@ export const makeDatabase = () => {
   // A D1 batch is one transaction: all of it applies, or none.
   const batch = async (statements: readonly Bound[]) => {
     await Promise.resolve();
+
+    if (outage.batches) {
+      throw new Error("D1 is unreachable");
+    }
+
     sqlite.exec("BEGIN");
 
     try {
@@ -95,6 +104,7 @@ export const makeDatabase = () => {
 
   return {
     sqlite,
+    outage,
     layer: D1Client.layer({
       db,
       transformQueryNames: Str.camelToSnake,

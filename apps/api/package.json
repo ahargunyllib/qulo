@@ -14,6 +14,7 @@
     "@effect/platform-bun": "catalog:",
     "@effect/platform-node": "catalog:",
     "@effect/sql-d1": "catalog:",
+    "@effect/sql-sqlite-do": "catalog:",
     "@qulo/api": "catalog:",
     "@qulo/domain": "catalog:",
     "alchemy": "catalog:",

@@ -79,6 +79,11 @@ h2 {
   gap: 1rem;
 }
 
+.stack-tight {
+  display: grid;
+  gap: 0.375rem;
+}
+
 .loading {
   padding: 2rem 1rem;
   color: var(--text-muted);
@@ -132,6 +137,20 @@ h2 {
 
 .input[aria-invalid="true"] {
   border-color: var(--danger);
+}
+
+.field-hint {
+  color: var(--text-muted);
+  font-size: 0.9375rem;
+}
+
+/* A select keeps the input's look, with room for the browser's arrow. */
+select.input {
+  padding-right: 2.25rem;
+}
+
+.input-time {
+  max-width: 10rem;
 }
 
 .field-error {
@@ -247,5 +266,21 @@ h2 {
 .shell-main {
   display: grid;
   gap: 0.5rem;
+  width: min(100%, 40rem);
+  margin-inline: auto;
   padding: 2rem 1rem;
+}
+
+/* Venues */
+
+.setup {
+  display: grid;
+  gap: 1.5rem;
+}
+
+.empty-state {
+  display: grid;
+  gap: 0.375rem;
+  padding-block: 2rem;
+  text-align: center;
 }

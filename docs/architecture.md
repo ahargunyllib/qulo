@@ -17,7 +17,7 @@ Qulo is one Cloudflare Worker written in Effect 4. Each **Venue** has a Durable 
 | Email | Resend, behind a `Mailer` service | free tier |
 | Bot protection | Cloudflare Turnstile | free |
 | Infrastructure | `alchemy`, `@alchemy.run/cloudflare` | 2.0.0 beta, pinned |
-| Testing | `vite-plus/test` (Vitest) for domain and unit tests. The harness for Workers integration tests is chosen in M1, with the first VenueObject Command. | in `vite-plus` |
+| Testing | `vite-plus/test` (Vitest) for every test, with in-memory SQLite stand-ins for D1 and the `VenueObject`'s storage. See [Testing](#testing). | in `vite-plus` |
 | Tooling | Vite+ (`vp`): Oxlint and Oxfmt with Ultracite, tsgo, knip, Changesets | same as `padukan` |
 
 ## Runtime topology
@@ -138,7 +138,8 @@ Every query on venue data in D1 is scoped by a `venue_id` that comes from a chec
 
 | Table | Holds |
 | --- | --- |
-| `settings` | every **Venue setting**: see [the list in the product doc](./product.md#venue-settings) |
+| `venue` | one row: the **Venue**'s id, name, **Owner** and created at |
+| `settings` | every **Venue setting**, one row each with a JSON value: see [the list in the product doc](./product.md#venue-settings) |
 | `roles`, `members`, `invites` | custom **Roles** and their **Permissions**, **Members** and pending **Invites** |
 | `table_types`, `rate_rules`, `special_dates`, `packages` | pricing setup |
 | `tables` | name, table type, reserved note |
@@ -151,11 +152,14 @@ Every query on venue data in D1 is scoped by a `venue_id` that comes from a chec
 | `balances_owed` | bill, customer name, amount, paid at, or written off with a reason |
 | `overrides` | what was changed, the old and new value, reason, who and when |
 | `events` | the append-only event log and outbox, with a `sent_at` column |
+| `d1_behind` | **Events** whose D1 rows aren't written yet, with a count of attempts. The alarm writes them and deletes the row. |
 | `migrations` | which schema migrations have run in this object |
 
 Every timestamp in D1 and in the `VenueObject` is stored in UTC. Local time, from the **Venue**'s time zone setting, is used only to split **Time windows**, find the **Business day** and show times.
 
-Schema migrations live in the code and run when a `VenueObject` starts, before it handles its first **Command**. Like events, merged migrations are append-only.
+Schema migrations live in `apps/api/venue-migrations` and run when a `VenueObject` starts, before it handles its first **Command**. Alchemy's `SqlMigrations` reads them when the Worker is built, carries them in its bundle, and records each one in the `migrations` table. Like events, merged migrations are append-only.
+
+The **Owner** is built in, so it has no row in either `roles` table. A **Member** whose Role id is `owner` is the **Owner**.
 
 ## Sign-in and authorization
 
@@ -200,8 +204,20 @@ Each HTTP request, **Command** and queue message writes one structured log line 
 | Layer | What | Tool | In the required `Ready` check |
 | --- | --- | --- | --- |
 | Domain | Pricing, rounding, time window splits, packages, moves, policy, business day | `@effect/vitest`, tables of cases | Yes |
-| Integration | `VenueObject` commands, the outbox, the consumer, handlers, the HTTP API | Real D1, Durable Objects and Queues in local workerd. The harness is chosen in M1. | Yes |
+| Integration | `VenueObject` **Commands**, the outbox, the consumer, handlers, the HTTP API | Vitest in Node, over in-memory SQLite stand-ins for D1 and the `VenueObject`'s storage | Yes |
 | End to end | Demo, start a table, add an order, check out, open the receipt | A real browser | No, a separate job until the UI settles |
+
+### The integration harness
+
+Integration tests run in Node with `vp test`, not inside workerd. Chosen in M1 with Create Venue, the first `VenueObject` **Command**.
+
+- **`VenueObject` Commands** run as Effect programs, the same code the real object runs, over `tests/support/sqlite-do.ts`. It is a `node:sqlite` database behind the part of the Durable Object storage API that `@effect/sql-sqlite-do` calls: `sql.exec` and `transaction`. It applies every file in `venue-migrations` from empty.
+- **D1** is `tests/support/sqlite-d1.ts`, a `node:sqlite` database behind the part of the D1 binding that `@effect/sql-d1` calls. It can make every batch fail, to test a D1 outage.
+- **The HTTP API** runs through `tests/support/app.ts`: the Worker's HTTP app with a stand-in `VenueObject` binding that gives each **Venue** id its own stand-in object over the same D1.
+
+Why not `@cloudflare/vitest-pool-workers`: version 0.23 needs Vitest 4, and Vite+ 1.9 ships Vitest 5. Alchemy also declares the Worker's bindings in code, so the pool would need them described a second time. The Node harness runs in `vp run ready` and CI with nothing else to start.
+
+What it doesn't prove: that workerd's storage, alarms and RPC behave like the stand-ins. Check those with `vp run dev` before merging a change to them. Revisit when `vitest-pool-workers` supports the Vitest that Vite+ ships.
 
 ## Cloudflare Free budget
 

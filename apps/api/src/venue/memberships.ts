@@ -1,0 +1,102 @@
+import type { UserId } from "@qulo/domain";
+import {
+  Membership,
+  ownerRoleId,
+  ownerRoleName,
+  RoleId,
+  RoleName,
+  Timestamp,
+  Venue,
+  VenueId,
+  VenueName,
+} from "@qulo/domain";
+import { Context, Effect, Layer, Option, Schema } from "effect";
+import { SqlClient, SqlSchema } from "effect/sql";
+
+/**
+ * Reads the Venues a User is a Member of, from the D1 rows the VenueObjects
+ * write (ADR 0007). Every query starts from the User's own memberships, so a
+ * Venue id from a request only ever narrows them.
+ */
+export class Memberships extends Context.Service<
+  Memberships,
+  {
+    readonly list: (userId: UserId) => Effect.Effect<readonly Membership[]>;
+    readonly find: (input: {
+      readonly userId: UserId;
+      readonly venueId: VenueId;
+    }) => Effect.Effect<Option.Option<Membership>>;
+    /** Whether the User is the Owner of any Venue. */
+    readonly ownsAVenue: (userId: UserId) => Effect.Effect<boolean>;
+  }
+>()("api/venue/Memberships") {}
+
+const MembershipRow = Schema.Struct({
+  venueId: VenueId,
+  name: VenueName,
+  createdAt: Timestamp,
+  roleId: RoleId,
+  roleName: RoleName,
+});
+
+const toMembership = (row: typeof MembershipRow.Type) =>
+  new Membership({
+    venue: new Venue({
+      id: row.venueId,
+      name: row.name,
+      createdAt: row.createdAt,
+    }),
+    role: { id: row.roleId, name: row.roleName },
+  });
+
+export const layer = Layer.effect(
+  Memberships,
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+
+    // The Owner is built in, so it has no row in `roles`.
+    const select = sql`
+      SELECT m.venue_id, v.name, v.created_at, m.role_id,
+             CASE WHEN m.role_id = ${ownerRoleId} THEN ${ownerRoleName}
+                  ELSE r.name END AS role_name
+      FROM memberships m
+      JOIN venues v ON v.id = m.venue_id
+      LEFT JOIN roles r ON r.venue_id = m.venue_id AND r.id = m.role_id`;
+
+    const list = SqlSchema.findAll({
+      Request: Schema.String,
+      Result: MembershipRow,
+      execute: (userId) =>
+        sql`${select} WHERE m.user_id = ${userId} ORDER BY v.created_at, v.id`,
+    });
+
+    const find = SqlSchema.findOneOption({
+      Request: Schema.Struct({ userId: Schema.String, venueId: Schema.String }),
+      Result: MembershipRow,
+      execute: (request) =>
+        sql`${select} WHERE m.user_id = ${request.userId} AND m.venue_id = ${request.venueId}`,
+    });
+
+    const owned = SqlSchema.findAll({
+      Request: Schema.String,
+      Result: Schema.Struct({ id: Schema.String }),
+      execute: (userId) =>
+        sql`SELECT id FROM venues WHERE owner_id = ${userId} LIMIT 1`,
+    });
+
+    return Memberships.of({
+      ownsAVenue: (userId) =>
+        owned(userId).pipe(
+          Effect.map((rows) => rows.length > 0),
+          Effect.orDie
+        ),
+      list: (userId) =>
+        list(userId).pipe(
+          Effect.map((rows) => rows.map(toMembership)),
+          Effect.orDie
+        ),
+      find: (input) =>
+        find(input).pipe(Effect.map(Option.map(toMembership)), Effect.orDie),
+    });
+  })
+);

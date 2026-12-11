@@ -1,16 +1,83 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import * as Effect from "effect/Effect";
+import * as SQL from "@alchemy.run/cloudflare/D1/SQL";
+import { D1Client } from "@effect/sql-d1";
+import { SqliteClient } from "@effect/sql-sqlite-do";
+import { Venue } from "@qulo/domain";
+import { DateTime, Effect, Layer, Schema } from "effect";
+import { SecureRandom } from "effect/crypto";
+import * as Str from "effect/String";
+
+import { Database } from "../database.ts";
+import { catchUpD1, CreateVenue, createVenue, VenueAlarm } from "./commands.ts";
+import * as D1Rows from "./d1-rows.ts";
+
+const columnNames = {
+  transformQueryNames: Str.camelToSnake,
+  transformResultNames: Str.snakeToCamel,
+};
+
+const decodeCreateVenue = Schema.decodeUnknownEffect(CreateVenue);
+const encodeVenue = Schema.encodeEffect(Venue);
 
 /**
- * One per Venue. It will handle every Command for its Venue, one at a time,
- * and keep the Venue's data in its own SQLite database (ADR 0002).
- * In M0 it only answers `ping`, so `/api/health` can prove the binding works.
+ * One per Venue, named by the Venue's id. It handles every Command for its
+ * Venue, one at a time, and keeps the Venue's data in its own SQLite
+ * database (ADR 0002). Its migrations in `venue-migrations` run when it
+ * starts, before its first Command.
  */
 export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
   "VenueObject",
-  Effect.succeed(
-    Effect.succeed({
-      ping: () => Effect.succeed("pong" as const),
-    })
-  )
+  Effect.gen(function* () {
+    // Read when the Worker is built, and carried in its bundle.
+    const migrations = yield* Cloudflare.SqlMigrations({
+      dir: "./venue-migrations",
+      table: "migrations",
+    });
+
+    const d1 = yield* SQL.D1(
+      yield* Cloudflare.D1.QueryDatabase(Database),
+      columnNames
+    );
+
+    const state = yield* Cloudflare.DurableObjectState;
+
+    return Effect.gen(function* () {
+      yield* migrations.apply().pipe(Effect.orDie);
+
+      const services = yield* Layer.build(
+        Layer.mergeAll(
+          SqliteClient.layer({ storage: state.raw.storage, ...columnNames }),
+          D1Rows.layer.pipe(
+            Layer.provide(Layer.succeed(D1Client.D1Client)(d1))
+          ),
+          Layer.succeed(VenueAlarm)({
+            wakeAt: (at) =>
+              Effect.promise(async () => {
+                await state.raw.storage.setAlarm(DateTime.toEpochMillis(at));
+              }),
+          }),
+          SecureRandom.layerWebCrypto
+        )
+      );
+
+      return {
+        ping: () => Effect.succeed("pong" as const),
+        /** Takes and returns encoded values, since they cross the RPC boundary. */
+        createVenue: (command: typeof CreateVenue.Encoded) =>
+          decodeCreateVenue(command).pipe(
+            Effect.flatMap(createVenue),
+            Effect.flatMap(encodeVenue),
+            Effect.provide(services),
+            Effect.orDie
+          ),
+        alarm: () =>
+          catchUpD1().pipe(
+            Effect.provide(services),
+            Effect.catchCause((cause) =>
+              Effect.logError("The VenueObject alarm failed", cause)
+            )
+          ),
+      };
+    });
+  }).pipe(Effect.provide(Cloudflare.D1.QueryDatabaseBinding))
 ) {}
