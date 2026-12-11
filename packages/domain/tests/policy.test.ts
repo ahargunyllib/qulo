@@ -1,0 +1,407 @@
+import { describe, expect, it } from "vite-plus/test";
+
+import type {
+  Action,
+  ActionTag,
+  Actor,
+  Decision,
+  Permission,
+  VenueFacts,
+} from "../src/index.ts";
+import { actionTags, can, permissions, starterRoles } from "../src/index.ts";
+
+const owner: Actor = { role: "owner" };
+
+const member = (...held: readonly Permission[]): Actor => ({
+  role: "member",
+  permissions: new Set(held),
+});
+
+const nobody = member();
+
+const role = (...held: readonly Permission[]) => ({
+  permissions: new Set(held),
+});
+
+const realVenue: VenueFacts = { demo: false };
+const demoVenue: VenueFacts = { demo: true };
+
+const someone = { isSelf: false, isOwner: false };
+const self = { isSelf: true, isOwner: false };
+const theOwner = { isSelf: false, isOwner: true };
+
+type Expected = "allowed" | Extract<Decision, { allowed: false }>["reason"];
+
+interface Row {
+  readonly name: string;
+  readonly actor: Actor;
+  readonly action: Action;
+  readonly venue?: VenueFacts;
+  readonly expected: Expected;
+}
+
+const row = (
+  name: string,
+  actor: Actor,
+  action: Action,
+  expected: Expected,
+  venue: VenueFacts = realVenue
+): Row => ({ name, actor, action, venue, expected });
+
+/** The rows for an action that needs one Permission and checks nothing else. */
+const simple = (action: Action, permission: Permission) => [
+  row("the Owner", owner, action, "allowed"),
+  row(`a Member with ${permission}`, member(permission), action, "allowed"),
+  row("a Member without it", nobody, action, "missing-permission"),
+];
+
+/** The rows for an action on a Bill that stops once the Bill is paid. */
+const beforePaid = (
+  make: (billPaid: boolean) => Action,
+  permission: Permission
+) => [
+  ...simple(make(false), permission),
+  row("the Owner, Bill paid", owner, make(true), "bill-paid"),
+  row(
+    `a Member with ${permission}, Bill paid`,
+    member(permission),
+    make(true),
+    "bill-paid"
+  ),
+];
+
+/**
+ * The policy table (ADR 0006). Every action has rows for the Owner, a Member
+ * whose Role holds the Permission, and a Member whose Role holds nothing.
+ */
+type Table = { readonly [Tag in ActionTag]: readonly Row[] };
+
+const table: Table = {
+  DeleteVenue: [
+    row("the Owner", owner, { _tag: "DeleteVenue" }, "allowed"),
+    row(
+      "a Member with every Permission",
+      member(...permissions),
+      { _tag: "DeleteVenue" },
+      "owner-only"
+    ),
+    row("a Member without any", nobody, { _tag: "DeleteVenue" }, "owner-only"),
+  ],
+  HandOverOwner: [
+    row("the Owner", owner, { _tag: "HandOverOwner", to: someone }, "allowed"),
+    row(
+      "the Owner, to themselves",
+      owner,
+      { _tag: "HandOverOwner", to: self },
+      "already-owner"
+    ),
+    row(
+      "a Member with every Permission",
+      member(...permissions),
+      { _tag: "HandOverOwner", to: someone },
+      "owner-only"
+    ),
+    row(
+      "a Member without any",
+      nobody,
+      { _tag: "HandOverOwner", to: someone },
+      "owner-only"
+    ),
+  ],
+  EditSettings: simple({ _tag: "EditSettings" }, "manage-settings"),
+  SaveRole: [
+    row(
+      "the Owner",
+      owner,
+      { _tag: "SaveRole", role: role(...permissions), isOwnerRole: false },
+      "allowed"
+    ),
+    row(
+      "a Member with manage-roles, granting only what they hold",
+      member("manage-roles", "start-sessions"),
+      { _tag: "SaveRole", role: role("start-sessions"), isOwnerRole: false },
+      "allowed"
+    ),
+    row(
+      "a Member without it",
+      nobody,
+      { _tag: "SaveRole", role: role(), isOwnerRole: false },
+      "missing-permission"
+    ),
+    row(
+      "a Member granting a Permission they don't hold",
+      member("manage-roles"),
+      { _tag: "SaveRole", role: role("correct-bills"), isOwnerRole: false },
+      "grants-more-than-held"
+    ),
+    row(
+      "the Owner, editing the Owner Role",
+      owner,
+      { _tag: "SaveRole", role: role(), isOwnerRole: true },
+      "owner-role-is-fixed"
+    ),
+  ],
+  DeleteRole: [
+    ...simple(
+      { _tag: "DeleteRole", isOwnerRole: false, holders: 0 },
+      "manage-roles"
+    ),
+    row(
+      "the Owner, Role still held",
+      owner,
+      { _tag: "DeleteRole", isOwnerRole: false, holders: 2 },
+      "role-in-use"
+    ),
+    row(
+      "the Owner, the Owner Role",
+      owner,
+      { _tag: "DeleteRole", isOwnerRole: true, holders: 1 },
+      "owner-role-is-fixed"
+    ),
+  ],
+  InviteMember: [
+    row(
+      "the Owner",
+      owner,
+      { _tag: "InviteMember", role: role(...permissions) },
+      "allowed"
+    ),
+    row(
+      "a Member with invite-members, inviting to a Role they could grant",
+      member("invite-members", "start-sessions"),
+      { _tag: "InviteMember", role: role("start-sessions") },
+      "allowed"
+    ),
+    row(
+      "a Member with invite-members, inviting to a bigger Role",
+      member("invite-members"),
+      { _tag: "InviteMember", role: role("correct-bills") },
+      "grants-more-than-held"
+    ),
+    row(
+      "a Member without it",
+      nobody,
+      { _tag: "InviteMember", role: role() },
+      "missing-permission"
+    ),
+    row(
+      "the Owner of a Demo venue",
+      owner,
+      { _tag: "InviteMember", role: role() },
+      "demo-venue",
+      demoVenue
+    ),
+  ],
+  RevokeInvite: simple({ _tag: "RevokeInvite" }, "invite-members"),
+  ChangeMemberRole: [
+    row(
+      "the Owner",
+      owner,
+      { _tag: "ChangeMemberRole", member: someone, role: role(...permissions) },
+      "allowed"
+    ),
+    row(
+      "a Member with manage-members, granting only what they hold",
+      member("manage-members", "start-sessions"),
+      {
+        _tag: "ChangeMemberRole",
+        member: someone,
+        role: role("start-sessions"),
+      },
+      "allowed"
+    ),
+    row(
+      "a Member with manage-members, granting more than they hold",
+      member("manage-members"),
+      {
+        _tag: "ChangeMemberRole",
+        member: someone,
+        role: role("correct-bills"),
+      },
+      "grants-more-than-held"
+    ),
+    row(
+      "a Member with manage-members, changing their own Role",
+      member(...permissions),
+      { _tag: "ChangeMemberRole", member: self, role: role() },
+      "not-own-role"
+    ),
+    row(
+      "a Member with manage-members, changing the Owner",
+      member(...permissions),
+      { _tag: "ChangeMemberRole", member: theOwner, role: role() },
+      "owner-is-fixed"
+    ),
+    row(
+      "a Member without it",
+      nobody,
+      { _tag: "ChangeMemberRole", member: someone, role: role() },
+      "missing-permission"
+    ),
+  ],
+  RemoveMember: [
+    ...simple({ _tag: "RemoveMember", member: someone }, "manage-members"),
+    row(
+      "a Member with manage-members, removing the Owner",
+      member("manage-members"),
+      { _tag: "RemoveMember", member: theOwner },
+      "owner-is-fixed"
+    ),
+  ],
+  ManageTables: simple({ _tag: "ManageTables" }, "manage-tables"),
+  ManageRates: simple({ _tag: "ManageRates" }, "manage-rates"),
+  ManageMenu: simple({ _tag: "ManageMenu" }, "manage-menu"),
+  SetMenuAvailability: simple(
+    { _tag: "SetMenuAvailability" },
+    "set-menu-availability"
+  ),
+  ReserveTable: simple({ _tag: "ReserveTable" }, "reserve-tables"),
+  StartSession: simple({ _tag: "StartSession" }, "start-sessions"),
+  MoveSession: simple({ _tag: "MoveSession" }, "move-sessions"),
+  StopSession: simple({ _tag: "StopSession" }, "stop-sessions"),
+  OverrideSessionTimes: beforePaid(
+    (billPaid) => ({ _tag: "OverrideSessionTimes", billPaid }),
+    "override-session-times"
+  ),
+  AddOrder: beforePaid(
+    (billPaid) => ({ _tag: "AddOrder", billPaid }),
+    "add-orders"
+  ),
+  VoidOrder: beforePaid(
+    (billPaid) => ({ _tag: "VoidOrder", billPaid }),
+    "void-orders"
+  ),
+  OverrideOrder: beforePaid(
+    (billPaid) => ({ _tag: "OverrideOrder", billPaid }),
+    "override-orders"
+  ),
+  ApplyDiscount: beforePaid(
+    (billPaid) => ({ _tag: "ApplyDiscount", billPaid }),
+    "apply-discounts"
+  ),
+  OverrideLine: beforePaid(
+    (billPaid) => ({ _tag: "OverrideLine", billPaid }),
+    "override-lines"
+  ),
+  RecordPayment: beforePaid(
+    (billPaid) => ({ _tag: "RecordPayment", billPaid }),
+    "record-payments"
+  ),
+  RecordBalanceOwed: beforePaid(
+    (billPaid) => ({ _tag: "RecordBalanceOwed", billPaid }),
+    "record-balances-owed"
+  ),
+  RecordWriteOff: beforePaid(
+    (billPaid) => ({ _tag: "RecordWriteOff", billPaid }),
+    "record-write-offs"
+  ),
+  CollectBalanceOwed: simple(
+    { _tag: "CollectBalanceOwed" },
+    "collect-balances-owed"
+  ),
+  CorrectBill: [
+    ...simple({ _tag: "CorrectBill", billPaid: true }, "correct-bills"),
+    row(
+      "the Owner, Bill not paid yet",
+      owner,
+      { _tag: "CorrectBill", billPaid: false },
+      "bill-not-paid"
+    ),
+  ],
+  ViewReport: [
+    ...simple({ _tag: "ViewReport", range: "today" }, "view-today-report"),
+    ...simple({ _tag: "ViewReport", range: "any" }, "view-all-reports"),
+    row(
+      "a Member with view-all-reports, today",
+      member("view-all-reports"),
+      { _tag: "ViewReport", range: "today" },
+      "allowed"
+    ),
+    row(
+      "a Member with view-today-report, any range",
+      member("view-today-report"),
+      { _tag: "ViewReport", range: "any" },
+      "missing-permission"
+    ),
+  ],
+};
+
+const outcome = (decision: Decision): Expected =>
+  decision.allowed ? "allowed" : decision.reason;
+
+describe(can, () => {
+  describe.each(actionTags)("%s", (tag) => {
+    it.each(table[tag].map((r) => [r.name, r] as const))("%s", (_, r) => {
+      expect(outcome(can(r.actor, r.action, r.venue ?? realVenue))).toBe(
+        r.expected
+      );
+    });
+  });
+
+  it.each(actionTags)("%s has rows for the Owner and for Members", (tag) => {
+    const rows = table[tag];
+    expect(rows.some((r) => r.actor.role === "owner")).toBeTruthy();
+    expect(rows.some((r) => r.actor === nobody)).toBeTruthy();
+    expect(
+      rows.some(
+        (r) => r.actor.role === "member" && r.actor.permissions.size > 0
+      )
+    ).toBeTruthy();
+  });
+
+  it.each(permissions)("%s allows at least one action", (permission) => {
+    const allowedAlone = actionTags
+      .flatMap((tag) => table[tag])
+      .some(
+        (r) =>
+          outcome(can(member(permission), r.action, r.venue ?? realVenue)) ===
+          "allowed"
+      );
+
+    expect(allowedAlone).toBeTruthy();
+  });
+
+  it("names the missing Permission", () => {
+    expect(can(nobody, { _tag: "EditSettings" }, realVenue)).toStrictEqual({
+      allowed: false,
+      reason: "missing-permission",
+      permission: "manage-settings",
+    });
+  });
+});
+
+const starter = (name: string) =>
+  member(...(starterRoles.find((r) => r.name === name)?.permissions ?? []));
+
+describe("starter Roles", () => {
+  it.each([
+    { _tag: "StartSession" },
+    { _tag: "StopSession" },
+    { _tag: "AddOrder", billPaid: false },
+    { _tag: "RecordPayment", billPaid: false },
+    { _tag: "ViewReport", range: "today" },
+  ] satisfies readonly Action[])("lets a Cashier $_tag", (action) => {
+    expect(outcome(can(starter("Cashier"), action, realVenue))).toBe("allowed");
+  });
+
+  it.each([
+    { _tag: "EditSettings" },
+    { _tag: "SaveRole", role: role(), isOwnerRole: false },
+    { _tag: "ApplyDiscount", billPaid: false },
+    { _tag: "ViewReport", range: "any" },
+  ] satisfies readonly Action[])("keeps a Cashier from $_tag", (action) => {
+    expect(outcome(can(starter("Cashier"), action, realVenue))).toBe(
+      "missing-permission"
+    );
+  });
+
+  it("gives an Admin every Permission but not the Owner's actions", () => {
+    const admin = starter("Admin");
+    expect(outcome(can(admin, { _tag: "EditSettings" }, realVenue))).toBe(
+      "allowed"
+    );
+    expect(outcome(can(admin, { _tag: "DeleteVenue" }, realVenue))).toBe(
+      "owner-only"
+    );
+  });
+});
