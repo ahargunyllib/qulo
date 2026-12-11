@@ -193,7 +193,27 @@ export const requireVenue = Effect.fn("VenueObject.requireVenue")(function* () {
   return yield* stands ? Effect.void : new VenueGone();
 });
 
+/**
+ * An Event's row in the `events` table: the envelope, the versioned `type`
+ * and the payload as JSON. Its `sent_at` starts null, which puts it in the
+ * outbox (ADR 0003). Every `type` stored is a member of `VenueEvent`.
+ */
+export const EventRow = Schema.Struct({
+  id: Schema.String,
+  type: Schema.String,
+  venueId: Schema.String,
+  actorId: Schema.String,
+  correlationId: Schema.String,
+  occurredAt: Schema.String,
+  payload: Schema.fromJsonString(Schema.Unknown),
+});
+
 const encodeEvent = Schema.encodeSync(VenueEvent);
+const encodeEventRow = Schema.encodeSync(EventRow);
+
+/** The `events` row that stores an Event, as `appendEvents` writes it. */
+export const toEventRow = (event: VenueEvent) =>
+  encodeEventRow(encodeEvent(event));
 
 /**
  * Appends Events to the log and marks their D1 rows as behind. Call it inside
@@ -210,15 +230,12 @@ export const appendEvents = Effect.fn("VenueObject.appendEvents")(function* (
   yield* requireVenue();
 
   for (const event of events) {
-    const { payload, ...envelope } = encodeEvent(event);
+    const row = toEventRow(event);
 
-    yield* sql`INSERT INTO events ${sql.insert({
-      ...envelope,
-      payload: JSON.stringify(payload),
-    })}`;
+    yield* sql`INSERT INTO events ${sql.insert(row)}`;
 
     if (hasD1Rows(event)) {
-      yield* sql`INSERT INTO d1_behind ${sql.insert({ eventId: envelope.id })}`;
+      yield* sql`INSERT INTO d1_behind ${sql.insert({ eventId: row.id })}`;
     }
   }
 
@@ -268,14 +285,8 @@ export const loadSettings = Effect.fn("VenueObject.loadSettings")(function* () {
   ).pipe(Effect.orDie);
 });
 
-const EventRow = Schema.Struct({
-  id: Schema.String,
-  type: Schema.String,
-  venueId: Schema.String,
-  actorId: Schema.String,
-  correlationId: Schema.String,
-  occurredAt: Schema.String,
-  payload: Schema.fromJsonString(Schema.Unknown),
+const BehindRow = Schema.Struct({
+  ...EventRow.fields,
   attempts: Schema.Number,
 });
 
@@ -292,7 +303,7 @@ const writeBehind = Effect.fn("VenueObject.writeBehind")(function* () {
 
   const rows = yield* SqlSchema.findAll({
     Request: Schema.Void,
-    Result: EventRow,
+    Result: BehindRow,
     execute: () => sql`
       SELECT e.id, e.type, e.venue_id, e.actor_id, e.correlation_id,
              e.occurred_at, e.payload, b.attempts

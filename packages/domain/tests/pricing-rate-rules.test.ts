@@ -6,6 +6,7 @@ import {
   daysText,
   describeRateRuleProblems,
   formatLocalDate,
+  LocalDate,
   RateRules,
   validateRateRules,
   weekdays,
@@ -234,4 +235,21 @@ describe(formatLocalDate, () => {
   ])("writes %s as %s", (date, expected) => {
     expect(formatLocalDate(date)).toBe(expected);
   });
+});
+
+describe(LocalDate, () => {
+  it.each(["2026-12-25", "2028-02-29"])("takes %s", (date) => {
+    expect(Schema.decodeUnknownResult(LocalDate)(date)).toStrictEqual(
+      Result.succeed(date)
+    );
+  });
+
+  it.each(["2026-02-30", "2026-13-01", "2026-00-10", "2026-12-32"])(
+    "refuses %s as not a real date",
+    (date) => {
+      expect(
+        Result.isFailure(Schema.decodeUnknownResult(LocalDate)(date))
+      ).toBeTruthy();
+    }
+  );
 });
