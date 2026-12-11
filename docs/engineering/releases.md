@@ -58,7 +58,11 @@ Production values live in the GitHub environment `production`, which only `main`
 | `CLOUDFLARE_API_TOKEN` | secret | Lets Alchemy deploy the Worker, D1, the Durable Object class and the queues |
 | `CLOUDFLARE_ACCOUNT_ID` | variable | The Cloudflare account to deploy to |
 | `RESEND_API_KEY` | secret, optional | Sends **Magic link** emails through Resend from a verified `qulo.ahargunyllib.dev` domain. Without it, "send magic link" answers that email sign-in is unavailable. |
+| `GOOGLE_CLIENT_ID` | variable, optional | The Google Cloud OAuth client (type "Web application") for Google sign-in. Its authorized redirect URI is `https://qulo.ahargunyllib.dev/api/auth/google/callback`. |
+| `GOOGLE_CLIENT_SECRET` | secret, optional | The same OAuth client's secret. It also signs the short-lived Google sign-in state cookie. Without both Google values, "Continue with Google" answers that Google sign-in is unavailable. |
+| `TURNSTILE_SITE_KEY` | variable, optional | The public key of a Turnstile widget for `qulo.ahargunyllib.dev`, mode "Managed". The sign-in page renders the widget with it. |
+| `TURNSTILE_SECRET_KEY` | secret, optional | The same widget's secret. "Send magic link" checks the widget's token with it. Without both Turnstile values, the check is off and the rate limits still apply. |
 
-The Worker reads these when it deploys and has defaults, so they need no GitHub value: `APP_URL` (`https://qulo.ahargunyllib.dev`, the origin that **Magic links** point to) and `MAIL_FROM` (`Qulo <sign-in@qulo.ahargunyllib.dev>`).
+The Worker reads these when it deploys and has defaults, so they need no GitHub value: `APP_URL` (`https://qulo.ahargunyllib.dev`, the origin that **Magic links** and the Google redirect URI point to) and `MAIL_FROM` (`Qulo <sign-in@qulo.ahargunyllib.dev>`).
 
 Adding a required name is a breaking change for the deploy: put `!` in the pull request title and set the value before merging.

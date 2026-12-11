@@ -1,0 +1,115 @@
+import { Api } from "@qulo/api";
+import { Effect, FileSystem, Layer, Option, Path } from "effect";
+import { Digest, SecureRandom } from "effect/crypto";
+import type { HttpClient } from "effect/http";
+import { Etag, FetchHttpClient, HttpPlatform, HttpRouter } from "effect/http";
+import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
+import { afterEach } from "vite-plus/test";
+
+import * as Guard from "../../src/abuse/guard.ts";
+import * as RateLimiter from "../../src/abuse/rate-limiter.ts";
+import * as Turnstile from "../../src/abuse/turnstile.ts";
+import * as Auth from "../../src/auth/auth.ts";
+import type { GoogleClient } from "../../src/auth/google-sign-in.ts";
+import * as Mailer from "../../src/mail/mailer.ts";
+import { makeDatabase } from "./sqlite-d1.ts";
+
+export const appUrl = new URL("https://qulo.test");
+
+const SystemStub = HttpApiBuilder.group(Api, "system", (handlers) =>
+  handlers.handle("health", () => Effect.die("not used in these tests"))
+);
+
+const disposers: (() => Promise<void>)[] = [];
+
+afterEach(async () => {
+  await Promise.all(
+    disposers.splice(0).map(async (dispose) => {
+      await dispose();
+    })
+  );
+});
+
+export interface AppOptions {
+  readonly mailer?: Layer.Layer<Mailer.Mailer>;
+  readonly google?: GoogleClient;
+  readonly turnstile?: Turnstile.TurnstileKeys;
+  /** Requests each address may make per action. Defaults to plenty. */
+  readonly perAddress?: number;
+  /** Answers the app's outgoing requests, such as Google's token endpoint. */
+  readonly httpClient?: Layer.Layer<HttpClient.HttpClient>;
+}
+
+/** The Worker's HTTP app over an in-memory D1, with fakes for the outside world. */
+export const makeApp = (options: AppOptions = {}) => {
+  const database = makeDatabase();
+
+  const app = HttpApiBuilder.layer(Api).pipe(
+    Layer.provide(SystemStub),
+    Layer.provide(
+      Auth.layer({
+        magicLinks: { appUrl },
+        google: Option.fromNullishOr(options.google),
+      })
+    ),
+    Layer.provide(options.mailer ?? Mailer.memory().layer),
+    Layer.provide(Guard.layer),
+    Layer.provide(Turnstile.layer(Option.fromNullishOr(options.turnstile))),
+    Layer.provide(RateLimiter.memory(options.perAddress ?? 100)),
+    Layer.provide(options.httpClient ?? FetchHttpClient.layer),
+    Layer.provide([
+      HttpPlatform.layer,
+      Etag.layer,
+      SecureRandom.layerWebCrypto,
+      Digest.layerWebCrypto,
+    ]),
+    Layer.provide([FileSystem.layerNoop({}), Path.layer]),
+    Layer.provide(database.layer)
+  );
+
+  const { handler, dispose } = HttpRouter.toWebHandler(app, {
+    disableLogger: true,
+  });
+
+  disposers.push(dispose);
+
+  const call = async (
+    path: string | URL,
+    init: {
+      readonly body?: unknown;
+      readonly cookie?: string;
+      readonly ip?: string;
+    } = {}
+  ) => {
+    const headers = new Headers({ "content-type": "application/json" });
+
+    if (init.ip !== undefined) {
+      headers.set("cf-connecting-ip", init.ip);
+    }
+
+    if (init.cookie !== undefined) {
+      headers.set("cookie", init.cookie);
+    }
+
+    const url = new URL(path, appUrl);
+
+    const request =
+      init.body === undefined
+        ? new Request(url, { headers })
+        : new Request(url, {
+            method: "POST",
+            headers,
+            body: JSON.stringify(init.body),
+          });
+
+    return await handler(request);
+  };
+
+  return { call, sqlite: database.sqlite };
+};
+
+export type App = ReturnType<typeof makeApp>;
+
+/** The `name=value` part of the response's cookie. */
+export const cookieFrom = (response: Response) =>
+  (response.headers.get("set-cookie") ?? "").split(";")[0] ?? "";

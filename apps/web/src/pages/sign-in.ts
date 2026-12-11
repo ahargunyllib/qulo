@@ -1,25 +1,60 @@
+import { SignInErrorCode } from "@qulo/api";
 import { EmailInput } from "@qulo/domain";
-import { Option, Predicate, Schema } from "effect";
-import { Command, Component, UiSchema } from "effect/ui";
+import { Option, Schema } from "effect";
+import { AsyncResult } from "effect/reactivity";
+import { Command, Component, Mount, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
-import { SendMagicLink } from "../api/auth.ts";
+import { GetSignInOptions, SendMagicLink } from "../api/auth.ts";
+import { TurnstileWidget } from "../components/turnstile.ts";
 
 const decodeEmail = Schema.decodeUnknownOption(EmailInput);
 
-const Status = Schema.Literals([
-  "editing",
-  "sending",
-  "sent",
+/** Why a send didn't go out. */
+const Problem = Schema.Literals([
   "unavailable",
+  "limited",
+  "human-check",
   "failed",
 ]);
+
+type Problem = typeof Problem.Type;
+
+const Status = Schema.Literals([
+  "editing",
+  "checking",
+  "sending",
+  "sent",
+  ...Problem.literals,
+]);
+
+const problemOf = (error: { readonly _tag: string }): Problem => {
+  switch (error._tag) {
+    case "EmailSignInUnavailable": {
+      return "unavailable";
+    }
+
+    case "TooManySignInRequests": {
+      return "limited";
+    }
+
+    case "HumanCheckFailed": {
+      return "human-check";
+    }
+
+    default: {
+      return "failed";
+    }
+  }
+};
 
 export const SignInMessage = UiSchema.TaggedEnum({
   UpdatedEmail: { value: Schema.String },
   PressedSend: {},
   Sent: {},
-  Failed: { unavailable: Schema.Boolean },
+  Failed: { problem: Problem },
+  /** The Turnstile widget has a new token, or none while there's no good one. */
+  ChangedTurnstileToken: { token: Schema.NullOr(Schema.String) },
   PressedChangeEmail: {},
 });
 
@@ -27,12 +62,34 @@ const Message = SignInMessage;
 
 const EMAIL_ERROR_ID = "sign-in-email-error";
 
+const isSignInErrorCode = Schema.is(SignInErrorCode);
+
+const googleErrorText: Record<SignInErrorCode, string> = {
+  google_cancelled:
+    "Google sign-in was cancelled. Try again, or use your email instead.",
+  google_failed:
+    "Google sign-in didn’t work. Try again, or use your email instead.",
+  google_unavailable:
+    "Google sign-in isn’t available right now. Use your email instead.",
+  google_email_unverified:
+    "Your Google account’s email isn’t verified yet. Verify it with Google, or use your email instead.",
+};
+
 const statusText = {
+  checking: "Wait for the security check to finish, then send again.",
   unavailable:
     "Email sign-in isn’t available right now. Try again later, or sign in with Google.",
+  limited:
+    "Too many sign-in links were asked for. Check your email for one we already sent, or try again in an hour.",
+  "human-check":
+    "We couldn’t check that you’re a person. Wait for the check above to finish, then send again.",
   failed:
     "We couldn’t send the link. Check your internet connection and try again.",
 } as const;
+
+const hasStatusText = (
+  status: typeof Status.Type
+): status is keyof typeof statusText => Object.hasOwn(statusText, status);
 
 /**
  * The page a signed-out visitor sees: type an email, get a Magic link.
@@ -40,14 +97,28 @@ const statusText = {
  */
 export const SignInPageNoDeps = Html.component({
   name: "SignInPage",
+  props: Schema.Struct({ signInError: Schema.optional(Schema.String) }),
   model: Schema.Struct({
     email: Schema.String,
     status: Status,
     invalid: Schema.Boolean,
+    /** Whether the Turnstile widget is on the page. */
+    turnstileShown: Schema.Boolean,
+    turnstileToken: Schema.NullOr(Schema.String),
+    /** Raised after each send, because a token works once. */
+    turnstileResets: Schema.Number,
   }),
   message: SignInMessage,
+  queries: { options: { query: GetSignInOptions, args: () => ({}) } },
 }).make({
-  init: () => ({ email: "", status: "editing" as const, invalid: false }),
+  init: () => ({
+    email: "",
+    status: "editing" as const,
+    invalid: false,
+    turnstileShown: false,
+    turnstileToken: null,
+    turnstileResets: 0,
+  }),
   update: {
     UpdatedEmail: ($, { value }) =>
       $.evolve({ email: value, invalid: false, status: "editing" }),
@@ -56,28 +127,47 @@ export const SignInPageNoDeps = Html.component({
         return $.model;
       }
 
+      const token = $.model.turnstileToken;
+
       return Option.match(decodeEmail($.model.email), {
         onNone: () => $.evolve({ invalid: true }),
         onSome: (email) =>
-          $.evolve({ status: "sending", invalid: false }).run(
-            SendMagicLink.make({ payload: { email } }).pipe(
-              Command.match({
-                onSuccess: () => Message.Sent(),
-                onFailure: (error) =>
-                  Message.Failed({
-                    unavailable: Predicate.isTagged(
-                      error,
-                      "EmailSignInUnavailable"
-                    ),
-                  }),
-              })
-            )
-          ),
+          $.model.turnstileShown && token === null
+            ? $.evolve({ status: "checking", invalid: false })
+            : $.evolve({ status: "sending", invalid: false }).run(
+                SendMagicLink.make({
+                  payload:
+                    token === null
+                      ? { email }
+                      : { email, turnstileToken: token },
+                }).pipe(
+                  Command.match({
+                    onSuccess: () => Message.Sent(),
+                    onFailure: (error) =>
+                      Message.Failed({ problem: problemOf(error) }),
+                  })
+                )
+              ),
       });
     },
-    Sent: ($) => $.evolve({ status: "sent" }),
-    Failed: ($, { unavailable }) =>
-      $.evolve({ status: unavailable ? "unavailable" : "failed" }),
+    Sent: ($) =>
+      $.evolve({
+        status: "sent",
+        turnstileToken: null,
+        turnstileResets: $.model.turnstileResets + 1,
+      }),
+    Failed: ($, { problem }) =>
+      $.evolve({
+        status: problem,
+        turnstileToken: null,
+        turnstileResets: $.model.turnstileResets + 1,
+      }),
+    ChangedTurnstileToken: ($, { token }) =>
+      $.evolve({
+        turnstileShown: true,
+        turnstileToken: token,
+        status: $.model.status === "checking" ? "editing" : $.model.status,
+      }),
     PressedChangeEmail: ($) => $.evolve({ status: "editing" }),
   },
   view: (h, model) =>
@@ -106,8 +196,20 @@ export const SignInPageNoDeps = Html.component({
                 h.p
                   .class("muted")
                   .children(
-                    "Sign in to run your billiard hall. We’ll email you a link, so there’s no password."
+                    "Sign in to run your billiard hall. There’s no password."
                   ),
+                isSignInErrorCode(h.props.signInError)
+                  ? h.p
+                      .class("alert")
+                      .attr("role", "alert")
+                      .children(googleErrorText[h.props.signInError])
+                  : null,
+                h.a
+                  .class("button button-quiet button-large")
+                  // `external`: a full page load, so the Worker can redirect to Google.
+                  .attrs({ href: "/api/auth/google", rel: "external" })
+                  .children("Continue with Google"),
+                h.p.class("divider").children("or"),
                 h.div.class("field").children(
                   h.label
                     .class("field-label")
@@ -139,7 +241,29 @@ export const SignInPageNoDeps = Html.component({
                         )
                     : null
                 ),
-                model.status === "unavailable" || model.status === "failed"
+                Option.match(
+                  Option.flatMap(
+                    AsyncResult.value(h.queries.options),
+                    (options) => options.turnstileSiteKey
+                  ),
+                  {
+                    onNone: () => null,
+                    onSome: (siteKey) =>
+                      h.div.class("turnstile").onMount(
+                        TurnstileWidget({
+                          siteKey,
+                          resets: model.turnstileResets,
+                        }).pipe(
+                          Mount.map((token) =>
+                            Message.ChangedTurnstileToken({
+                              token: Option.getOrNull(token),
+                            })
+                          )
+                        )
+                      ),
+                  }
+                ),
+                hasStatusText(model.status)
                   ? h.p
                       .class("alert")
                       .attr("role", "alert")
@@ -159,5 +283,6 @@ export const SignInPageNoDeps = Html.component({
 });
 
 export const SignInPage = SignInPageNoDeps.pipe(
-  Component.provide(SendMagicLink.layer)
+  Component.provide(SendMagicLink.layer),
+  Component.provide(GetSignInOptions.layer)
 );

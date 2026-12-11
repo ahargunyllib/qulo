@@ -159,7 +159,7 @@ Schema migrations live in the code and run when a `VenueObject` starts, before i
 
 ## Sign-in and authorization
 
-- **Google**: OpenID Connect with PKCE and a signed, short-lived `state`.
+- **Google**: OpenID Connect with PKCE, a nonce, and a `state` kept in a signed cookie for 10 minutes. A Google account joins the User with the same verified email. After that, the account finds its User even if its email changes.
 - **Magic link**: a random token, stored only as a hash, single use, and expired after 15 minutes. Sent through Resend.
 - **Auth session**: a random token in an `HttpOnly`, `Secure`, `SameSite=Lax` cookie, stored as a hash in D1.
 - **Policy**: one pure function, `can(actor, action, resource)`, in `packages/domain`. Each **Venue** makes its own **Roles** from a fixed list of **Permissions**. The built-in **Owner** holds every **Permission**. Rules on top: only the **Owner** deletes the **Venue** or hands over the **Owner** **Role**, nobody grants a **Permission** they don't hold, a paid **Bill** changes only through a **Correction**, and **Demo venues** can't send email or **Invites**. See [ADR 0006](./adr/0006-custom-roles-with-a-built-in-owner.md) and [ADR 0009](./adr/0009-overrides-and-corrections.md).
@@ -177,8 +177,19 @@ Seeded history is written straight into the read models instead of through the q
 
 ## Abuse protection
 
-- Turnstile protects "send magic link", "create demo venue" and sign-up.
-- Rate limits by IP address and by email on the same endpoints. Cloudflare's docs don't say whether the Workers Rate Limiting binding works on the Free plan (checked 11 December 2026). M1 deploys one and finds out. If it doesn't work, the limits use a small counter in a Durable Object.
+A public request that costs us something goes through one guard (`apps/api/src/abuse/guard.ts`). "Send magic link" uses it now, and "create demo venue" will use it in M5. The guard checks two things, in this order:
+
+1. **Per address:** at most 5 requests a minute from one IP address for each action. The Workers Rate Limiting binding counts them. It counts per Cloudflare location, so the limit is soft.
+2. **Turnstile:** the server sends the widget's token to Cloudflare's `siteverify` before it does anything else. With no Turnstile keys set, the check is off and the other limits still apply.
+
+"Send magic link" adds two limits, counted from the `magic_links` table in D1:
+
+- **Per email:** at most 3 links an hour.
+- **Per day:** at most 80 links a UTC day. Resend Free sends 100 emails a day, and the rest are kept for **Invites**. Past the cap, email sign-in says it is unavailable and offers Google.
+
+Every answer is the same whether or not the email has an account.
+
+The Rate Limiting binding works on the Free plan. Cloudflare's docs didn't say. On 11 December 2026 the production deploy created the binding on the Free account, and the 7th request from one browser in a minute got a 429. It let 6 through, not 5, because Cloudflare counts per location and the count is eventually consistent. That is fine for a per-address limit. If the binding fails at runtime, the guard lets the request through and logs a warning.
 
 ## Observability
 

@@ -3,7 +3,10 @@ import { Route } from "effect/ui";
 
 // `/api/*` belongs to the Worker and never reaches the app.
 export const AppRoute = Route.union({
-  Home: Route.make("/"),
+  /** `signInError` explains why a Google sign-in came back here. */
+  Home: Route.make("/", {
+    search: { signInError: Schema.optional(Schema.String) },
+  }),
   /** Where a Magic link email points. The token is used only when the person presses Continue. */
   MagicLink: Route.make("/sign-in/link", {
     search: { token: Schema.optional(Schema.String) },
