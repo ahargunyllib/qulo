@@ -1115,7 +1115,9 @@ export const BoardViewNoDeps = Html.component({
           .class("alert")
           .attr("role", "alert")
           .children(
-            "Qulo couldn’t load the Board. Check your internet connection and reload the page."
+            Option.isSome(AsyncResult.error(h.queries.board))
+              ? "You can no longer see this Venue’s Board. Ask its Owner if you think that’s wrong."
+              : "Qulo couldn’t load the Board. Check your internet connection and reload the page."
           ),
       onSuccess: ({ value: { board: read, live } }) =>
         h.div
