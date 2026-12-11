@@ -6,7 +6,7 @@ How a change gets from a branch to production, how it gets a version, and how to
 
 ```text
 branch → pull request → CI (Ready, Secret scan, PR title) → squash merge to main
-  main → CI → deploy.yml: alchemy deploy --stage prod, then a health check
+  main → CI → deploy.yml: alchemy deploy --stage prod
   main → release.yml: update the "chore: version packages" pull request
          merge it → api@x.y.z tag + GitHub Release (deploys nothing new)
 ```
@@ -18,10 +18,16 @@ branch → pull request → CI (Ready, Secret scan, PR title) → squash merge t
 | --- | --- | --- |
 | `ci.yml` | every pull request, every push to `main` | **Ready:** `vp run ready` (format, lint, types, unused code, tests) and the append-only migration check. **Secret scan:** TruffleHog over the full history. |
 | `pr-title.yml` | pull request opened, edited or pushed | Checks the title format |
-| `deploy.yml` | CI finishing green on `main`, or a manual run | Builds `apps/web`, deploys `apps/api` with Alchemy to `qulo.ahargunyllib.dev`, then calls `/api/health` until it answers 200 |
+| `deploy.yml` | CI finishing green on `main`, or a manual run | Builds `apps/web` and deploys `apps/api` with Alchemy to `qulo.ahargunyllib.dev` |
 | `release.yml` | every push to `main` | Keeps the version pull request up to date. Tags and releases when it merges. |
 
 The "All In One" ruleset on `main` requires **Ready**, **Secret scan** and **PR title**, and allows squash merge only.
+
+## Check a deploy
+
+Open `https://qulo.ahargunyllib.dev/api/health` from your own browser or machine. It answers `200` with `{"database":"ok","venueObject":"ok"}`, or `503` with the check that failed.
+
+The deploy workflow can't check this itself. Bot Fight Mode is on for the `ahargunyllib.dev` zone, and it answers `403` to scripted requests from GitHub's runners. The Free plan has no rule to exempt them.
 
 ## Roll back
 
