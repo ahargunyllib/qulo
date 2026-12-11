@@ -13,6 +13,8 @@ import { Rupiah } from "./pricing/money.ts";
 import { PackageTerms, packageRunsOutAt } from "./pricing/package.ts";
 import type { RateRules, TableTypeId } from "./pricing/rate-rules.ts";
 import type { PricingSettings } from "./pricing/settings.ts";
+import { toEpochMinute } from "./pricing/time-pieces.ts";
+import { TableName } from "./table.ts";
 import { Timestamp } from "./user.ts";
 import type { VenueSettings } from "./venue-settings.ts";
 import type { Membership } from "./venue.ts";
@@ -133,11 +135,13 @@ export const PricedPieceView = Schema.Struct({
 /**
  * One Line of table time as the Board shows it when a Session stops. Only
  * table time has pieces. A Package Line counts the minutes it covered, and a
- * Minimum charge Line has neither.
+ * Minimum charge Line has neither. A table time Line prices one Segment, and
+ * `tableName` names its Table once the caller knows it.
  */
 export const TableTimeLineView = Schema.Struct({
   kind: Schema.Literals(["table-time", "package", "minimum-charge"]),
   label: Schema.String,
+  tableName: Schema.OptionFromNullOr(TableName),
   amount: Rupiah,
   minutes: Schema.Int,
   billedMinutes: Schema.Int,
@@ -153,6 +157,7 @@ export const lineView = (line: TableTimePart): TableTimeLineView => {
       return {
         kind: line.kind,
         label: line.label,
+        tableName: Option.none(),
         amount: line.amount,
         minutes: line.minutes,
         billedMinutes: line.billedMinutes,
@@ -164,6 +169,7 @@ export const lineView = (line: TableTimePart): TableTimeLineView => {
       return {
         kind: line.kind,
         label: line.label,
+        tableName: Option.none(),
         amount: line.amount,
         minutes: line.minutes,
         billedMinutes: line.minutes,
@@ -175,6 +181,7 @@ export const lineView = (line: TableTimePart): TableTimeLineView => {
       return {
         kind: line.kind,
         label: line.label,
+        tableName: Option.none(),
         amount: line.amount,
         minutes: 0,
         billedMinutes: 0,
@@ -216,7 +223,39 @@ export interface PackageClock {
   readonly runsOutAt: DateTime.Utc;
   /** None when the Venue warns 0 minutes before, which is no warning. */
   readonly warnsAt: Option.Option<DateTime.Utc>;
+  /**
+   * Whether the Package ran out at a move to another Table type, by the
+   * "the Package ends" answer, before its minutes ran out (P6).
+   */
+  readonly endedAtMove: boolean;
 }
+
+/**
+ * Whether the Package ends at a move to another Table type, at `runsOutAt`:
+ * with `ends-at-move`, the first Segment on another Table type starts in the
+ * minute it runs out.
+ */
+const endsAtMove = (
+  segments: readonly SessionSegment[],
+  packageOnMove: VenueSettings["packageOnMove"],
+  runsOutAt: DateTime.Utc
+) => {
+  if (packageOnMove !== "ends-at-move") {
+    return false;
+  }
+
+  const ordered = segments.toSorted(
+    (a, b) => toEpochMinute(a.startedAt) - toEpochMinute(b.startedAt)
+  );
+
+  const firstType = ordered[0]?.tableTypeId;
+  const moved = ordered.find((segment) => segment.tableTypeId !== firstType);
+
+  return (
+    moved !== undefined &&
+    toEpochMinute(moved.startedAt) === toEpochMinute(runsOutAt)
+  );
+};
 
 /**
  * The clock of a running Package session, from its Segments, the terms it
@@ -233,6 +272,7 @@ export const packageClockOf = (
     packageRunsOutAt(segments, terms, settings.packageOnMove),
     (runsOutAt) => ({
       runsOutAt,
+      endedAtMove: endsAtMove(segments, settings.packageOnMove, runsOutAt),
       warnsAt:
         settings.packageWarningMinutes === 0
           ? Option.none()
@@ -249,7 +289,7 @@ export const packageClockOf = (
  * minute it runs out, the warning from `warnsAt`, and counting before.
  */
 export const packagePhaseAt = (
-  clock: PackageClock,
+  clock: Pick<PackageClock, "runsOutAt" | "warnsAt">,
   now: DateTime.Utc
 ): PackagePhase => {
   if (DateTime.isGreaterThanOrEqualTo(now, clock.runsOutAt)) {
@@ -277,6 +317,9 @@ export const viewBoard: ActionOf<"ViewBoard"> = { _tag: "ViewBoard" };
 /** The `can()` action for starting a Session on a Free Table. */
 export const startSession: ActionOf<"StartSession"> = { _tag: "StartSession" };
 
+/** The `can()` action for moving a running Session to another Table. */
+export const moveSession: ActionOf<"MoveSession"> = { _tag: "MoveSession" };
+
 /** The `can()` action for stopping a running Session. */
 export const stopSession: ActionOf<"StopSession"> = { _tag: "StopSession" };
 
@@ -286,6 +329,10 @@ export const stopSession: ActionOf<"StopSession"> = { _tag: "StopSession" };
  */
 export const canStartSessions = (membership: Membership) =>
   can(actorOfMembership(membership), startSession, { demo: false }).allowed;
+
+/** Whether a Membership may move Sessions, as `canStartSessions` does. */
+export const canMoveSessions = (membership: Membership) =>
+  can(actorOfMembership(membership), moveSession, { demo: false }).allowed;
 
 /** Whether a Membership may stop Sessions, as `canStartSessions` does. */
 export const canStopSessions = (membership: Membership) =>

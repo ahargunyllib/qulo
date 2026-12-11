@@ -6,6 +6,7 @@ import {
   canManageRoles,
   canManageTables,
   canReserveTables,
+  canMoveSessions,
   canStartSessions,
   canStopSessions,
   ownerRoleId,
@@ -245,6 +246,7 @@ export const VenuePageNoDeps = Html.component({
             props: {
               venueId: value.venue.id,
               canStart: canStartSessions(value),
+              canMove: canMoveSessions(value),
               canStop: canStopSessions(value),
               canReserve: canReserveTables(value),
               canManageRates: canManageRates(value),

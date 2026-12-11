@@ -1065,3 +1065,61 @@ select.input {
 .board-awaiting-row .board-table-name {
   font-size: 1.0625rem;
 }
+
+/* Move and Stop side by side on a Playing Table. */
+
+.board-actions {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 0.5rem;
+}
+
+/* The move picker opens inside the Table's card, which then takes the whole
+   row, so it stays where the finger was and every Free Table is a large
+   target. */
+
+.board-table-moving {
+  grid-column: 1 / -1;
+  grid-template-rows: auto;
+}
+
+.board-move {
+  display: grid;
+  gap: 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--line);
+}
+
+.board-move-title {
+  font-size: 1.125rem;
+  font-weight: 650;
+}
+
+.board-move-type {
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.board-move-note {
+  font-size: 0.9375rem;
+}
+
+.board-move-tables {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(5.5rem, 1fr));
+  gap: 0.5rem;
+}
+
+.board-move-target {
+  flex-direction: column;
+  gap: 0;
+  min-height: calc(var(--tap) + 0.5rem);
+  font-size: 1.125rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.board-move-reserved {
+  font-size: 0.8125rem;
+  font-weight: 600;
+}

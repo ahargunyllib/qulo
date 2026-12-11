@@ -55,6 +55,7 @@ describe(priceTableTime, () => {
       {
         kind: "table-time",
         label: "Table time",
+        tableName: Option.none(),
         amount: 55_000,
         minutes: 77,
         billedMinutes: 90,
@@ -217,6 +218,7 @@ describe(packageClockOf, () => {
     expect(clock).toStrictEqual(
       Option.some({
         runsOutAt: local("2026-12-11 18:00"),
+        endedAtMove: false,
         warnsAt: Option.some(local("2026-12-11 17:55")),
       })
     );
@@ -246,16 +248,50 @@ describe(packageClockOf, () => {
           packageOnMove,
           packageWarningMinutes: 5,
         }),
-        (found) => found.runsOutAt
+        (found) => [found.runsOutAt, found.endedAtMove] as const
       );
 
     expect([
       runsOutAt("keeps-counting"),
       runsOutAt("ends-at-move"),
     ]).toStrictEqual([
-      Option.some(local("2026-12-11 18:00")),
-      Option.some(local("2026-12-11 16:30")),
+      Option.some([local("2026-12-11 18:00"), false]),
+      Option.some([local("2026-12-11 16:30"), true]),
     ]);
+  });
+
+  it("doesn't end at a move when the Package ran out before it", () => {
+    const late = [
+      segment("2026-12-11 16:00", "2026-12-11 18:30"),
+      segment("2026-12-11 18:30", null, regularRules, vip),
+    ];
+
+    expect(
+      Option.map(
+        packageClockOf(late, twoHours, {
+          packageOnMove: "ends-at-move",
+          packageWarningMinutes: 5,
+        }),
+        (found) => [found.runsOutAt, found.endedAtMove] as const
+      )
+    ).toStrictEqual(Option.some([local("2026-12-11 18:00"), false]));
+  });
+
+  it("keeps counting across a move within the Table type", () => {
+    const sameType = [
+      segment("2026-12-11 16:00", "2026-12-11 16:30"),
+      segment("2026-12-11 16:30", null),
+    ];
+
+    expect(
+      Option.map(
+        packageClockOf(sameType, twoHours, {
+          packageOnMove: "ends-at-move",
+          packageWarningMinutes: 5,
+        }),
+        (found) => [found.runsOutAt, found.endedAtMove] as const
+      )
+    ).toStrictEqual(Option.some([local("2026-12-11 18:00"), false]));
   });
 
   it("has no clock once every Segment ended before the Package ran out", () => {

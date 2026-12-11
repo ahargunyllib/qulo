@@ -68,6 +68,7 @@ import type {
 } from "../../src/venue/role-commands.ts";
 import * as Roles from "../../src/venue/role-commands.ts";
 import type {
+  MoveSession,
   ReadBoard,
   StartSession,
   StopSession,
@@ -264,6 +265,8 @@ export const makeVenueObject = (d1: ReturnType<typeof makeDatabase>) => {
       await run(
         Sessions.StartedSessionOutcome.to(Sessions.startSession(command))
       ),
+    moveSession: async (command: MoveSession) =>
+      await run(Sessions.MovedSessionOutcome.to(Sessions.moveSession(command))),
     stopSession: async (command: StopSession) =>
       await run(
         Sessions.StoppedSessionOutcome.to(Sessions.stopSession(command))

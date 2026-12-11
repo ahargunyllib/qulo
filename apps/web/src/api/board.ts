@@ -297,3 +297,14 @@ export class StopSession extends UiHttpApi.CommandService<StopSession>()(
     endpoint: "stopSession",
   }
 ) {}
+
+/** Moves a running Session to a Free Table. Every tablet gets it by push. */
+export class MoveSession extends UiHttpApi.CommandService<MoveSession>()(
+  "web/api/MoveSession",
+  {
+    api: Api,
+    client: ApiClient,
+    group: "board",
+    endpoint: "moveSession",
+  }
+) {}

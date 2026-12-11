@@ -64,6 +64,24 @@ export class PackageNotForTableType extends Schema.TaggedError<PackageNotForTabl
   { httpApiStatus: HttpStatus.fromLiteral("Conflict") }
 ) {}
 
+/** The Session already plays on the Table it would move to. */
+export class AlreadyOnTable extends Schema.TaggedError<AlreadyOnTable>()(
+  "AlreadyOnTable",
+  {},
+  { httpApiStatus: HttpStatus.fromLiteral("Conflict") }
+) {}
+
+/**
+ * The Venue keeps a Package session on its Table type (the "same Table type
+ * only" answer to "move to another Table type"), so it can move only to
+ * another Table of `tableTypeName`.
+ */
+export class PackageStaysOnTableType extends Schema.TaggedError<PackageStaysOnTableType>()(
+  "PackageStaysOnTableType",
+  { tableTypeName: TableTypeName },
+  { httpApiStatus: HttpStatus.fromLiteral("Conflict") }
+) {}
+
 /** The Venue has no Session with this id. */
 export class SessionNotFound extends Schema.TaggedError<SessionNotFound>()(
   "SessionNotFound",
@@ -95,7 +113,8 @@ export type BoardTableType = typeof BoardTableType.Type;
  * when it runs out by the server clock, when the Board warns (none when the
  * Venue doesn't warn), and its phase at the Board's `now`. A tablet moves
  * through the phases between reads with `packagePhaseAt`, from the server's
- * clock.
+ * clock. `endedAtMove` says the Package ran out at a move to another Table
+ * type, by the "the Package ends" answer.
  */
 export const RunningPackage = Schema.Struct({
   packageId: PackageId,
@@ -103,6 +122,7 @@ export const RunningPackage = Schema.Struct({
   minutes: Schema.Int,
   runsOutAt: Timestamp,
   warnsAt: Schema.OptionFromNullOr(Timestamp),
+  endedAtMove: Schema.Boolean,
   phase: PackagePhase,
 });
 
@@ -184,7 +204,9 @@ export type BoardRateRules = typeof BoardRateRules.Type;
  * the Board was read or pushed, so a tablet counts running time from it, not
  * from its own clock. Times show in the Venue's `timeZone`. `pricing` and
  * `rateRules` are what prices the running Sessions: the Venue's pricing
- * settings now, and every Rate rules version their Segments use.
+ * settings now, and every Rate rules version their Segments use. The move picker
+ * reads `pricing.packageOnMove` to offer only the Tables a Package session
+ * may move to.
  */
 export const Board = Schema.Struct({
   now: Timestamp,
@@ -289,6 +311,23 @@ export const StartedSession = Schema.Struct({
 export type StartedSession = typeof StartedSession.Type;
 
 /**
+ * A Session just moved: its Segment on `fromTableId` ended and the next began
+ * on `tableId`, both at `movedAt` by the server clock.
+ */
+export const MovedSession = Schema.Struct({
+  sessionId: SessionId,
+  segmentId: SegmentId,
+  fromTableId: TableId,
+  tableId: TableId,
+  movedAt: Timestamp,
+});
+
+export type MovedSession = typeof MovedSession.Type;
+
+/** What a Member sends to move a Session: the Free Table it moves to. */
+export const MoveSessionInput = Schema.Struct({ tableId: TableId });
+
+/**
  * A Session just stopped, awaiting payment, with its table time priced per
  * the Venue settings: the Lines and their total.
  */
@@ -317,7 +356,7 @@ export const StartSessionInput = Schema.Struct({
   }),
 });
 
-/** For every Member: the Board, and starting and stopping Sessions on it. */
+/** For every Member: the Board, and starting, moving and stopping Sessions on it. */
 export class BoardApiGroup extends HttpApiGroup.make("board")
   .add(
     // The Board. Any Member may see it.
@@ -341,6 +380,25 @@ export class BoardApiGroup extends HttpApiGroup.make("board")
         NoRateRules,
         PackageNotFound,
         PackageNotForTableType,
+      ],
+    })
+  )
+  .add(
+    // Moves a running Session to a Free Table: one Segment ends, the next starts.
+    HttpApiEndpoint.post("moveSession", "/:venueId/sessions/:sessionId/move", {
+      params: { venueId: VenueId, sessionId: SessionId },
+      payload: MoveSessionInput,
+      success: MovedSession,
+      error: [
+        VenueNotFound,
+        NotAllowed,
+        SessionNotFound,
+        SessionNotRunning,
+        AlreadyOnTable,
+        TableNotFound,
+        TableAlreadyPlaying,
+        NoRateRules,
+        PackageStaysOnTableType,
       ],
     })
   )

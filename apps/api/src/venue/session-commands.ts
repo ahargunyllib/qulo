@@ -1,14 +1,16 @@
-import { Board, StartedSession, StoppedSession } from "@qulo/api";
+import { Board, MovedSession, StartedSession, StoppedSession } from "@qulo/api";
 import type { SessionKind, TableTypeId } from "@qulo/domain";
 import {
   can,
   CorrelationId,
   lineView,
+  moveSession as moveSessionAction,
   PackageId,
   pricingSettingKeys,
   priceTableTime,
   SegmentId,
   SessionId,
+  SessionMoved,
   SessionStarted,
   SessionStopped,
   startSession as startSessionAction,
@@ -45,6 +47,7 @@ import {
   loadSession,
   loadTableName,
   loadVersionsOf,
+  moveSessionRow,
   stopSessionRow,
   tableInPlay,
 } from "./session-rows.ts";
@@ -60,6 +63,7 @@ import { loadTables, loadTableTypes } from "./table-rows.ts";
  * - `session-not-running`: the Session already stopped.
  * - `package-not-found`: the Venue has no active Package with this id. It may
  *   be archived.
+ * - `same-table`: the Session already plays on the Table it would move to.
  */
 export class SessionRejected extends Schema.TaggedError<SessionRejected>()(
   "SessionRejected",
@@ -70,6 +74,7 @@ export class SessionRejected extends Schema.TaggedError<SessionRejected>()(
       "session-not-found",
       "session-not-running",
       "package-not-found",
+      "same-table",
     ]),
   }
 ) {}
@@ -77,6 +82,16 @@ export class SessionRejected extends Schema.TaggedError<SessionRejected>()(
 /** The Package belongs to another Table type than the Table's. */
 export class PackageForOtherTableType extends Schema.TaggedError<PackageForOtherTableType>()(
   "PackageForOtherTableType",
+  { tableTypeName: TableTypeName }
+) {}
+
+/**
+ * The Venue keeps a Package session on its Table type ("same Table type
+ * only"), so it can't move to a Table of another. `tableTypeName` is the
+ * Table type it must stay on.
+ */
+export class PackageMoveRefused extends Schema.TaggedError<PackageMoveRefused>()(
+  "PackageMoveRefused",
   { tableTypeName: TableTypeName }
 ) {}
 
@@ -115,12 +130,25 @@ export class StopSession extends Schema.Class<StopSession>("StopSession")({
   sessionId: SessionId,
 }) {}
 
+/**
+ * Move Session: by its id, to a Free Table. It moves from whichever Table it
+ * plays on when the Command runs.
+ */
+export class MoveSession extends Schema.Class<MoveSession>("MoveSession")({
+  venueId: VenueId,
+  actorId: UserId,
+  correlationId: CorrelationId,
+  sessionId: SessionId,
+  tableId: TableId,
+}) {}
+
 /** Names the Command in the logs, resolves the actor and checks `can()`. */
 const allowed = Effect.fn("VenueObject.sessionAllowed")(function* (
   request: { readonly venueId: VenueId; readonly actorId: UserId },
   action:
     | typeof viewBoard
     | typeof startSessionAction
+    | typeof moveSessionAction
     | typeof stopSessionAction,
   annotations: Readonly<Record<string, string>>
 ) {
@@ -158,6 +186,17 @@ export const readBoard = Effect.fn("VenueObject.readBoard")(function* (
   return yield* currentBoard();
 }, Effect.scoped);
 
+/** The name of a Table type, for a refusal. */
+const tableTypeNameOf = Effect.fn("VenueObject.tableTypeNameOf")(function* (
+  tableTypeId: TableTypeId
+) {
+  const tableType = (yield* loadTableTypes()).find(
+    (type) => type.id === tableTypeId
+  );
+
+  return tableType?.name ?? TableTypeName.make("This Table type");
+});
+
 /**
  * What a new Session is priced as: Open, or a Package session that copies the
  * terms of one of the Table type's active Packages now, so editing or
@@ -180,12 +219,8 @@ const sessionKindFor = Effect.fn("VenueObject.sessionKindFor")(function* (
   }
 
   if (found.terms.tableTypeId !== tableTypeId) {
-    const tableType = (yield* loadTableTypes()).find(
-      (type) => type.id === tableTypeId
-    );
-
     return yield* new PackageForOtherTableType({
-      tableTypeName: tableType?.name ?? TableTypeName.make("This Table type"),
+      tableTypeName: yield* tableTypeNameOf(tableTypeId),
     });
   }
 
@@ -244,13 +279,8 @@ export const startSession = Effect.fn("VenueObject.startSession")(function* (
       const rates = yield* loadRatesOf(table.tableTypeId);
 
       if (Option.isNone(rates)) {
-        const tableType = (yield* loadTableTypes()).find(
-          (type) => type.id === table.tableTypeId
-        );
-
         return yield* new NoRateRulesYet({
-          tableTypeName:
-            tableType?.name ?? TableTypeName.make("This Table type"),
+          tableTypeName: yield* tableTypeNameOf(table.tableTypeId),
         });
       }
 
@@ -304,6 +334,141 @@ export const startSession = Effect.fn("VenueObject.startSession")(function* (
         segmentId,
         tableId: table.id,
         startedAt: now,
+      });
+    })
+  );
+}, Effect.scoped);
+
+/**
+ * Move Session. In one transaction: the Session must be running, the Table
+ * must be another active, Free Table whose Table type has Rate rules, and a
+ * Package session may change Table type only if the "move to another Table
+ * type" Venue setting allows it. Ends the running Segment and starts the next
+ * on the Table at the same server instant, with its Table type's Rate rules
+ * version in force now, and writes `SessionMoved.v1`. The VenueObject
+ * handles Commands one at a time, so of two moves to one Table the second
+ * finds it playing.
+ */
+export const moveSession = Effect.fn("VenueObject.moveSession")(function* (
+  command: MoveSession
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const random = yield* SecureRandom.SecureRandom;
+
+  yield* allowed(command, moveSessionAction, {
+    correlation_id: command.correlationId,
+    command: "MoveSession",
+    session_id: command.sessionId,
+    table_id: command.tableId,
+  });
+
+  const now = yield* DateTime.now;
+  const envelope = yield* envelopeOf(command, now);
+  const segmentId = SegmentId.make(yield* random.uuidV7());
+
+  return yield* sql.withTransaction(
+    Effect.gen(function* () {
+      const session = yield* loadSession(command.sessionId);
+
+      if (Option.isNone(session)) {
+        return yield* new SessionRejected({ problem: "session-not-found" });
+      }
+
+      if (Option.isSome(session.value.stoppedAt)) {
+        return yield* new SessionRejected({ problem: "session-not-running" });
+      }
+
+      const segments = yield* loadSegmentsOf(session.value.id);
+      const running = segments.at(-1);
+
+      // A running Session always has a running last Segment, so this is a bug.
+      if (running === undefined || running.endedAt !== null) {
+        return yield* Effect.die(
+          new Error(`Session ${session.value.id} has no running Segment`)
+        );
+      }
+
+      if (running.tableId === command.tableId) {
+        return yield* new SessionRejected({ problem: "same-table" });
+      }
+
+      const table = (yield* loadTables()).find(
+        (candidate) => candidate.id === command.tableId
+      );
+
+      if (table === undefined) {
+        return yield* new SessionRejected({ problem: "table-not-found" });
+      }
+
+      if (yield* tableInPlay(table.id)) {
+        return yield* new SessionRejected({ problem: "table-in-play" });
+      }
+
+      const settings = yield* loadSettings();
+
+      if (
+        session.value.kind.kind === "package" &&
+        settings.packageOnMove === "same-type-only" &&
+        table.tableTypeId !== running.tableTypeId
+      ) {
+        return yield* new PackageMoveRefused({
+          tableTypeName: yield* tableTypeNameOf(running.tableTypeId),
+        });
+      }
+
+      const rates = yield* loadRatesOf(table.tableTypeId);
+
+      if (Option.isNone(rates)) {
+        return yield* new NoRateRulesYet({
+          tableTypeName: yield* tableTypeNameOf(table.tableTypeId),
+        });
+      }
+
+      yield* moveSessionRow(
+        running,
+        {
+          id: segmentId,
+          tableId: table.id,
+          tableTypeId: table.tableTypeId,
+          rateRulesVersion: rates.value.version,
+        },
+        iso(now)
+      );
+
+      yield* appendEvents([
+        SessionMoved.make({
+          ...envelope,
+          payload: {
+            sessionId: session.value.id,
+            endedSegmentId: running.id,
+            fromTableId: running.tableId,
+            segmentId,
+            tableId: table.id,
+            tableTypeId: table.tableTypeId,
+            rateRulesVersion: rates.value.version,
+          },
+        }),
+        // Moving onto a Table clears its Reserved flag, as its own Event.
+        ...(yield* clearReservation({
+          tableId: table.id,
+          sessionId: Option.some(session.value.id),
+          command,
+          now,
+        })),
+      ]);
+
+      yield* Effect.annotateLogsScoped({
+        event_id: envelope.id,
+        from_table_id: running.tableId,
+      });
+      yield* Effect.logInfo("Session moved");
+
+      return MovedSession.make({
+        sessionId: session.value.id,
+        segmentId,
+        fromTableId: running.tableId,
+        tableId: table.id,
+        movedAt: now,
       });
     })
   );
@@ -393,16 +558,29 @@ export const stopSession = Effect.fn("VenueObject.stopSession")(function* (
       });
       yield* Effect.logInfo("Session stopped");
 
+      // A table time Line prices one Segment, by its place in time order:
+      // Segments follow each other, so that is their position.
+      const names = yield* Effect.forEach(segments, (segment) =>
+        loadTableName(segment.tableId)
+      );
+
       return StoppedSession.make({
         sessionId: session.value.id,
         tableId: last.tableId,
-        tableName: yield* loadTableName(last.tableId),
+        tableName: names.at(-1) ?? (yield* loadTableName(last.tableId)),
         startedAt: session.value.startedAt,
         stoppedAt: now,
         minutes: priced.minutes,
         billedMinutes: priced.billedMinutes,
         tableTime: priced.amount,
-        lines: priced.lines.map(lineView),
+        lines: priced.lines.map((line) =>
+          line.kind === "table-time"
+            ? {
+                ...lineView(line),
+                tableName: Option.fromNullishOr(names[line.segment]),
+              }
+            : lineView(line)
+        ),
       });
     })
   );
@@ -414,14 +592,16 @@ type Refusal =
   | VenueGone
   | SessionRejected
   | NoRateRulesYet
-  | PackageForOtherTableType;
+  | PackageForOtherTableType
+  | PackageMoveRefused;
 
 const isRefusal = (failure: unknown): failure is Refusal =>
   failure instanceof CommandRefused ||
   failure instanceof VenueGone ||
   failure instanceof SessionRejected ||
   failure instanceof NoRateRulesYet ||
-  failure instanceof PackageForOtherTableType;
+  failure instanceof PackageForOtherTableType ||
+  failure instanceof PackageMoveRefused;
 
 /**
  * What a Session call answers across the VenueObject's RPC boundary: its
@@ -436,6 +616,7 @@ const outcomeOf = <A, I>(value: Schema.Codec<A, I>) => {
     SessionRejected,
     NoRateRulesYet,
     PackageForOtherTableType,
+    PackageMoveRefused,
   ]);
 
   const encode = Schema.encodeEffect(schema);
@@ -468,5 +649,7 @@ const outcomeOf = <A, I>(value: Schema.Codec<A, I>) => {
 export const BoardOutcome = outcomeOf(Board);
 
 export const StartedSessionOutcome = outcomeOf(StartedSession);
+
+export const MovedSessionOutcome = outcomeOf(MovedSession);
 
 export const StoppedSessionOutcome = outcomeOf(StoppedSession);

@@ -113,6 +113,9 @@ import {
 } from "./role-commands.ts";
 import {
   BoardOutcome,
+  MovedSessionOutcome,
+  MoveSession,
+  moveSession,
   ReadBoard,
   readBoard,
   StartedSessionOutcome,
@@ -181,6 +184,7 @@ const decodeSaveSpecialDate = Schema.decodeUnknownEffect(SaveSpecialDate);
 const decodeRemoveSpecialDate = Schema.decodeUnknownEffect(RemoveSpecialDate);
 const decodeReadBoard = Schema.decodeUnknownEffect(ReadBoard);
 const decodeStartSession = Schema.decodeUnknownEffect(StartSession);
+const decodeMoveSession = Schema.decodeUnknownEffect(MoveSession);
 const decodeStopSession = Schema.decodeUnknownEffect(StopSession);
 const decodeReserveTable = Schema.decodeUnknownEffect(ReserveTable);
 const decodeClearReservation = Schema.decodeUnknownEffect(ClearReservation);
@@ -610,6 +614,14 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
             Effect.orDie,
             Effect.flatMap(startSession),
             StartedSessionOutcome.to,
+            afterCall,
+            Effect.provide(services)
+          ),
+        moveSession: (command: typeof MoveSession.Encoded) =>
+          decodeMoveSession(command).pipe(
+            Effect.orDie,
+            Effect.flatMap(moveSession),
+            MovedSessionOutcome.to,
             afterCall,
             Effect.provide(services)
           ),

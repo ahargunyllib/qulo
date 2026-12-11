@@ -90,6 +90,8 @@ import {
 } from "./venue/role-commands.ts";
 import {
   BoardOutcome,
+  MovedSessionOutcome,
+  MoveSession,
   ReadBoard,
   StartedSessionOutcome,
   StartSession,
@@ -295,6 +297,14 @@ export default Cloudflare.Worker(
                       .pipe(
                         Effect.orDie,
                         Effect.flatMap(StartedSessionOutcome.from)
+                      ),
+                  moveSession: (command) =>
+                    venues
+                      .getByName(command.venueId)
+                      .moveSession(Schema.encodeSync(MoveSession)(command))
+                      .pipe(
+                        Effect.orDie,
+                        Effect.flatMap(MovedSessionOutcome.from)
                       ),
                   stopSession: (command) =>
                     venues

@@ -23,7 +23,12 @@ import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import type { LiveBoardState } from "../api/board.ts";
-import { LiveBoard, StartSession, StopSession } from "../api/board.ts";
+import {
+  LiveBoard,
+  MoveSession,
+  StartSession,
+  StopSession,
+} from "../api/board.ts";
 import { ClearReservation, ReserveTable } from "../api/reservations.ts";
 import { rupiahText } from "./rate-windows.ts";
 
@@ -59,6 +64,23 @@ export const BoardMessage = UiSchema.TaggedEnum({
     reserved: Schema.Boolean,
   },
   NotStarted: { tableId: Schema.String, text: Schema.String },
+  /** Opens the picker of Free Tables the Session may move to. */
+  PressedMove: { sessionId: Schema.String },
+  PressedCancelMove: {},
+  PressedMoveTo: {
+    sessionId: Schema.String,
+    fromName: Schema.String,
+    tableId: Schema.String,
+    tableName: Schema.String,
+    /** Whether the Table was Reserved, so the notice says it was cleared. */
+    reserved: Schema.Boolean,
+  },
+  Moved: {
+    fromName: Schema.String,
+    tableName: Schema.String,
+    reserved: Schema.Boolean,
+  },
+  NotMoved: { sessionId: Schema.String, text: Schema.String },
   PressedStop: { sessionId: Schema.String },
   PressedKeepPlaying: {},
   ConfirmedStop: { sessionId: Schema.String },
@@ -165,6 +187,50 @@ const startProblem = (
   }
 };
 
+/** The plain words for a refused move, by the error's tag. */
+const moveProblem = (
+  failure: { readonly _tag: string; readonly tableTypeName?: string },
+  tableName: string
+) => {
+  switch (failure._tag) {
+    case "TableAlreadyPlaying": {
+      return `Someone started a Session on Table ${tableName} first. Pick another Table.`;
+    }
+
+    case "TableNotFound": {
+      return `Table ${tableName} was archived. Pick another Table.`;
+    }
+
+    case "AlreadyOnTable": {
+      return `This Session already plays on Table ${tableName}.`;
+    }
+
+    case "NoRateRules": {
+      return `${failure.tableTypeName ?? "That Table type"} has no rates yet, so a Session can’t move there. Set them on the Rates page first.`;
+    }
+
+    case "PackageStaysOnTableType": {
+      return `Your Venue keeps a Package session on its Table type, so it can move only to another ${failure.tableTypeName ?? "Table of the same type"} Table.`;
+    }
+
+    case "SessionNotRunning": {
+      return "Someone already stopped this Session. The Board now shows it.";
+    }
+
+    case "SessionNotFound": {
+      return "This Session no longer exists. The Board now shows the Tables as they are.";
+    }
+
+    case "NotAllowed": {
+      return "Your Role can’t move Sessions. Ask your Venue’s Owner.";
+    }
+
+    default: {
+      return failedText;
+    }
+  }
+};
+
 /** The plain words for a refused stop, by the error's tag. */
 const stopProblem = (failure: { readonly _tag: string }) => {
   switch (failure._tag) {
@@ -248,6 +314,36 @@ const anyPlaying = (live: AsyncResult.AsyncResult<LiveBoardState, unknown>) =>
     board.tables.some((table) => table.status !== "free")
   );
 
+/**
+ * The Free Tables a running Session may move to, by Table type in the
+ * Board's order: every other Free Table whose Table type has Rate rules. A
+ * Package session stays on its Table type when the Venue says "same Table
+ * type only".
+ */
+const moveTargetsOf = (
+  read: Board,
+  from: BoardTable,
+  session: RunningSession
+) =>
+  read.tableTypes.flatMap((tableType) => {
+    const allowed =
+      tableType.hasRateRules &&
+      (session.kind === "open" ||
+        read.pricing.packageOnMove !== "same-type-only" ||
+        tableType.id === from.tableTypeId);
+
+    const tables = allowed
+      ? read.tables.filter(
+          (table) =>
+            table.tableTypeId === tableType.id &&
+            table.id !== from.id &&
+            Option.isNone(table.session)
+        )
+      : [];
+
+    return tables.length === 0 ? [] : [{ tableType, tables }];
+  });
+
 /** The Table type's active Packages, which a Session there can start with. */
 const packagesOf = (read: Board, tableType: BoardTableType) =>
   read.packages.filter((found) => found.terms.tableTypeId === tableType.id);
@@ -290,6 +386,7 @@ export const BoardViewNoDeps = Html.component({
   props: Schema.Struct({
     venueId: Schema.String,
     canStart: Schema.Boolean,
+    canMove: Schema.Boolean,
     canStop: Schema.Boolean,
     canReserve: Schema.Boolean,
     canManageRates: Schema.Boolean,
@@ -300,6 +397,10 @@ export const BoardViewNoDeps = Html.component({
     offset: Schema.Finite,
     choosing: Schema.NullOr(Schema.String),
     starting: Schema.NullOr(Schema.String),
+    /** The Session whose move picker is open. */
+    moving: Schema.NullOr(Schema.String),
+    /** The Table a move is on its way to. */
+    movingTo: Schema.NullOr(Schema.String),
     confirmingStop: Schema.NullOr(Schema.String),
     stopping: Schema.Boolean,
     stopped: Schema.NullOr(StoppedSession),
@@ -332,6 +433,8 @@ export const BoardViewNoDeps = Html.component({
     offset: 0,
     choosing: null,
     starting: null,
+    moving: null,
+    movingTo: null,
     confirmingStop: null,
     stopping: false,
     stopped: null,
@@ -350,6 +453,7 @@ export const BoardViewNoDeps = Html.component({
       $.evolve({
         choosing: tableId,
         reservingFor: null,
+        moving: null,
         problem: null,
         notice: null,
         confirmingStop: null,
@@ -395,9 +499,54 @@ export const BoardViewNoDeps = Html.component({
       }),
     NotStarted: ($, { tableId, text }) =>
       $.evolve({ starting: null, problem: { about: tableId, text } }),
+    PressedMove: ($, { sessionId }) =>
+      $.evolve({
+        moving: sessionId,
+        choosing: null,
+        reservingFor: null,
+        confirmingStop: null,
+        problem: null,
+        notice: null,
+      }),
+    PressedCancelMove: ($) =>
+      $.model.movingTo === null ? $.evolve({ moving: null }) : $.model,
+    PressedMoveTo: ($, { sessionId, fromName, tableId, tableName, reserved }) =>
+      $.model.movingTo === null
+        ? $.evolve({ movingTo: tableId, problem: null }).run(
+            MoveSession.make({
+              params: {
+                venueId: VenueId.make($.props.venueId),
+                sessionId: SessionId.make(sessionId),
+              },
+              payload: { tableId: TableId.make(tableId) },
+            }).pipe(
+              Command.match({
+                onSuccess: () =>
+                  Message.Moved({ fromName, tableName, reserved }),
+                onFailure: (failure) =>
+                  Message.NotMoved({
+                    sessionId,
+                    text: moveProblem(failure, tableName),
+                  }),
+              })
+            )
+          )
+        : $.model,
+    Moved: ($, { fromName, tableName, reserved }) =>
+      $.evolve({
+        moving: null,
+        movingTo: null,
+        notice: reserved
+          ? `Moved Table ${fromName} to Table ${tableName} and cleared its reservation.`
+          : `Moved Table ${fromName} to Table ${tableName}.`,
+      }),
+    // The picker stays open on the live Board, so another Table can be picked.
+    NotMoved: ($, { sessionId, text }) =>
+      $.evolve({ movingTo: null, problem: { about: sessionId, text } }),
     PressedStop: ($, { sessionId }) =>
       $.evolve({
         confirmingStop: sessionId,
+        moving: null,
         choosing: null,
         problem: null,
         notice: null,
@@ -531,8 +680,22 @@ export const BoardViewNoDeps = Html.component({
     const linesView = (
       lines: readonly TableTimeLineView[],
       time: ReturnType<typeof timeIn>
-    ) =>
-      h.ul
+    ) => {
+      // A Session that moved has one table time Line per Segment: name each
+      // one's Table.
+      const moved =
+        new Set(lines.flatMap((line) => Option.toArray(line.tableName))).size >
+        1;
+
+      const labelOf = (line: TableTimeLineView) =>
+        moved
+          ? Option.match(line.tableName, {
+              onNone: () => line.label,
+              onSome: (name) => `${line.label}, Table ${name}`,
+            })
+          : line.label;
+
+      return h.ul
         .class("board-lines")
         .children(
           ...lines.map((line) =>
@@ -542,7 +705,7 @@ export const BoardViewNoDeps = Html.component({
                 h.div
                   .class("board-line-head")
                   .children(
-                    h.span.children(line.label),
+                    h.span.children(labelOf(line)),
                     h.span.class("money").children(rupiahText(line.amount))
                   ),
                 ...line.pieces.map((piece) =>
@@ -561,6 +724,7 @@ export const BoardViewNoDeps = Html.component({
               )
           )
         );
+    };
 
     const stoppedView = (read: Board) => {
       const { stopped } = model;
@@ -880,7 +1044,9 @@ export const BoardViewNoDeps = Html.component({
                 h.span
                   .class("board-package-name")
                   .children(running.packageName),
-                ` ended ${time(running.runsOutAt)} · ${sofar}`
+                running.endedAtMove
+                  ? ` ended at the move, ${time(running.runsOutAt)} · ${sofar}`
+                  : ` ended ${time(running.runsOutAt)} · ${sofar}`
               ),
             reservation
           );
@@ -905,6 +1071,106 @@ export const BoardViewNoDeps = Html.component({
             .class("muted")
             .children(`Since ${time(session.startedAt)} · ${sofar}`),
           reservation
+        );
+    };
+
+    /**
+     * Where a running Session can move: the Free Tables, by Table type, that
+     * the "move to another Table type" Venue setting allows. A Package
+     * session that leaves its Table type under "the Package ends" is told so
+     * before the tap.
+     */
+    const movePicker = (
+      read: Board,
+      table: BoardTable,
+      session: RunningSession
+    ) => {
+      const groups = moveTargetsOf(read, table, session);
+      const disabled = model.movingTo === null ? undefined : "";
+
+      const endsPackage = (tableType: BoardTableType) =>
+        session.kind === "package" &&
+        read.pricing.packageOnMove === "ends-at-move" &&
+        tableType.id !== table.tableTypeId;
+
+      const staysOnType =
+        session.kind === "package" &&
+        read.pricing.packageOnMove === "same-type-only";
+
+      return h.div
+        .class("board-move")
+        .attr("role", "group")
+        .attr("aria-label", `Move Table ${table.name} to`)
+        .children(
+          h.p.class("board-move-title").children(`Move Table ${table.name} to`),
+          groups.length === 0
+            ? h.p
+                .class("muted")
+                .children(
+                  staysOnType
+                    ? "No other Table of this type is free. Your Venue keeps a Package session on its Table type."
+                    : "No other Table is free."
+                )
+            : null,
+          ...groups.map(({ tableType, tables }) =>
+            h.div.class("stack-tight").children(
+              h.p.class("board-move-type").children(tableType.name),
+              endsPackage(tableType)
+                ? h.p
+                    .class("muted board-move-note")
+                    .children(
+                      `The Package ends at the move. Time after it is priced by ${tableType.name}’s rates.`
+                    )
+                : null,
+              h.div.class("board-move-tables").children(
+                ...tables.map((target) => {
+                  const reserved = Option.isSome(target.reservation);
+
+                  return h.button
+                    .class("button button-primary board-move-target")
+                    .attrs({ type: "button", disabled })
+                    .attr(
+                      "aria-label",
+                      reserved
+                        ? `Table ${target.name}, reserved`
+                        : `Table ${target.name}`
+                    )
+                    .on(
+                      "click",
+                      Message.PressedMoveTo({
+                        sessionId: session.sessionId,
+                        fromName: table.name,
+                        tableId: target.id,
+                        tableName: target.name,
+                        reserved,
+                      })
+                    )
+                    .children(
+                      h.span.children(
+                        model.movingTo === target.id ? "Moving…" : target.name
+                      ),
+                      reserved
+                        ? h.span
+                            .class("board-move-reserved")
+                            .children("Reserved")
+                        : null
+                    );
+                })
+              )
+            )
+          ),
+          staysOnType && groups.length > 0
+            ? h.p
+                .class("muted board-move-note")
+                .children(
+                  "Your Venue keeps a Package session on its Table type, so only these Tables are offered."
+                )
+            : null,
+          h.button
+            .class("button button-quiet board-action")
+            .attrs({ type: "button", disabled })
+            .on("click", Message.PressedCancelMove())
+            .children("Cancel")
         );
     };
 
@@ -943,6 +1209,7 @@ export const BoardViewNoDeps = Html.component({
             ),
         onSome: (session) => {
           const confirming = model.confirmingStop === session.sessionId;
+          const moving = model.moving === session.sessionId;
           const now = nowOf(read);
 
           const phase = Option.map(session.package, (running) =>
@@ -963,7 +1230,7 @@ export const BoardViewNoDeps = Html.component({
           };
 
           return h.li
-            .class("board-table")
+            .class(moving ? "board-table board-table-moving" : "board-table")
             .attrs({
               "data-status": marked.status,
               "data-reserved": Option.isSome(table.reservation)
@@ -978,15 +1245,37 @@ export const BoardViewNoDeps = Html.component({
                   packageBody(priced, running, now, time, reservation),
               }),
               editingNote ? reserveForm(table) : null,
-              h.props.canStop && !confirming && !editingNote
-                ? h.button
-                    .class("button button-quiet board-action")
-                    .attr("type", "button")
-                    .on(
-                      "click",
-                      Message.PressedStop({ sessionId: session.sessionId })
-                    )
-                    .children("Stop")
+              moving ? movePicker(read, table, session) : null,
+              (h.props.canMove || h.props.canStop) &&
+                !confirming &&
+                !moving &&
+                !editingNote
+                ? h.div.class("board-actions").children(
+                    h.props.canMove
+                      ? h.button
+                          .class("button button-quiet board-action")
+                          .attr("type", "button")
+                          .on(
+                            "click",
+                            Message.PressedMove({
+                              sessionId: session.sessionId,
+                            })
+                          )
+                          .children("Move")
+                      : null,
+                    h.props.canStop
+                      ? h.button
+                          .class("button button-quiet board-action")
+                          .attr("type", "button")
+                          .on(
+                            "click",
+                            Message.PressedStop({
+                              sessionId: session.sessionId,
+                            })
+                          )
+                          .children("Stop")
+                      : null
+                  )
                 : null,
               confirming
                 ? h.div
@@ -1166,6 +1455,7 @@ export const BoardViewNoDeps = Html.component({
 export const BoardView = BoardViewNoDeps.pipe(
   Component.provide(LiveBoard.layer),
   Component.provide(StartSession.layer),
+  Component.provide(MoveSession.layer),
   Component.provide(StopSession.layer),
   Component.provide(ReserveTable.layer),
   Component.provide(ClearReservation.layer)
