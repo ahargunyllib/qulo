@@ -165,7 +165,7 @@ const notAllowed = (refused: CommandRefused) =>
 const venueGone = (_gone: VenueGone) => Effect.fail(new VenueNotFound());
 
 /** Checks `can()` in the Worker too, before the VenueObject checks it again. */
-const allowedOrNotAllowed = (decision: Decision) =>
+export const allowedOrNotAllowed = (decision: Decision) =>
   decision.allowed
     ? Effect.void
     : Effect.fail(

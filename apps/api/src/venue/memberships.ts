@@ -49,7 +49,7 @@ export class Memberships extends Context.Service<
     }) => Effect.Effect<{ readonly members: number; readonly invites: number }>;
     /** The facts about a Venue that `can()` checks. */
     readonly venueFacts: (venueId: VenueId) => Effect.Effect<VenueFacts>;
-    /** The email and name of each of these Users that has an account. */
+    /** The email and name of each of these Users that has an account, not deleted. */
     readonly people: (
       userIds: readonly UserId[]
     ) => Effect.Effect<ReadonlyMap<UserId, Person>>;
@@ -173,13 +173,15 @@ export const layer = Layer.effect(
             AS invites`,
     });
 
-    // One JSON parameter, so any number of ids fits D1's limit on bound parameters.
+    // One JSON parameter, so any number of ids fits D1's limit on bound
+    // parameters. A deleted account has no email or name to show.
     const people = SqlSchema.findAll({
       Request: Schema.String,
       Result: PersonRow,
       execute: (ids) => sql`
         SELECT id, email, name FROM users
-        WHERE id IN (SELECT value FROM json_each(${ids}))`,
+        WHERE id IN (SELECT value FROM json_each(${ids}))
+          AND deleted_at IS NULL`,
     });
 
     return Memberships.of({

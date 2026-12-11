@@ -116,7 +116,7 @@ export const make = Effect.gen(function* () {
       SELECT s.id AS session_id, s.user_id, s.expires_at, s.created_at AS session_created_at,
              u.email, u.name, u.created_at AS user_created_at
       FROM auth_sessions s JOIN users u ON u.id = s.user_id
-      WHERE s.token_hash = ${tokenHash}`,
+      WHERE s.token_hash = ${tokenHash} AND u.deleted_at IS NULL`,
   });
 
   return Store.of({

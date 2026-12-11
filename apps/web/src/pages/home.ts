@@ -21,6 +21,9 @@ const Message = HomeMessage;
 const noticeText: ReadonlyMap<string, string> = new Map([
   ["left", "You left the Venue. It no longer shows here."],
   ["deleted", "You deleted the Venue. All of its data is erased."],
+  // Shown only until the app learns it is signed out, so that a Member of
+  // one Venue isn't sent into it first. The sign-in page then says it.
+  ["account-deleted", "Your account is deleted. Signing you out…"],
   [
     "not-a-member",
     "You can’t open that Venue. It was deleted, you aren’t its Member anymore, or the link is wrong. If you still need it, ask its Owner for a new Invite.",

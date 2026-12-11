@@ -262,8 +262,9 @@ select.input {
   min-width: 0;
 }
 
-.shell-account .muted {
+.shell-email {
   overflow: hidden;
+  color: var(--text-muted);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -306,7 +307,13 @@ select.input {
   text-decoration: none;
 }
 
-/* Deleting a Venue: set apart, in the danger color. */
+/* The Venues an account deletion leaves. */
+.account-venues {
+  margin: 0;
+  padding-left: 1.25rem;
+}
+
+/* Deleting a Venue or an account: set apart, in the danger color. */
 .danger-zone {
   border-color: var(--danger);
 }

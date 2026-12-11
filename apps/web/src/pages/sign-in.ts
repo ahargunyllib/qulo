@@ -99,6 +99,8 @@ export const SignInPageNoDeps = Html.component({
   name: "SignInPage",
   props: Schema.Struct({
     signInError: Schema.optional(Schema.String),
+    /** `account-deleted`: the User just deleted their account here. */
+    notice: Schema.optional(Schema.String),
     /** A page to open after sign-in, such as the Invite the visitor opened. */
     returnTo: Schema.optional(Schema.String),
   }),
@@ -198,6 +200,14 @@ export const SignInPageNoDeps = Html.component({
               .attr("novalidate", "")
               .on("submit", Message.PressedSend(), { preventDefault: true })
               .children(
+                h.props.notice === "account-deleted"
+                  ? h.p
+                      .class("notice")
+                      .attr("role", "status")
+                      .children(
+                        "Your account is deleted, and you’re signed out. You can sign up again with the same email any time, as a new account."
+                      )
+                  : null,
                 h.props.returnTo?.startsWith("/invite") === true
                   ? h.p
                       .class("notice")
