@@ -14,6 +14,12 @@ type Row = Record<string, SQLOutputValue>;
 
 const MIGRATIONS = path.join(import.meta.dirname, "../../migrations");
 
+/** A batch the test holds back until it releases it. */
+interface Held {
+  readonly reach: (value: undefined) => void;
+  readonly released: Promise<undefined>;
+}
+
 /** One statement with its parameters bound, as `prepare(sql).bind()` gives it. */
 interface Bound {
   readonly all: () => Promise<{ results: Row[]; success: true }>;
@@ -51,6 +57,28 @@ export const makeDatabase = () => {
   // can't reach D1. Single statements, such as sign-in's, still work.
   const outage = { batches: false };
 
+  // A batch held here waits until the test releases it, as a write still on
+  // its way to D1 does.
+  const gate = new Set<Held>();
+
+  /**
+   * Holds the next batch. `reached` settles when a batch arrives and waits,
+   * and it runs once `release` is called.
+   */
+  const holdNextBatch = () => {
+    const reached = Promise.withResolvers<undefined>();
+    const released = Promise.withResolvers<undefined>();
+
+    gate.add({ reach: reached.resolve, released: released.promise });
+
+    return {
+      reached: reached.promise,
+      release: () => {
+        released.resolve(undefined);
+      },
+    };
+  };
+
   const prepare = (sql: string) => ({
     bind: (...params: SQLInputValue[]): Bound => {
       const rows = () => sqlite.prepare(sql).all(...params);
@@ -73,7 +101,15 @@ export const makeDatabase = () => {
 
   // A D1 batch is one transaction: all of it applies, or none.
   const batch = async (statements: readonly Bound[]) => {
-    await Promise.resolve();
+    const [held] = gate;
+
+    if (held === undefined) {
+      await Promise.resolve();
+    } else {
+      gate.delete(held);
+      held.reach(undefined);
+      await held.released;
+    }
 
     if (outage.batches) {
       throw new Error("D1 is unreachable");
@@ -105,6 +141,7 @@ export const makeDatabase = () => {
   return {
     sqlite,
     outage,
+    holdNextBatch,
     layer: D1Client.layer({
       db,
       transformQueryNames: Str.camelToSnake,

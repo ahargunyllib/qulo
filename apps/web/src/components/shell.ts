@@ -6,6 +6,7 @@ import { Html } from "effect/ui/html";
 import { SignOut } from "../api/auth.ts";
 import { HomePage } from "../pages/home.ts";
 import { InvitePage } from "../pages/invite.ts";
+import { VenueDeletePage } from "../pages/venue-delete.ts";
 import { VenueInvitesPage } from "../pages/venue-invites.ts";
 import { VenueMembersPage } from "../pages/venue-members.ts";
 import { VenueRolesPage } from "../pages/venue-roles.ts";
@@ -36,6 +37,11 @@ const pageFor = (
         }),
       VenueSettings: ({ params }) =>
         VenueSettingsPage(h, {
+          key: params.venueId,
+          props: { venueId: params.venueId },
+        }),
+      VenueDelete: ({ params }) =>
+        VenueDeletePage(h, {
           key: params.venueId,
           props: { venueId: params.venueId },
         }),

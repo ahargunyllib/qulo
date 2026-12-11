@@ -55,6 +55,16 @@ export class NotAllowed extends Schema.TaggedError<NotAllowed>()(
   { httpApiStatus: HttpStatus.fromLiteral("Forbidden") }
 ) {}
 
+/**
+ * The name typed to confirm deleting the Venue isn't the Venue's name, so
+ * nothing was deleted.
+ */
+export class VenueNameMismatch extends Schema.TaggedError<VenueNameMismatch>()(
+  "VenueNameMismatch",
+  {},
+  { httpApiStatus: HttpStatus.fromLiteral("BadRequest") }
+) {}
+
 /** The Venue has no Role with this id. The Owner Role is handed over, never offered. */
 export class RoleNotFound extends Schema.TaggedError<RoleNotFound>()(
   "RoleNotFound",
@@ -202,6 +212,15 @@ export class VenuesApiGroup extends HttpApiGroup.make("venues")
       params: { venueId: VenueId },
       success: Membership,
       error: VenueNotFound,
+    })
+  )
+  .add(
+    // The Owner deletes the Venue and all of its data, after typing its name.
+    HttpApiEndpoint.delete("delete", "/:venueId", {
+      params: { venueId: VenueId },
+      payload: Schema.Struct({ name: Schema.String }),
+      success: HttpApiSchema.NoContent,
+      error: [VenueNotFound, NotAllowed, VenueNameMismatch],
     })
   )
   .add(

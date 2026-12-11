@@ -31,6 +31,10 @@ export const AppRoute = Route.union({
   VenueSettings: Route.make("/venues/:venueId/settings", {
     params: { venueId: Schema.String },
   }),
+  /** Where the Owner deletes a Venue, after typing its name. */
+  VenueDelete: Route.make("/venues/:venueId/delete", {
+    params: { venueId: Schema.String },
+  }),
   /** The pending Invites of a Venue, for a Member who can invite. */
   VenueInvites: Route.make("/venues/:venueId/invites", {
     params: { venueId: Schema.String },

@@ -40,6 +40,22 @@ export class CreateVenue extends UiHttpApi.CommandService<CreateVenue>()(
 ) {}
 
 /**
+ * The Owner deletes the Venue, sending the name they typed. Fails with
+ * `VenueNameMismatch`, `NotAllowed` or `VenueNotFound`. Only the list is read
+ * again: the deleted Venue's page would only answer `VenueNotFound`.
+ */
+export class DeleteVenue extends UiHttpApi.CommandService<DeleteVenue>()(
+  "web/api/DeleteVenue",
+  {
+    api: Api,
+    client: ApiClient,
+    group: "venues",
+    endpoint: "delete",
+    invalidates: () => [ListVenues],
+  }
+) {}
+
+/**
  * A Venue's settings, for a Member who can change them. Fails with
  * `VenueNotFound` or `NotAllowed`.
  */

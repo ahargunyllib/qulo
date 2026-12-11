@@ -10,6 +10,7 @@ import {
   RoleInUse,
   RoleNameTaken,
   RoleNotFound,
+  VenueNameMismatch,
   VenueNotFound,
 } from "@qulo/api";
 import type {
@@ -44,8 +45,10 @@ import { SecureRandom } from "effect/crypto";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
 import { hashToken, randomToken } from "../auth/tokens.ts";
-import type { CommandRefused } from "./commands.ts";
+import type { CommandRefused, VenueGone } from "./commands.ts";
 import { ChangeSettings, CreateVenue, ReadSettings } from "./commands.ts";
+import type { WrongVenueName } from "./delete-venue.ts";
+import { DeleteVenue } from "./delete-venue.ts";
 import * as ExplainInvalidRequest from "./explain-invalid-request.ts";
 import type { InviteRejected } from "./invite-commands.ts";
 import {
@@ -82,58 +85,70 @@ export class VenueCommands extends Context.Service<
     readonly createVenue: (command: CreateVenue) => Effect.Effect<Venue>;
     readonly getSettings: (
       request: ReadSettings
-    ) => Effect.Effect<VenueSettings, CommandRefused>;
+    ) => Effect.Effect<VenueSettings, CommandRefused | VenueGone>;
     readonly changeSettings: (
       command: ChangeSettings
-    ) => Effect.Effect<VenueSettings, CommandRefused>;
+    ) => Effect.Effect<VenueSettings, CommandRefused | VenueGone>;
     readonly inviteMember: (
       command: InviteMember
-    ) => Effect.Effect<Invite, CommandRefused | InviteRejected>;
+    ) => Effect.Effect<Invite, CommandRefused | VenueGone | InviteRejected>;
     readonly listInvites: (
       request: ListInvites
     ) => Effect.Effect<
       typeof PendingInvites.Type,
-      CommandRefused | InviteRejected
+      CommandRefused | VenueGone | InviteRejected
     >;
     readonly revokeInvite: (
       command: RevokeInvite
-    ) => Effect.Effect<InviteId, CommandRefused | InviteRejected>;
+    ) => Effect.Effect<InviteId, CommandRefused | VenueGone | InviteRejected>;
     readonly previewInvite: (
       request: PreviewInvite
-    ) => Effect.Effect<InvitePreview, CommandRefused | InviteRejected>;
+    ) => Effect.Effect<
+      InvitePreview,
+      CommandRefused | VenueGone | InviteRejected
+    >;
     readonly acceptInvite: (
       command: AcceptInvite
-    ) => Effect.Effect<Membership, CommandRefused | InviteRejected>;
+    ) => Effect.Effect<Membership, CommandRefused | VenueGone | InviteRejected>;
     readonly listRoles: (
       request: ListRoles
     ) => Effect.Effect<
       readonly RoleSummary[],
-      CommandRefused | RoleRejected | RoleStillHeld
+      CommandRefused | VenueGone | RoleRejected | RoleStillHeld
     >;
     readonly saveRole: (
       command: SaveRole
-    ) => Effect.Effect<Role, CommandRefused | RoleRejected | RoleStillHeld>;
+    ) => Effect.Effect<
+      Role,
+      CommandRefused | VenueGone | RoleRejected | RoleStillHeld
+    >;
     readonly deleteRole: (
       command: DeleteRole
-    ) => Effect.Effect<RoleId, CommandRefused | RoleRejected | RoleStillHeld>;
+    ) => Effect.Effect<
+      RoleId,
+      CommandRefused | VenueGone | RoleRejected | RoleStillHeld
+    >;
     readonly listMembers: (
       request: ListMembers
     ) => Effect.Effect<
       typeof MembersOfVenue.Type,
-      CommandRefused | MemberRejected
+      CommandRefused | VenueGone | MemberRejected
     >;
     readonly changeMemberRole: (
       command: ChangeMemberRole
-    ) => Effect.Effect<UserId, CommandRefused | MemberRejected>;
+    ) => Effect.Effect<UserId, CommandRefused | VenueGone | MemberRejected>;
     readonly removeMember: (
       command: RemoveMember
-    ) => Effect.Effect<UserId, CommandRefused | MemberRejected>;
+    ) => Effect.Effect<UserId, CommandRefused | VenueGone | MemberRejected>;
     readonly leaveVenue: (
       command: LeaveVenue
-    ) => Effect.Effect<UserId, CommandRefused | MemberRejected>;
+    ) => Effect.Effect<UserId, CommandRefused | VenueGone | MemberRejected>;
+    readonly deleteVenue: (
+      command: DeleteVenue
+    ) => Effect.Effect<VenueId, CommandRefused | VenueGone | WrongVenueName>;
     readonly handOverOwner: (
       command: HandOverOwner
-    ) => Effect.Effect<UserId, CommandRefused | MemberRejected>;
+    ) => Effect.Effect<UserId, CommandRefused | VenueGone | MemberRejected>;
   }
 >()("api/venue/VenueCommands") {}
 
@@ -142,6 +157,12 @@ const notAllowed = (refused: CommandRefused) =>
   Effect.fail(
     new NotAllowed({ reason: refused.reason, permission: refused.permission })
   );
+
+/**
+ * The VenueObject says the Venue was deleted, while D1 still listed it: the
+ * same 404 as a Venue that doesn't exist.
+ */
+const venueGone = (_gone: VenueGone) => Effect.fail(new VenueNotFound());
 
 /** Checks `can()` in the Worker too, before the VenueObject checks it again. */
 const allowedOrNotAllowed = (decision: Decision) =>
@@ -348,6 +369,7 @@ const handlers = HttpApiBuilder.group(
         .pipe(
           Effect.catchTags({
             CommandRefused: notAllowed,
+            VenueGone: venueGone,
             RoleRejected: roleRejected,
             // Saving a Role never checks who holds it.
             RoleInUse: Effect.die,
@@ -409,6 +431,36 @@ const handlers = HttpApiBuilder.group(
           onSome: Effect.succeed,
         });
       }),
+      delete: Effect.fn("api.venues.delete")(function* ({ params, payload }) {
+        const { user } = yield* CurrentUser;
+
+        const membership = yield* membershipIn({
+          userId: user.id,
+          venueId: params.venueId,
+        });
+
+        yield* allowedOrNotAllowed(
+          yield* check(membership, { _tag: "DeleteVenue" })
+        );
+
+        // The VenueObject compares the typed name with its own copy.
+        yield* commands
+          .deleteVenue(
+            new DeleteVenue({
+              venueId: membership.venue.id,
+              actorId: user.id,
+              correlationId: yield* correlate(),
+              typedName: payload.name,
+            })
+          )
+          .pipe(
+            Effect.catchTags({
+              CommandRefused: notAllowed,
+              VenueGone: venueGone,
+              WrongVenueName: () => Effect.fail(new VenueNameMismatch()),
+            })
+          );
+      }, Effect.scoped),
       getSettings: Effect.fn("api.venues.getSettings")(function* ({ params }) {
         const { user } = yield* CurrentUser;
 
@@ -421,7 +473,12 @@ const handlers = HttpApiBuilder.group(
           .getSettings(
             new ReadSettings({ venueId: venue.id, actorId: user.id })
           )
-          .pipe(Effect.catchTag("CommandRefused", notAllowed));
+          .pipe(
+            Effect.catchTags({
+              CommandRefused: notAllowed,
+              VenueGone: venueGone,
+            })
+          );
       }, Effect.scoped),
       changeSettings: Effect.fn("api.venues.changeSettings")(function* ({
         params,
@@ -447,7 +504,12 @@ const handlers = HttpApiBuilder.group(
               settings: payload,
             })
           )
-          .pipe(Effect.catchTag("CommandRefused", notAllowed));
+          .pipe(
+            Effect.catchTags({
+              CommandRefused: notAllowed,
+              VenueGone: venueGone,
+            })
+          );
       }, Effect.scoped),
       listInvites: Effect.fn("api.venues.listInvites")(function* ({ params }) {
         const { user } = yield* CurrentUser;
@@ -470,6 +532,7 @@ const handlers = HttpApiBuilder.group(
           .pipe(
             Effect.catchTags({
               CommandRefused: notAllowed,
+              VenueGone: venueGone,
               InviteRejected: Effect.die,
             })
           );
@@ -524,6 +587,7 @@ const handlers = HttpApiBuilder.group(
           .pipe(
             Effect.catchTags({
               CommandRefused: notAllowed,
+              VenueGone: venueGone,
               InviteRejected: inviteNotSent,
             })
           );
@@ -570,6 +634,7 @@ const handlers = HttpApiBuilder.group(
           .pipe(
             Effect.catchTags({
               CommandRefused: notAllowed,
+              VenueGone: venueGone,
               InviteRejected: inviteInvalid,
             })
           );
@@ -592,6 +657,7 @@ const handlers = HttpApiBuilder.group(
           .pipe(
             Effect.catchTags({
               CommandRefused: notAllowed,
+              VenueGone: venueGone,
               RoleRejected: Effect.die,
               RoleInUse: Effect.die,
             })
@@ -666,6 +732,7 @@ const handlers = HttpApiBuilder.group(
           .pipe(
             Effect.catchTags({
               CommandRefused: notAllowed,
+              VenueGone: venueGone,
               // Deleting never checks a name.
               RoleRejected: (rejected) =>
                 rejected.problem === "role-not-found"
@@ -693,6 +760,7 @@ const handlers = HttpApiBuilder.group(
           .pipe(
             Effect.catchTags({
               CommandRefused: notAllowed,
+              VenueGone: venueGone,
               MemberRejected: Effect.die,
             })
           );
@@ -762,6 +830,7 @@ const handlers = HttpApiBuilder.group(
           .pipe(
             Effect.catchTags({
               CommandRefused: notAllowed,
+              VenueGone: venueGone,
               MemberRejected: memberRejected,
             })
           );
@@ -795,6 +864,7 @@ const handlers = HttpApiBuilder.group(
           .pipe(
             Effect.catchTags({
               CommandRefused: notAllowed,
+              VenueGone: venueGone,
               // Removing names no Role.
               MemberRejected: (rejected) =>
                 rejected.problem === "member-not-found"
@@ -826,6 +896,7 @@ const handlers = HttpApiBuilder.group(
           .pipe(
             Effect.catchTags({
               CommandRefused: notAllowed,
+              VenueGone: venueGone,
               // D1 still listed the Member, but the VenueObject had removed them.
               MemberRejected: () => Effect.fail(new VenueNotFound()),
             })
@@ -867,6 +938,7 @@ const handlers = HttpApiBuilder.group(
           .pipe(
             Effect.catchTags({
               CommandRefused: notAllowed,
+              VenueGone: venueGone,
               MemberRejected: memberRejected,
             })
           );
@@ -926,6 +998,7 @@ const invitesHandlers = HttpApiBuilder.group(
           .pipe(
             Effect.catchTags({
               CommandRefused: Effect.die,
+              VenueGone: () => Effect.fail(unknownInvite),
               InviteRejected: inviteInvalid,
             })
           );
@@ -950,6 +1023,7 @@ const invitesHandlers = HttpApiBuilder.group(
           .pipe(
             Effect.catchTags({
               CommandRefused: notAllowed,
+              VenueGone: () => Effect.fail(unknownInvite),
               InviteRejected: inviteInvalid,
             })
           );

@@ -29,7 +29,9 @@ import {
   loadSettings,
   loadVenueFacts,
   refuseUnless,
+  requireVenue,
   VenueAlarm,
+  VenueGone,
 } from "./commands.ts";
 import { deletedRoleName } from "./invite-commands.ts";
 import { loadRoles, roleIdOf } from "./role-commands.ts";
@@ -474,10 +476,12 @@ export const handOverOwner = Effect.fn("VenueObject.handOverOwner")(function* (
 }, Effect.scoped);
 
 /** Any refusal a Member call can answer with, besides its value. */
-type Refusal = CommandRefused | MemberRejected;
+type Refusal = CommandRefused | VenueGone | MemberRejected;
 
 const isRefusal = (failure: unknown): failure is Refusal =>
-  failure instanceof CommandRefused || failure instanceof MemberRejected;
+  failure instanceof CommandRefused ||
+  failure instanceof VenueGone ||
+  failure instanceof MemberRejected;
 
 /**
  * What a Member call answers across the VenueObject's RPC boundary: its
@@ -488,6 +492,7 @@ const outcomeOf = <A, I>(value: Schema.Codec<A, I>) => {
   const schema = Schema.Union([
     Schema.TaggedStruct("Done", { value }),
     CommandRefused,
+    VenueGone,
     MemberRejected,
   ]);
 
@@ -496,7 +501,8 @@ const outcomeOf = <A, I>(value: Schema.Codec<A, I>) => {
 
   return {
     to: <E, R>(effect: Effect.Effect<A, Refusal | E, R>) =>
-      effect.pipe(
+      requireVenue().pipe(
+        Effect.andThen(effect),
         Effect.map((done) => ({ _tag: "Done" as const, value: done })),
         Effect.catchIf(
           (failure): failure is Refusal => isRefusal(failure),

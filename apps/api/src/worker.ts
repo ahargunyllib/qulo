@@ -27,6 +27,7 @@ import {
   fromSettingsOutcome,
   ReadSettings,
 } from "./venue/commands.ts";
+import { DeletedVenueOutcome, DeleteVenue } from "./venue/delete-venue.ts";
 import * as Venues from "./venue/http.ts";
 import {
   AcceptInvite,
@@ -222,6 +223,11 @@ export default Cloudflare.Worker(
                   .getByName(command.venueId)
                   .leaveVenue(Schema.encodeSync(LeaveVenue)(command))
                   .pipe(Effect.orDie, Effect.flatMap(MemberOutcome.from)),
+              deleteVenue: (command) =>
+                venues
+                  .getByName(command.venueId)
+                  .deleteVenue(Schema.encodeSync(DeleteVenue)(command))
+                  .pipe(Effect.orDie, Effect.flatMap(DeletedVenueOutcome.from)),
               handOverOwner: (command) =>
                 venues
                   .getByName(command.venueId)

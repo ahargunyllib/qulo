@@ -1,11 +1,15 @@
 import { RequestIssue } from "@qulo/api";
-import { VenueId, VenueSettings } from "@qulo/domain";
+import { ownerRoleId, VenueId, VenueSettings } from "@qulo/domain";
 import { Match, Option, Result, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
-import { ChangeVenueSettings, GetVenueSettings } from "../api/venues.ts";
+import {
+  ChangeVenueSettings,
+  GetVenue,
+  GetVenueSettings,
+} from "../api/venues.ts";
 import type { SettingsFormMessages } from "../components/venue-settings-form.ts";
 import {
   addPaymentMethod,
@@ -77,6 +81,11 @@ export const VenueSettingsPageNoDeps = Html.component({
             Message.Loaded({ settings })
           )
         ),
+    },
+    // Only to know whether to show the Owner the way to delete the Venue.
+    venue: {
+      query: GetVenue,
+      args: ($) => ({ params: { venueId: VenueId.make($.props.venueId) } }),
     },
   },
 }).make({
@@ -208,6 +217,28 @@ export const VenueSettingsPageNoDeps = Html.component({
         "Qulo couldn’t load the settings. Check your internet connection and reload the page."
       );
 
+    const isOwner = Option.exists(
+      AsyncResult.value(h.queries.venue),
+      (membership) => membership.role.id === ownerRoleId
+    );
+
+    const dangerZone = h.section
+      .class("card danger-zone stack-tight")
+      .children(
+        h.h2.children("Delete this Venue"),
+        h.p
+          .class("muted")
+          .children(
+            "Erases everything in this Venue for good, for every Member. You can’t undo it. Only you, the Owner, can do this."
+          ),
+        h.div.children(
+          h.a
+            .class("button button-danger")
+            .attr("href", `${venueHref}/delete`)
+            .children("Delete this Venue…")
+        )
+      );
+
     return AsyncResult.match(h.queries.settings, {
       onInitial: () => h.p.class("loading").children("Loading…"),
       onFailure: (failure) =>
@@ -285,7 +316,8 @@ export const VenueSettingsPageNoDeps = Html.component({
                             ? "Saving…"
                             : "Save settings"
                         )
-                    )
+                    ),
+                  isOwner ? dangerZone : null
                 ),
         }),
     });
@@ -293,6 +325,7 @@ export const VenueSettingsPageNoDeps = Html.component({
 });
 
 export const VenueSettingsPage = VenueSettingsPageNoDeps.pipe(
+  Component.provide(GetVenue.layer),
   Component.provide(GetVenueSettings.layer),
   Component.provide(ChangeVenueSettings.layer)
 );

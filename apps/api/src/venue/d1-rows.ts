@@ -10,17 +10,19 @@ import type {
   RoleSaved,
   VenueCreated,
   VenueCreatedV1,
+  VenueDeleted,
   VenueEvent,
 } from "@qulo/domain";
 import { ownerRoleId } from "@qulo/domain";
-import { Context, DateTime, Effect, Layer, Match } from "effect";
+import { Context, DateTime, Effect, Layer, Match, Semaphore } from "effect";
 import type { SqlError } from "effect/sql";
 
 /**
  * Writes a Venue's D1 rows (`venues`, `roles`, `memberships`, `invites`) from the Events
  * its VenueObject wrote (ADR 0007). Every write is safe to repeat, and a row
  * that more than one Event changes keeps the id of the newest, so an older
- * Event written late never undoes a newer one.
+ * Event written late never undoes a newer one. `VenueDeleted.v1` deletes
+ * them all, until the M4 `cleanup` Handler does it.
  */
 export class D1Rows extends Context.Service<
   D1Rows,
@@ -29,6 +31,14 @@ export class D1Rows extends Context.Service<
     readonly write: (
       events: readonly VenueEvent[]
     ) => Effect.Effect<void, SqlError.SqlError>;
+    /**
+     * Runs `effect` alone: one catch-up at a time, so D1 sees the object's
+     * writes in the order it sent them. A write still on its way to D1 then
+     * can't land after the Venue's rows are deleted and bring one back.
+     */
+    readonly oneAtATime: <A, E, R>(
+      effect: Effect.Effect<A, E, R>
+    ) => Effect.Effect<A, E, R>;
   }
 >()("api/venue/D1Rows") {}
 
@@ -50,6 +60,7 @@ export const hasD1Rows = Match.type<VenueEvent>().pipe(
     "MemberRoleChanged.v1": () => true,
     "MemberRemoved.v1": () => true,
     "OwnerHandedOver.v1": () => true,
+    "VenueDeleted.v1": () => true,
   })
 );
 
@@ -200,6 +211,14 @@ export const layer = Layer.effect(
       d1`DELETE FROM roles WHERE venue_id = ${venueId} AND id = ${payload.roleId}`,
     ];
 
+    // Every row the Venue has in D1. A repeat deletes nothing.
+    const venueDeleted = ({ venueId }: VenueDeleted) => [
+      d1`DELETE FROM invites WHERE venue_id = ${venueId}`,
+      d1`DELETE FROM memberships WHERE venue_id = ${venueId}`,
+      d1`DELETE FROM roles WHERE venue_id = ${venueId}`,
+      d1`DELETE FROM venues WHERE id = ${venueId}`,
+    ];
+
     const statementsFor = Match.type<VenueEvent>().pipe(
       Match.discriminatorsExhaustive("type")({
         "VenueCreated.v1": venueCreated,
@@ -213,10 +232,14 @@ export const layer = Layer.effect(
         "MemberRoleChanged.v1": memberRoleChanged,
         "MemberRemoved.v1": memberRemoved,
         "OwnerHandedOver.v1": ownerHandedOver,
+        "VenueDeleted.v1": venueDeleted,
       })
     );
 
+    const lock = yield* Semaphore.make(1);
+
     return D1Rows.of({
+      oneAtATime: (effect) => lock.withPermit(effect),
       write: Effect.fn("D1Rows.write")(function* (events) {
         const statements = events.flatMap(statementsFor);
 

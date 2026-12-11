@@ -17,6 +17,13 @@ export const VenueName = Schema.String.check(
 
 export type VenueName = typeof VenueName.Type;
 
+/**
+ * Whether the name the Owner typed to confirm deleting the Venue is its name.
+ * Spaces around it don't count. Anything else, case too, must match.
+ */
+export const confirmsVenueName = (typed: string, name: VenueName) =>
+  typed.trim() === name;
+
 /** A Venue's name as a person types it: trimmed on decode. */
 export const VenueNameInput = Schema.String.pipe(
   Schema.decodeTo(VenueName, SchemaTransformation.trim())

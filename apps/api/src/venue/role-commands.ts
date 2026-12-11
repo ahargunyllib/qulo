@@ -31,7 +31,9 @@ import {
   iso,
   loadVenueFacts,
   refuseUnless,
+  requireVenue,
   VenueAlarm,
+  VenueGone,
 } from "./commands.ts";
 
 /**
@@ -422,10 +424,11 @@ export const deleteRole = Effect.fn("VenueObject.deleteRole")(function* (
 }, Effect.scoped);
 
 /** Any refusal a Role call can answer with, besides its value. */
-type Refusal = CommandRefused | RoleRejected | RoleInUse;
+type Refusal = CommandRefused | VenueGone | RoleRejected | RoleInUse;
 
 const isRefusal = (failure: unknown): failure is Refusal =>
   failure instanceof CommandRefused ||
+  failure instanceof VenueGone ||
   failure instanceof RoleRejected ||
   failure instanceof RoleInUse;
 
@@ -438,6 +441,7 @@ const outcomeOf = <A, I>(value: Schema.Codec<A, I>) => {
   const schema = Schema.Union([
     Schema.TaggedStruct("Done", { value }),
     CommandRefused,
+    VenueGone,
     RoleRejected,
     RoleInUse,
   ]);
@@ -447,7 +451,8 @@ const outcomeOf = <A, I>(value: Schema.Codec<A, I>) => {
 
   return {
     to: <E, R>(effect: Effect.Effect<A, Refusal | E, R>) =>
-      effect.pipe(
+      requireVenue().pipe(
+        Effect.andThen(effect),
         Effect.map((done) => ({ _tag: "Done" as const, value: done })),
         Effect.catchIf(
           (failure): failure is Refusal => isRefusal(failure),

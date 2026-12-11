@@ -103,6 +103,12 @@ const table: Table = {
       "owner-only"
     ),
     row("a Member without any", nobody, { _tag: "DeleteVenue" }, "owner-only"),
+    row(
+      "a signed-in User who isn't a Member",
+      user,
+      { _tag: "DeleteVenue" },
+      "owner-only"
+    ),
   ],
   HandOverOwner: [
     row(
