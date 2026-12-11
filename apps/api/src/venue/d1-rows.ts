@@ -71,6 +71,10 @@ export const hasD1Rows = Match.type<VenueEvent>().pipe(
     // Packages too: only the VenueObject reads them.
     "PackageSaved.v1": () => false,
     "PackageArchived.v1": () => false,
+    // Only the VenueObject prices Sessions, so Rate rules have no copy in D1.
+    "RateRulesChanged.v1": () => false,
+    "SpecialDateSaved.v1": () => false,
+    "SpecialDateRemoved.v1": () => false,
   })
 );
 
@@ -250,6 +254,9 @@ export const layer = Layer.effect(
         "TablesReordered.v1": () => [],
         "PackageSaved.v1": () => [],
         "PackageArchived.v1": () => [],
+        "RateRulesChanged.v1": () => [],
+        "SpecialDateSaved.v1": () => [],
+        "SpecialDateRemoved.v1": () => [],
       })
     );
 

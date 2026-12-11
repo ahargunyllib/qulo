@@ -8,6 +8,7 @@ import type { TableSetupMessages } from "../components/table-setup-form.ts";
 import {
   addTableType,
   changeTableCount,
+  changeTableRate,
   changeTableTypeName,
   removeTableType,
   submitTableSetup,
@@ -44,6 +45,7 @@ export const CreateVenueMessage = UiSchema.TaggedEnum({
   RemovedPaymentMethod: { index: Schema.Number },
   ChangedTableTypeName: { index: Schema.Number, value: Schema.String },
   ChangedTableCount: { index: Schema.Number, value: Schema.String },
+  ChangedTableRate: { index: Schema.Number, value: Schema.String },
   AddedTableType: {},
   RemovedTableType: { index: Schema.Number },
   PressedCreate: {},
@@ -64,6 +66,7 @@ const formMessages: SettingsFormMessages<typeof Message.Type> = {
 const tableMessages: TableSetupMessages<typeof Message.Type> = {
   changedName: (index, value) => Message.ChangedTableTypeName({ index, value }),
   changedCount: (index, value) => Message.ChangedTableCount({ index, value }),
+  changedRate: (index, value) => Message.ChangedTableRate({ index, value }),
   added: () => Message.AddedTableType(),
   removed: (index) => Message.RemovedTableType({ index }),
 };
@@ -110,6 +113,8 @@ export const CreateVenuePageNoDeps = Html.component({
       $.evolve({ tables: changeTableTypeName($.model.tables, index, value) }),
     ChangedTableCount: ($, { index, value }) =>
       $.evolve({ tables: changeTableCount($.model.tables, index, value) }),
+    ChangedTableRate: ($, { index, value }) =>
+      $.evolve({ tables: changeTableRate($.model.tables, index, value) }),
     AddedTableType: ($) => $.evolve({ tables: addTableType($.model.tables) }),
     RemovedTableType: ($, { index }) =>
       $.evolve({ tables: removeTableType($.model.tables, index) }),
@@ -216,11 +221,11 @@ export const CreateVenuePageNoDeps = Html.component({
           h.div
             .class("stack-tight")
             .children(
-              h.h2.children("Your Tables"),
+              h.h2.children("Your Tables and rates"),
               h.p
                 .class("muted")
                 .children(
-                  "We suggest one Table type with four Tables. Change it to match your hall, or keep it and fix it later."
+                  "We suggest one Table type with four Tables at Rp30,000 an hour. Change it to match your hall, or keep it and fix it later."
                 )
             ),
           tableSetupView(h, model.tables, tableMessages),

@@ -2,6 +2,7 @@ import { Api } from "@qulo/api";
 import { UiHttpApi } from "effect/ui";
 
 import { ApiClient } from "./api-client.ts";
+import { ListRates } from "./rates.ts";
 
 /**
  * The active Table types and Tables, for a Member with `manage-tables`.
@@ -18,7 +19,7 @@ export class ListTables extends UiHttpApi.QueryService<ListTables>()(
   }
 ) {}
 
-/** Adds a Table type. */
+/** Adds a Table type, and its first Rate rules when it has a rate. */
 export class AddTableType extends UiHttpApi.CommandService<AddTableType>()(
   "web/api/AddTableType",
   {
@@ -26,7 +27,7 @@ export class AddTableType extends UiHttpApi.CommandService<AddTableType>()(
     client: ApiClient,
     group: "tables",
     endpoint: "addTableType",
-    invalidates: () => [ListTables],
+    invalidates: () => [ListTables, ListRates],
   }
 ) {}
 
@@ -38,7 +39,7 @@ export class RenameTableType extends UiHttpApi.CommandService<RenameTableType>()
     client: ApiClient,
     group: "tables",
     endpoint: "renameTableType",
-    invalidates: () => [ListTables],
+    invalidates: () => [ListTables, ListRates],
   }
 ) {}
 
@@ -50,7 +51,7 @@ export class ArchiveTableType extends UiHttpApi.CommandService<ArchiveTableType>
     client: ApiClient,
     group: "tables",
     endpoint: "archiveTableType",
-    invalidates: () => [ListTables],
+    invalidates: () => [ListTables, ListRates],
   }
 ) {}
 

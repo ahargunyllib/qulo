@@ -22,6 +22,7 @@ import {
   actorOfMembership,
   can,
   CorrelationId,
+  manageRates,
   manageTables,
 } from "@qulo/domain";
 import { Context, Effect, Layer, Option, Schema } from "effect";
@@ -134,7 +135,8 @@ const handlers = HttpApiBuilder.group(
      * exist. The VenueObject checks again from its own tables.
      */
     const managing = Effect.fn("api.tables.managing")(function* (
-      venueId: VenueId
+      venueId: VenueId,
+      setsRate: boolean
     ) {
       const { user } = yield* CurrentUser;
       const found = yield* memberships.find({ userId: user.id, venueId });
@@ -147,18 +149,24 @@ const handlers = HttpApiBuilder.group(
 
       const facts = yield* memberships.venueFacts(venueId);
 
-      yield* allowedOrNotAllowed(
-        can(actorOfMembership(found.value), manageTables, facts)
-      );
+      const actor = actorOfMembership(found.value);
+
+      yield* allowedOrNotAllowed(can(actor, manageTables, facts));
+
+      // A new Table type's rate is a Rate rule, so it needs manage-rates too.
+      if (setsRate) {
+        yield* allowedOrNotAllowed(can(actor, manageRates, facts));
+      }
 
       return { venueId: found.value.venue.id, actorId: user.id };
     });
 
     /** The Venue and actor, with a new correlation id for a Command. */
     const command = Effect.fn("api.tables.command")(function* (
-      venueId: VenueId
+      venueId: VenueId,
+      setsRate: boolean
     ) {
-      const who = yield* managing(venueId);
+      const who = yield* managing(venueId, setsRate);
       const correlationId = CorrelationId.make(yield* random.uuidV4());
 
       yield* Effect.annotateLogsScoped({ correlation_id: correlationId });
@@ -168,7 +176,7 @@ const handlers = HttpApiBuilder.group(
 
     return group.handleAll({
       list: Effect.fn("api.tables.list")(function* ({ params }) {
-        const who = yield* managing(params.venueId);
+        const who = yield* managing(params.venueId, false);
 
         return yield* commands.listTables(new ListTables(who)).pipe(
           Effect.catchTags({
@@ -187,9 +195,13 @@ const handlers = HttpApiBuilder.group(
         return yield* commands
           .saveTableType(
             new SaveTableType({
-              ...(yield* command(params.venueId)),
+              ...(yield* command(
+                params.venueId,
+                Option.isSome(payload.hourlyRate)
+              )),
               tableTypeId: Option.none(),
               name: payload.name,
+              hourlyRate: payload.hourlyRate,
             })
           )
           .pipe(
@@ -208,9 +220,10 @@ const handlers = HttpApiBuilder.group(
         return yield* commands
           .saveTableType(
             new SaveTableType({
-              ...(yield* command(params.venueId)),
+              ...(yield* command(params.venueId, false)),
               tableTypeId: Option.some(params.tableTypeId),
               name: payload.name,
+              hourlyRate: Option.none(),
             })
           )
           .pipe(
@@ -230,7 +243,7 @@ const handlers = HttpApiBuilder.group(
         yield* commands
           .archiveTableType(
             new ArchiveTableType({
-              ...(yield* command(params.venueId)),
+              ...(yield* command(params.venueId, false)),
               tableTypeId: params.tableTypeId,
             })
           )
@@ -251,7 +264,7 @@ const handlers = HttpApiBuilder.group(
         return yield* commands
           .saveTable(
             new SaveTable({
-              ...(yield* command(params.venueId)),
+              ...(yield* command(params.venueId, false)),
               tableId: Option.none(),
               name: payload.name,
               tableTypeId: payload.tableTypeId,
@@ -275,7 +288,7 @@ const handlers = HttpApiBuilder.group(
         return yield* commands
           .saveTable(
             new SaveTable({
-              ...(yield* command(params.venueId)),
+              ...(yield* command(params.venueId, false)),
               tableId: Option.some(params.tableId),
               name: payload.name,
               tableTypeId: payload.tableTypeId,
@@ -303,7 +316,7 @@ const handlers = HttpApiBuilder.group(
         yield* commands
           .archiveTable(
             new ArchiveTable({
-              ...(yield* command(params.venueId)),
+              ...(yield* command(params.venueId, false)),
               tableId: params.tableId,
             })
           )
@@ -325,7 +338,7 @@ const handlers = HttpApiBuilder.group(
         return yield* commands
           .reorderTables(
             new ReorderTables({
-              ...(yield* command(params.venueId)),
+              ...(yield* command(params.venueId, false)),
               tableIds: payload.tableIds,
             })
           )

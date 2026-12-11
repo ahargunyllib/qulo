@@ -3,8 +3,11 @@ import {
   can,
   CorrelationId,
   EventId,
+  HourlyRate,
   isOrderOf,
+  manageRates,
   manageTables,
+  RateRulesChanged,
   Table,
   TableArchived,
   TableId,
@@ -34,6 +37,7 @@ import {
   requireVenue,
   VenueGone,
 } from "./commands.ts";
+import { firstRates, insertRates } from "./rate-rows.ts";
 import {
   insertTable,
   insertTableType,
@@ -83,7 +87,11 @@ export class ListTables extends Schema.Class<ListTables>("ListTables")({
   actorId: UserId,
 }) {}
 
-/** Save Table type: add one, or rename one when `tableTypeId` is set. */
+/**
+ * Save Table type: add one, or rename one when `tableTypeId` is set. A new
+ * one with `hourlyRate` gets its first Rate rules too, at that rate all week,
+ * which needs `manage-rates`. A rename ignores it.
+ */
 export class SaveTableType extends Schema.Class<SaveTableType>("SaveTableType")(
   {
     venueId: VenueId,
@@ -91,6 +99,7 @@ export class SaveTableType extends Schema.Class<SaveTableType>("SaveTableType")(
     correlationId: CorrelationId,
     tableTypeId: Schema.OptionFromNullOr(TableTypeId),
     name: TableTypeName,
+    hourlyRate: Schema.OptionFromNullOr(HourlyRate),
   }
 ) {}
 
@@ -189,8 +198,9 @@ export const listTables = Effect.fn("VenueObject.listTables")(function* (
 
 /**
  * Save Table type. Writes the Table type and `TableTypeSaved.v1` in one
- * transaction. A rename to the same name writes nothing. The name must be
- * free among the other active Table types.
+ * transaction, and for a new one with a rate, its first Rate rules and
+ * `RateRulesChanged.v1` too. A rename to the same name writes nothing. The
+ * name must be free among the other active Table types.
  */
 export const saveTableType = Effect.fn("VenueObject.saveTableType")(function* (
   command: SaveTableType
@@ -204,8 +214,20 @@ export const saveTableType = Effect.fn("VenueObject.saveTableType")(function* (
     table_type_id: Option.getOrElse(command.tableTypeId, () => "new"),
   });
 
+  // Only a new Table type takes a rate, and setting one needs manage-rates.
+  const hourlyRate = Option.isNone(command.tableTypeId)
+    ? command.hourlyRate
+    : Option.none();
+
+  if (Option.isSome(hourlyRate)) {
+    yield* refuseUnless(
+      can(yield* actorOf(command.actorId), manageRates, yield* loadVenueFacts())
+    );
+  }
+
   const now = yield* DateTime.now;
   const envelope = yield* envelopeOf(command, now);
+  const ratesEnvelope = yield* envelopeOf(command, now);
   const newId = TableTypeId.make(yield* random.uuidV7());
 
   return yield* sql.withTransaction(
@@ -251,6 +273,12 @@ export const saveTableType = Effect.fn("VenueObject.saveTableType")(function* (
           sql`UPDATE table_types SET name = ${saved.name} WHERE id = ${id}`,
       });
 
+      const rates = Option.map(hourlyRate, (rate) => firstRates(id, rate, now));
+
+      if (Option.isSome(rates)) {
+        yield* insertRates(rates.value, iso(now));
+      }
+
       yield* appendEvents([
         TableTypeSaved.make({
           ...envelope,
@@ -262,6 +290,17 @@ export const saveTableType = Effect.fn("VenueObject.saveTableType")(function* (
             })),
           },
         }),
+        ...Option.toArray(rates).map((first) =>
+          RateRulesChanged.make({
+            ...ratesEnvelope,
+            payload: {
+              tableTypeId: id,
+              version: first.version,
+              weekly: first.weekly,
+              previous: Option.none(),
+            },
+          })
+        ),
       ]);
 
       yield* Effect.annotateLogsScoped({

@@ -145,9 +145,9 @@ describe("Table type names", () => {
 describe("Table setup", () => {
   const decodeSetup = Schema.decodeUnknownOption(TableSetup);
 
-  it("suggests one Table type, Regular, with Tables 1 to 4", () => {
+  it("suggests one Table type, Regular, with Tables 1 to 4 at Rp30,000 an hour", () => {
     expect(suggestedTableSetup).toStrictEqual([
-      { name: "Regular", tables: ["1", "2", "3", "4"] },
+      { name: "Regular", tables: ["1", "2", "3", "4"], hourlyRate: 30_000 },
     ]);
     expect(Option.isSome(decodeSetup(suggestedTableSetup))).toBeTruthy();
   });
@@ -158,38 +158,43 @@ describe("Table setup", () => {
 
   it("trims every name", () => {
     expect(
-      decodeSetup([{ name: " VIP ", tables: [" 1 ", "2"] }])
-    ).toStrictEqual(Option.some([{ name: "VIP", tables: ["1", "2"] }]));
+      decodeSetup([{ name: " VIP ", tables: [" 1 ", "2"], hourlyRate: 30_000 }])
+    ).toStrictEqual(
+      Option.some([{ name: "VIP", tables: ["1", "2"], hourlyRate: 30_000 }])
+    );
   });
 
   it.each([
     {
       why: "two Table types with one name",
       setup: [
-        { name: "Regular", tables: ["1"] },
-        { name: "regular ", tables: ["2"] },
+        { name: "Regular", tables: ["1"], hourlyRate: 30_000 },
+        { name: "regular ", tables: ["2"], hourlyRate: 30_000 },
       ],
     },
     {
       why: "two Tables with one name in different Table types",
       setup: [
-        { name: "Regular", tables: ["1", "2"] },
-        { name: "VIP", tables: ["2"] },
+        { name: "Regular", tables: ["1", "2"], hourlyRate: 30_000 },
+        { name: "VIP", tables: ["2"], hourlyRate: 30_000 },
       ],
     },
     {
       why: "two Tables with one name in a Table type",
-      setup: [{ name: "Regular", tables: ["VIP 1", "vip 1"] }],
+      setup: [
+        { name: "Regular", tables: ["VIP 1", "vip 1"], hourlyRate: 30_000 },
+      ],
     },
     {
       why: "a Table without a name",
-      setup: [{ name: "Regular", tables: [" "] }],
+      setup: [{ name: "Regular", tables: [" "], hourlyRate: 30_000 }],
     },
     {
       why: "more than 20 Table types",
       setup: Array.from({ length: 21 }, (_, index) => ({
         name: `Type ${index}`,
         tables: [],
+        hourlyRate: 30_000,
       })),
     },
     {
@@ -198,10 +203,12 @@ describe("Table setup", () => {
         {
           name: "Regular",
           tables: Array.from({ length: 60 }, (_, index) => String(index)),
+          hourlyRate: 30_000,
         },
         {
           name: "VIP",
           tables: Array.from({ length: 41 }, (_, index) => `VIP ${index}`),
+          hourlyRate: 30_000,
         },
       ],
     },
@@ -211,8 +218,25 @@ describe("Table setup", () => {
         {
           name: "Regular",
           tables: Array.from({ length: 101 }, (_, index) => String(index)),
+          hourlyRate: 30_000,
         },
       ],
+    },
+    {
+      why: "a Table type without an hourly rate",
+      setup: [{ name: "Regular", tables: ["1"] }],
+    },
+    {
+      why: "an hourly rate below zero",
+      setup: [{ name: "Regular", tables: ["1"], hourlyRate: -1 }],
+    },
+    {
+      why: "an hourly rate in part rupiah",
+      setup: [{ name: "Regular", tables: ["1"], hourlyRate: 30_000.5 }],
+    },
+    {
+      why: "an hourly rate above Rp10,000,000",
+      setup: [{ name: "Regular", tables: ["1"], hourlyRate: 10_000_001 }],
     },
   ])("refuses $why", ({ setup }) => {
     expect(Option.isNone(decodeSetup(setup))).toBeTruthy();

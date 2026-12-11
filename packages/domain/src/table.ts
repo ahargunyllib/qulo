@@ -3,6 +3,7 @@ import { Schema, SchemaTransformation } from "effect";
 import type { ActionOf } from "./policy.ts";
 import { can } from "./policy.ts";
 import { TableTypeId } from "./pricing/rate-rules.ts";
+import { HourlyRate, suggestedHourlyRate } from "./rates.ts";
 import type { Membership } from "./venue.ts";
 import { actorOfMembership } from "./venue.ts";
 
@@ -81,12 +82,17 @@ export const tableNameTaken = (
  */
 export const setupLimits = { tableTypes: 20, tables: 100 };
 
-/** One Table type from setup, with the names of its Tables. */
+/**
+ * One Table type from setup, with the names of its Tables and its hourly
+ * rate for the whole week. The Venue sets day and night rates later on the
+ * Rates page.
+ */
 export const SetupTableType = Schema.Struct({
   name: TableTypeNameInput,
   tables: Schema.Array(TableNameInput).check(
     Schema.isMaxLength(setupLimits.tables)
   ),
+  hourlyRate: HourlyRate,
 });
 
 export type SetupTableType = typeof SetupTableType.Type;
@@ -137,12 +143,14 @@ export type TableSetup = typeof TableSetup.Type;
 
 /**
  * The suggested start that setup selects: one Table type, Regular, with four
- * Tables named 1 to 4. The Venue can change it in setup and later.
+ * Tables named 1 to 4, at the suggested hourly rate all week. The Venue can
+ * change it in setup and later.
  */
 export const suggestedTableSetup: TableSetup = [
   {
     name: TableTypeName.make("Regular"),
     tables: ["1", "2", "3", "4"].map((name) => TableName.make(name)),
+    hourlyRate: suggestedHourlyRate,
   },
 ];
 

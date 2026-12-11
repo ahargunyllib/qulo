@@ -118,7 +118,10 @@ const venueOfAna = async (setup: readonly unknown[] = suggestedTableSetup) => {
   };
 
   const addTableType = async (name: string, cookie = ana) =>
-    await app.call(`${base}/table-types`, { cookie, body: { name } });
+    await app.call(`${base}/table-types`, {
+      cookie,
+      body: { name, hourlyRate: null },
+    });
 
   const renameTableType = async (id: string, name: string, cookie = ana) =>
     await app.call(`${base}/table-types/${id}`, {
@@ -288,9 +291,9 @@ describe("Setup", () => {
 
   it("creates the Table types and Tables the Venue picked", async () => {
     const { layout } = await venueOfAna([
-      { name: " Regular ", tables: ["1", "2"] },
-      { name: "VIP", tables: ["3"] },
-      { name: "Snooker", tables: [] },
+      { name: " Regular ", tables: ["1", "2"], hourlyRate: 30_000 },
+      { name: "VIP", tables: ["3"], hourlyRate: 30_000 },
+      { name: "Snooker", tables: [], hourlyRate: 30_000 },
     ]);
 
     await expect(layout()).resolves.toStrictEqual([
@@ -324,20 +327,20 @@ describe("Setup", () => {
     {
       why: "two Table types with one name",
       setup: [
-        { name: "VIP", tables: [] },
-        { name: "vip", tables: [] },
+        { name: "VIP", tables: [], hourlyRate: 30_000 },
+        { name: "vip", tables: [], hourlyRate: 30_000 },
       ],
     },
     {
       why: "two Tables with one name",
       setup: [
-        { name: "Regular", tables: ["1"] },
-        { name: "VIP", tables: ["1"] },
+        { name: "Regular", tables: ["1"], hourlyRate: 30_000 },
+        { name: "VIP", tables: ["1"], hourlyRate: 30_000 },
       ],
     },
     {
       why: "a Table type without a name",
-      setup: [{ name: " ", tables: [] }],
+      setup: [{ name: " ", tables: [], hourlyRate: 30_000 }],
     },
   ])("refuses setup with $why", async ({ setup }) => {
     const { app, cookie } = await signedInApp();
@@ -838,7 +841,12 @@ describe("Reorder Tables", () => {
 
 describe("Permissions", () => {
   it.each([
-    ["add a Table type", "POST", "/table-types", { name: "VIP" }],
+    [
+      "add a Table type",
+      "POST",
+      "/table-types",
+      { name: "VIP", hourlyRate: null },
+    ],
     ["rename a Table type", "PUT", "/table-types/TYPE", { name: "VIP" }],
     ["archive a Table type", "POST", "/table-types/TYPE/archive", undefined],
     ["add a Table", "POST", "/tables", { name: "9", tableTypeId: "TYPE" }],

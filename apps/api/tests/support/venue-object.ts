@@ -35,6 +35,13 @@ import type {
 } from "../../src/venue/package-commands.ts";
 import * as Packages from "../../src/venue/package-commands.ts";
 import type {
+  ListRates,
+  RemoveSpecialDate,
+  SaveRateRules,
+  SaveSpecialDate,
+} from "../../src/venue/rate-commands.ts";
+import * as Rates from "../../src/venue/rate-commands.ts";
+import type {
   DeleteRole,
   ListRoles,
   SaveRole,
@@ -230,6 +237,21 @@ export const makeVenueObject = (d1: ReturnType<typeof makeDatabase>) => {
     archivePackage: async (command: ArchivePackage) =>
       await runtime.runPromise(
         Packages.ArchivedPackageOutcome.to(Packages.archivePackage(command))
+      ),
+    /** Each Rate call answers its encoded outcome, as the real object does. */
+    listRates: async (request: ListRates) =>
+      await runtime.runPromise(Rates.RatesOutcome.to(Rates.listRates(request))),
+    saveRateRules: async (command: SaveRateRules) =>
+      await runtime.runPromise(
+        Rates.SavedRatesOutcome.to(Rates.saveRateRules(command))
+      ),
+    saveSpecialDate: async (command: SaveSpecialDate) =>
+      await runtime.runPromise(
+        Rates.SavedRatesOutcome.to(Rates.saveSpecialDate(command))
+      ),
+    removeSpecialDate: async (command: RemoveSpecialDate) =>
+      await runtime.runPromise(
+        Rates.SavedRatesOutcome.to(Rates.removeSpecialDate(command))
       ),
     /** What the real object's alarm runs. */
     alarm: async () => {

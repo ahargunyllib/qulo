@@ -1,4 +1,5 @@
 import {
+  HourlyRate,
   Table,
   TableId,
   TableName,
@@ -83,8 +84,19 @@ export const VenueTables = Schema.Struct({
 
 export type VenueTables = typeof VenueTables.Type;
 
-/** A Table type as a Member saves it. */
+/** A Table type as a Member renames it. */
 export const TableTypeInput = Schema.Struct({ name: TableTypeNameInput });
+
+/**
+ * A new Table type as a Member adds it: its name, and its hourly rate for
+ * the whole week, which needs `manage-rates`. Without a rate, it has no Rate
+ * rules until a Member sets them on the Rates page, and no Session can start
+ * on its Tables.
+ */
+export const NewTableTypeInput = Schema.Struct({
+  name: TableTypeNameInput,
+  hourlyRate: Schema.OptionFromNullOr(HourlyRate),
+});
 
 /** A Table as a Member saves it: its name and its Table type. */
 export const TableInput = Schema.Struct({
@@ -103,10 +115,10 @@ export class TablesApiGroup extends HttpApiGroup.make("tables")
     })
   )
   .add(
-    // Adds a Table type.
+    // Adds a Table type, and its first Rate rules when it has a rate.
     HttpApiEndpoint.post("addTableType", "/:venueId/table-types", {
       params: { venueId: VenueId },
-      payload: TableTypeInput,
+      payload: NewTableTypeInput,
       success: TableType,
       error: [VenueNotFound, NotAllowed, TableTypeNameTaken],
     })
