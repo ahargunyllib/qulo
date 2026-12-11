@@ -195,6 +195,11 @@ select.input {
   font-size: 1.0625rem;
 }
 
+.button-danger {
+  background: var(--danger);
+  color: var(--accent-text);
+}
+
 .alert {
   padding: 0.75rem 1rem;
   border-radius: calc(var(--radius) - 0.25rem);
@@ -502,4 +507,69 @@ select.input {
 .venue-link-name {
   font-weight: 600;
   overflow-wrap: anywhere;
+}
+
+/* Roles */
+
+.role-list {
+  display: grid;
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.role-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.role-name {
+  margin: 0;
+  font-size: 1.125rem;
+  overflow-wrap: anywhere;
+}
+
+.role-permissions summary {
+  min-height: var(--tap);
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  color: var(--text-muted);
+  touch-action: manipulation;
+}
+
+.role-permissions summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.permission-list {
+  display: grid;
+  gap: 0.375rem;
+  margin: 0;
+  padding-left: 1.25rem;
+}
+
+.permission-group {
+  margin: 0.75rem 0 0;
+  font-size: 0.9375rem;
+  color: var(--text-muted);
+}
+
+.choice-wide {
+  padding-block: 0.5rem;
+}
+
+.choice-note {
+  font-size: 0.875rem;
+}
+
+.choice:has(input:disabled) {
+  cursor: not-allowed;
+  border-style: dashed;
+  color: var(--text-muted);
 }

@@ -125,7 +125,7 @@ The **Board** does not go through the queue. The `VenueObject` pushes to WebSock
 | `auth_sessions` | hashed token, user, expires at |
 | `magic_links` | hashed token, email, expires at (15 minutes), used at |
 | `venues` | id, name, owner, demo flag, expires at (demo only), created at |
-| `roles` | venue, id, name, **Permissions**. A copy of the `VenueObject`'s `roles`. |
+| `roles` | venue, id, name, **Permissions**, and the id of the **Event** that last saved it. A copy of the `VenueObject`'s `roles`. A `RoleSaved` changes the row only if it is newer than that **Event**, so a late repeat never undoes a later edit. |
 | `memberships` | venue, user, role id |
 | `invites` | venue, id, email, role id, hashed token, expires at, revoked at, accepted at. A copy of the `VenueObject`'s `invites`, used to find the **Venue** of an **Invite** link and to count invite emails. The `VenueObject` decides if an **Invite** can be used. |
 | `receipts` | token, venue, snapshot (JSON), paid at |
@@ -159,7 +159,7 @@ Every timestamp in D1 and in the `VenueObject` is stored in UTC. Local time, fro
 
 Schema migrations live in `apps/api/venue-migrations` and run when a `VenueObject` starts, before it handles its first **Command**. Alchemy's `SqlMigrations` reads them when the Worker is built, carries them in its bundle, and records each one in the `migrations` table. Like events, merged migrations are append-only.
 
-The **Owner** is built in, so it has no row in either `roles` table. A **Member** whose Role id is `owner` is the **Owner**.
+The **Owner** is built in, so it has no row in either `roles` table. A **Member** whose Role id is `owner` is the **Owner**. A **Role**'s name is unique in its **Venue**, compared without case after trimming, and no **Role** may take the name Owner. A change to a **Role**'s **Permissions** applies to its **Members** from their next request, because the `VenueObject` reads the actor's **Role** from its own tables for every **Command**.
 
 ## Sign-in and authorization
 
@@ -167,7 +167,7 @@ The **Owner** is built in, so it has no row in either `roles` table. A **Member*
 - **Magic link**: a random token, stored only as a hash, single use, and expired after 15 minutes. Sent through Resend. A `returnTo` path in the link, such as an **Invite** link, opens after sign-in. Only a path of the app is kept.
 - **Invite**: a random token, stored only as a hash, that works once and expires after 7 days. The Worker sends the email through the `Mailer` right after the `VenueObject` saves the **Invite**, and the inviter can always copy the link. Accepting needs an **Auth session** with the invited email. The token hash is in `MemberInvited.v1`, so the link can't be rebuilt from the **Event**.
 - **Auth session**: a random token in an `HttpOnly`, `Secure`, `SameSite=Lax` cookie, stored as a hash in D1.
-- **Policy**: one pure function, `can(actor, action, resource)`, in `packages/domain`. The `VenueObject` finds the actor for a **Command** in its own `members` and `roles` tables, not in the D1 copy. Before that, the Worker checks the membership in D1, so a **User** who isn't a **Member** gets 404. A **Member** without the **Permission** gets 403 with the reason from `can()`. Each **Venue** makes its own **Roles** from a fixed list of **Permissions**. The built-in **Owner** holds every **Permission**. Rules on top: only the **Owner** deletes the **Venue** or hands over the **Owner** **Role**, nobody grants a **Permission** they don't hold, a paid **Bill** changes only through a **Correction**, and **Demo venues** can't send email or **Invites**. See [ADR 0006](./adr/0006-custom-roles-with-a-built-in-owner.md) and [ADR 0009](./adr/0009-overrides-and-corrections.md).
+- **Policy**: one pure function, `can(actor, action, resource)`, in `packages/domain`. The `VenueObject` finds the actor for a **Command** in its own `members` and `roles` tables, not in the D1 copy. Before that, the Worker checks the membership in D1, so a **User** who isn't a **Member** gets 404. A **Member** without the **Permission** gets 403 with the reason from `can()`. Each **Venue** makes its own **Roles** from a fixed list of **Permissions**. The built-in **Owner** holds every **Permission**. Rules on top: only the **Owner** deletes the **Venue** or hands over the **Owner** **Role**, nobody grants a **Permission** they don't hold, nobody edits the **Role** they hold, a **Role** that **Members** or pending **Invites** hold can't be deleted, a paid **Bill** changes only through a **Correction**, and **Demo venues** can't send email or **Invites**. See [ADR 0006](./adr/0006-custom-roles-with-a-built-in-owner.md) and [ADR 0009](./adr/0009-overrides-and-corrections.md).
 
 See [ADR 0004](./adr/0004-google-and-magic-link-sign-in.md) for why we write sign-in ourselves.
 

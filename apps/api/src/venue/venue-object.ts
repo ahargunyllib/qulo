@@ -37,6 +37,17 @@ import {
   RevokeInvite,
   revokeInvite,
 } from "./invite-commands.ts";
+import {
+  DeletedRoleOutcome,
+  DeleteRole,
+  deleteRole,
+  ListRoles,
+  listRoles,
+  RolesOutcome,
+  SavedRoleOutcome,
+  SaveRole,
+  saveRole,
+} from "./role-commands.ts";
 
 const columnNames = {
   transformQueryNames: Str.camelToSnake,
@@ -52,6 +63,9 @@ const decodeListInvites = Schema.decodeUnknownEffect(ListInvites);
 const decodeRevokeInvite = Schema.decodeUnknownEffect(RevokeInvite);
 const decodePreviewInvite = Schema.decodeUnknownEffect(PreviewInvite);
 const decodeAcceptInvite = Schema.decodeUnknownEffect(AcceptInvite);
+const decodeListRoles = Schema.decodeUnknownEffect(ListRoles);
+const decodeSaveRole = Schema.decodeUnknownEffect(SaveRole);
+const decodeDeleteRole = Schema.decodeUnknownEffect(DeleteRole);
 
 /**
  * One per Venue, named by the Venue's id. It handles every Command for its
@@ -154,6 +168,28 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
             Effect.orDie,
             Effect.flatMap(acceptInvite),
             JoinedOutcome.to,
+            Effect.provide(services)
+          ),
+        /** Each Role call answers an encoded outcome: its value, or why it was refused. */
+        listRoles: (request: typeof ListRoles.Encoded) =>
+          decodeListRoles(request).pipe(
+            Effect.orDie,
+            Effect.flatMap(listRoles),
+            RolesOutcome.to,
+            Effect.provide(services)
+          ),
+        saveRole: (command: typeof SaveRole.Encoded) =>
+          decodeSaveRole(command).pipe(
+            Effect.orDie,
+            Effect.flatMap(saveRole),
+            SavedRoleOutcome.to,
+            Effect.provide(services)
+          ),
+        deleteRole: (command: typeof DeleteRole.Encoded) =>
+          decodeDeleteRole(command).pipe(
+            Effect.orDie,
+            Effect.flatMap(deleteRole),
+            DeletedRoleOutcome.to,
             Effect.provide(services)
           ),
         alarm: () =>

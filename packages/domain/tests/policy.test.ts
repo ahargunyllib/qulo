@@ -130,32 +130,69 @@ const table: Table = {
     row(
       "the Owner",
       owner,
-      { _tag: "SaveRole", role: role(...permissions), isOwnerRole: false },
+      {
+        _tag: "SaveRole",
+        role: role(...permissions),
+        isOwnerRole: false,
+        isOwnRole: false,
+      },
       "allowed"
     ),
     row(
       "a Member with manage-roles, granting only what they hold",
       member("manage-roles", "start-sessions"),
-      { _tag: "SaveRole", role: role("start-sessions"), isOwnerRole: false },
+      {
+        _tag: "SaveRole",
+        role: role("start-sessions"),
+        isOwnerRole: false,
+        isOwnRole: false,
+      },
       "allowed"
     ),
     row(
       "a Member without it",
       nobody,
-      { _tag: "SaveRole", role: role(), isOwnerRole: false },
+      { _tag: "SaveRole", role: role(), isOwnerRole: false, isOwnRole: false },
       "missing-permission"
     ),
     row(
       "a Member granting a Permission they don't hold",
       member("manage-roles"),
-      { _tag: "SaveRole", role: role("correct-bills"), isOwnerRole: false },
+      {
+        _tag: "SaveRole",
+        role: role("correct-bills"),
+        isOwnerRole: false,
+        isOwnRole: false,
+      },
       "grants-more-than-held"
     ),
     row(
       "the Owner, editing the Owner Role",
       owner,
-      { _tag: "SaveRole", role: role(), isOwnerRole: true },
+      { _tag: "SaveRole", role: role(), isOwnerRole: true, isOwnRole: false },
       "owner-role-is-fixed"
+    ),
+    row(
+      "a Member with manage-roles, editing the Role they hold",
+      member("manage-roles", "start-sessions"),
+      {
+        _tag: "SaveRole",
+        role: role("start-sessions"),
+        isOwnerRole: false,
+        isOwnRole: true,
+      },
+      "not-own-role"
+    ),
+    row(
+      "a Member with manage-roles, editing a Role that holds more than they do",
+      member("manage-roles", "start-sessions"),
+      {
+        _tag: "SaveRole",
+        role: role("start-sessions", "void-orders"),
+        isOwnerRole: false,
+        isOwnRole: false,
+      },
+      "grants-more-than-held"
     ),
   ],
   DeleteRole: [
@@ -174,6 +211,18 @@ const table: Table = {
       owner,
       { _tag: "DeleteRole", isOwnerRole: true, holders: 1 },
       "owner-role-is-fixed"
+    ),
+    row(
+      "a Member with manage-roles, Role still held",
+      member("manage-roles"),
+      { _tag: "DeleteRole", isOwnerRole: false, holders: 1 },
+      "role-in-use"
+    ),
+    row(
+      "a Member without manage-roles, Role still held",
+      nobody,
+      { _tag: "DeleteRole", isOwnerRole: false, holders: 3 },
+      "missing-permission"
     ),
   ],
   InviteMember: [
@@ -465,7 +514,7 @@ describe("starter Roles", () => {
 
   it.each([
     { _tag: "EditSettings" },
-    { _tag: "SaveRole", role: role(), isOwnerRole: false },
+    { _tag: "SaveRole", role: role(), isOwnerRole: false, isOwnRole: false },
     { _tag: "ApplyDiscount", billPaid: false },
     { _tag: "ViewReport", range: "any" },
   ] satisfies readonly Action[])("keeps a Cashier from $_tag", (action) => {

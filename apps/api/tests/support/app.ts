@@ -21,6 +21,11 @@ import {
   PreviewOutcome,
   RevokedOutcome,
 } from "../../src/venue/invite-commands.ts";
+import {
+  DeletedRoleOutcome,
+  RolesOutcome,
+  SavedRoleOutcome,
+} from "../../src/venue/role-commands.ts";
 import { makeDatabase } from "./sqlite-d1.ts";
 import type { VenueObjectStandIn } from "./venue-object.ts";
 import { makeVenueObject } from "./venue-object.ts";
@@ -110,6 +115,18 @@ export const makeApp = (options: AppOptions = {}) => {
           Effect.promise(
             async () => await venueObject(command.venueId).acceptInvite(command)
           ).pipe(Effect.flatMap(JoinedOutcome.from)),
+        listRoles: (request) =>
+          Effect.promise(
+            async () => await venueObject(request.venueId).listRoles(request)
+          ).pipe(Effect.flatMap(RolesOutcome.from)),
+        saveRole: (command) =>
+          Effect.promise(
+            async () => await venueObject(command.venueId).saveRole(command)
+          ).pipe(Effect.flatMap(SavedRoleOutcome.from)),
+        deleteRole: (command) =>
+          Effect.promise(
+            async () => await venueObject(command.venueId).deleteRole(command)
+          ).pipe(Effect.flatMap(DeletedRoleOutcome.from)),
       })
     ),
     Layer.provide(

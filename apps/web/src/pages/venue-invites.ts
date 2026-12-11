@@ -1,13 +1,24 @@
 import type { InviteEmail as InviteEmailType } from "@qulo/api";
 import { InviteEmail } from "@qulo/api";
 import type { Invite } from "@qulo/domain";
-import { EmailInput, InviteId, RoleId, VenueId } from "@qulo/domain";
+import {
+  canManageRoles,
+  EmailInput,
+  InviteId,
+  RoleId,
+  VenueId,
+} from "@qulo/domain";
 import { DateTime, Match, Option, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
-import { ListInvites, RevokeInvite, SendInvite } from "../api/venues.ts";
+import {
+  GetVenue,
+  ListInvites,
+  RevokeInvite,
+  SendInvite,
+} from "../api/venues.ts";
 import { CopyText } from "../components/copy-text.ts";
 
 const decodeEmail = Schema.decodeUnknownOption(EmailInput);
@@ -104,6 +115,10 @@ export const VenueInvitesPageNoDeps = Html.component({
             )
           )
         ),
+    },
+    venue: {
+      query: GetVenue,
+      args: ($) => ({ params: { venueId: VenueId.make($.props.venueId) } }),
     },
   },
 }).make({
@@ -347,7 +362,21 @@ export const VenueInvitesPageNoDeps = Html.component({
                     ...pending.roles.map((role) =>
                       h.option.attr("value", role.id).children(role.name)
                     )
-                  )
+                  ),
+                // Only for a Member who can change Roles. The VenueObject checks again.
+                Option.exists(
+                  AsyncResult.value(h.queries.venue),
+                  canManageRoles
+                )
+                  ? h.p
+                      .class("field-hint")
+                      .children(
+                        "Need a different Role? ",
+                        h.a
+                          .attr("href", `${venueHref}/roles`)
+                          .children("Make or edit Roles")
+                      )
+                  : null
               ),
               model.problem === null
                 ? null
@@ -434,6 +463,7 @@ export const VenueInvitesPageNoDeps = Html.component({
 
 export const VenueInvitesPage = VenueInvitesPageNoDeps.pipe(
   Component.provide(ListInvites.layer),
+  Component.provide(GetVenue.layer),
   Component.provide(SendInvite.layer),
   Component.provide(RevokeInvite.layer),
   Component.provide(CopyText.layer)

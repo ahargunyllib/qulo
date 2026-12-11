@@ -11,7 +11,7 @@ import {
   VenueId,
   VenueName,
 } from "@qulo/domain";
-import { Context, Effect, Layer, Option, Schema } from "effect";
+import { Context, DateTime, Effect, Layer, Option, Schema } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
 
 import { permissionsFromJson } from "./actors.ts";
@@ -36,6 +36,14 @@ export class Memberships extends Context.Service<
       readonly venueId: VenueId;
       readonly roleId: RoleId;
     }) => Effect.Effect<Option.Option<ReadonlySet<Permission>>>;
+    /**
+     * How many Members, and how many Invites pending now, hold one of the
+     * Venue's Roles, from D1's copy. The VenueObject counts again.
+     */
+    readonly roleHolders: (input: {
+      readonly venueId: VenueId;
+      readonly roleId: RoleId;
+    }) => Effect.Effect<{ readonly members: number; readonly invites: number }>;
     /** The facts about a Venue that `can()` checks. */
     readonly venueFacts: (venueId: VenueId) => Effect.Effect<VenueFacts>;
   }
@@ -125,7 +133,33 @@ export const layer = Layer.effect(
       execute: (venueId) => sql`SELECT demo FROM venues WHERE id = ${venueId}`,
     });
 
+    const holders = SqlSchema.findOne({
+      Request: Schema.Struct({
+        venueId: Schema.String,
+        roleId: Schema.String,
+        now: Schema.String,
+      }),
+      Result: Schema.Struct({ members: Schema.Number, invites: Schema.Number }),
+      execute: (request) => sql`
+        SELECT
+          (SELECT COUNT(*) FROM memberships
+           WHERE venue_id = ${request.venueId} AND role_id = ${request.roleId})
+            AS members,
+          (SELECT COUNT(*) FROM invites
+           WHERE venue_id = ${request.venueId} AND role_id = ${request.roleId}
+             AND revoked_at IS NULL AND accepted_at IS NULL
+             AND expires_at > ${request.now})
+            AS invites`,
+    });
+
     return Memberships.of({
+      roleHolders: (input) =>
+        DateTime.now.pipe(
+          Effect.flatMap((now) =>
+            holders({ ...input, now: DateTime.formatIso(now) })
+          ),
+          Effect.orDie
+        ),
       rolePermissions: (input) =>
         role(input).pipe(
           Effect.map(

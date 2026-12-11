@@ -3,6 +3,8 @@ import type {
   InviteRevoked,
   MemberInvited,
   MemberJoined,
+  RoleDeleted,
+  RoleSaved,
   VenueCreated,
   VenueCreatedV1,
   VenueEvent,
@@ -38,6 +40,8 @@ export const hasD1Rows = Match.type<VenueEvent>().pipe(
     "MemberInvited.v1": () => true,
     "InviteRevoked.v1": () => true,
     "MemberJoined.v1": () => true,
+    "RoleSaved.v1": () => true,
+    "RoleDeleted.v1": () => true,
   })
 );
 
@@ -98,6 +102,24 @@ export const layer = Layer.effect(
          WHERE venue_id = ${venueId} AND id = ${payload.inviteId}`,
     ];
 
+    // Only a newer Event changes a saved Role, so a repeat, or an older Event
+    // written late, never undoes a later edit.
+    const roleSaved = ({ id, venueId, payload }: RoleSaved) => [
+      d1`INSERT INTO roles (venue_id, id, name, permissions, saved_by)
+         VALUES (${venueId}, ${payload.roleId}, ${payload.name},
+                 ${JSON.stringify(payload.permissions)}, ${id})
+         ON CONFLICT (venue_id, id) DO UPDATE
+         SET name = excluded.name, permissions = excluded.permissions,
+             saved_by = excluded.saved_by
+         WHERE excluded.saved_by > roles.saved_by`,
+    ];
+
+    // Nobody holds a deleted Role, so no membership or pending Invite needs
+    // its row. A repeat deletes nothing.
+    const roleDeleted = ({ venueId, payload }: RoleDeleted) => [
+      d1`DELETE FROM roles WHERE venue_id = ${venueId} AND id = ${payload.roleId}`,
+    ];
+
     const statementsFor = Match.type<VenueEvent>().pipe(
       Match.discriminatorsExhaustive("type")({
         "VenueCreated.v1": venueCreated,
@@ -106,6 +128,8 @@ export const layer = Layer.effect(
         "MemberInvited.v1": memberInvited,
         "InviteRevoked.v1": inviteRevoked,
         "MemberJoined.v1": memberJoined,
+        "RoleSaved.v1": roleSaved,
+        "RoleDeleted.v1": roleDeleted,
       })
     );
 

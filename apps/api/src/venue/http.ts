@@ -6,6 +6,8 @@ import {
   InviteConflict,
   InviteInvalid,
   NotAllowed,
+  RoleInUse,
+  RoleNameTaken,
   RoleNotFound,
   VenueNotFound,
 } from "@qulo/api";
@@ -16,6 +18,9 @@ import type {
   InvitePreview,
   Membership,
   Permission,
+  Role,
+  RoleId,
+  RoleSummary,
   UserId,
   Venue,
   VenueSettings,
@@ -25,6 +30,9 @@ import {
   can,
   CorrelationId,
   InviteProblem,
+  orderedPermissions,
+  ownerRoleId,
+  seeRoles,
   VenueId,
 } from "@qulo/domain";
 import { Context, Effect, Layer, Option, Redacted, Schema } from "effect";
@@ -47,6 +55,11 @@ import {
 import * as InviteDirectory from "./invite-directory.ts";
 import * as InviteMail from "./invite-mail.ts";
 import * as Memberships from "./memberships.ts";
+import type {
+  RoleInUse as RoleStillHeld,
+  RoleRejected,
+} from "./role-commands.ts";
+import { DeleteRole, ListRoles, SaveRole } from "./role-commands.ts";
 
 /**
  * Sends Commands to a Venue's VenueObject. The Worker forwards every Venue
@@ -80,6 +93,18 @@ export class VenueCommands extends Context.Service<
     readonly acceptInvite: (
       command: AcceptInvite
     ) => Effect.Effect<Membership, CommandRefused | InviteRejected>;
+    readonly listRoles: (
+      request: ListRoles
+    ) => Effect.Effect<
+      readonly RoleSummary[],
+      CommandRefused | RoleRejected | RoleStillHeld
+    >;
+    readonly saveRole: (
+      command: SaveRole
+    ) => Effect.Effect<Role, CommandRefused | RoleRejected | RoleStillHeld>;
+    readonly deleteRole: (
+      command: DeleteRole
+    ) => Effect.Effect<RoleId, CommandRefused | RoleRejected | RoleStillHeld>;
   }
 >()("api/venue/VenueCommands") {}
 
@@ -132,6 +157,15 @@ const inviteNotSent = (rejected: InviteRejected) => {
   // A new Invite has no link yet, so the problems of a link can't happen.
   return Effect.die(rejected);
 };
+
+/** Why the VenueObject refused to save or delete a Role, as the API answers it. */
+const roleRejected = (rejected: RoleRejected) =>
+  Effect.fail(
+    rejected.problem === "name-taken" ? new RoleNameTaken() : new RoleNotFound()
+  );
+
+const roleInUse = (held: RoleStillHeld) =>
+  Effect.fail(new RoleInUse({ members: held.members, invites: held.invites }));
 
 const handlers = HttpApiBuilder.group(
   Api,
@@ -198,6 +232,60 @@ const handlers = HttpApiBuilder.group(
       yield* allowedOrNotAllowed(
         can(actorOfMembership(membership), action, facts)
       );
+    });
+
+    /** `can()` for a Member, from D1's copy of their Role. */
+    const check = Effect.fn("api.venues.check")(function* (
+      membership: Membership,
+      action: Parameters<typeof can>[1]
+    ) {
+      const facts = yield* memberships.venueFacts(membership.venue.id);
+
+      return can(actorOfMembership(membership), action, facts);
+    });
+
+    /** Make a Role, or edit one, after `can()` agrees in the Worker. */
+    const saveRole = Effect.fn("api.venues.saveRole")(function* (input: {
+      readonly userId: UserId;
+      readonly venueId: VenueId;
+      readonly roleId: Option.Option<RoleId>;
+      readonly name: Role["name"];
+      readonly permissions: readonly Permission[];
+    }) {
+      const membership = yield* membershipIn(input);
+
+      yield* allowedOrNotAllowed(
+        yield* check(membership, {
+          _tag: "SaveRole",
+          role: { permissions: new Set(input.permissions) },
+          isOwnerRole: Option.contains(input.roleId, ownerRoleId),
+          isOwnRole: Option.contains(input.roleId, membership.role.id),
+        })
+      );
+
+      const correlationId = CorrelationId.make(yield* random.uuidV4());
+
+      yield* Effect.annotateLogsScoped({ correlation_id: correlationId });
+
+      return yield* commands
+        .saveRole(
+          new SaveRole({
+            venueId: membership.venue.id,
+            actorId: input.userId,
+            correlationId,
+            roleId: input.roleId,
+            name: input.name,
+            permissions: orderedPermissions(input.permissions),
+          })
+        )
+        .pipe(
+          Effect.catchTags({
+            CommandRefused: notAllowed,
+            RoleRejected: roleRejected,
+            // Saving a Role never checks who holds it.
+            RoleInUse: Effect.die,
+          })
+        );
     });
 
     return group.handleAll({
@@ -416,6 +504,107 @@ const handlers = HttpApiBuilder.group(
             Effect.catchTags({
               CommandRefused: notAllowed,
               InviteRejected: inviteInvalid,
+            })
+          );
+      }, Effect.scoped),
+      listRoles: Effect.fn("api.venues.listRoles")(function* ({ params }) {
+        const { user } = yield* CurrentUser;
+
+        const membership = yield* membershipIn({
+          userId: user.id,
+          venueId: params.venueId,
+        });
+
+        // Seeing the Roles goes with making them.
+        yield* allowedOrNotAllowed(yield* check(membership, seeRoles));
+
+        return yield* commands
+          .listRoles(
+            new ListRoles({ venueId: membership.venue.id, actorId: user.id })
+          )
+          .pipe(
+            Effect.catchTags({
+              CommandRefused: notAllowed,
+              RoleRejected: Effect.die,
+              RoleInUse: Effect.die,
+            })
+          );
+      }, Effect.scoped),
+      makeRole: Effect.fn("api.venues.makeRole")(function* ({
+        params,
+        payload,
+      }) {
+        const { user } = yield* CurrentUser;
+
+        return yield* saveRole({
+          userId: user.id,
+          venueId: params.venueId,
+          roleId: Option.none(),
+          ...payload,
+        }).pipe(
+          // A new Role has no id to miss.
+          Effect.catchTag("RoleNotFound", Effect.die)
+        );
+      }, Effect.scoped),
+      editRole: Effect.fn("api.venues.editRole")(function* ({
+        params,
+        payload,
+      }) {
+        const { user } = yield* CurrentUser;
+
+        return yield* saveRole({
+          userId: user.id,
+          venueId: params.venueId,
+          roleId: Option.some(params.roleId),
+          ...payload,
+        });
+      }, Effect.scoped),
+      deleteRole: Effect.fn("api.venues.deleteRole")(function* ({ params }) {
+        const { user } = yield* CurrentUser;
+
+        const membership = yield* membershipIn({
+          userId: user.id,
+          venueId: params.venueId,
+        });
+
+        const held = yield* memberships.roleHolders({
+          venueId: membership.venue.id,
+          roleId: params.roleId,
+        });
+
+        const decision = yield* check(membership, {
+          _tag: "DeleteRole",
+          isOwnerRole: params.roleId === ownerRoleId,
+          holders: held.members + held.invites,
+        });
+
+        // Says who holds the Role, but only to a Member who may delete it.
+        yield* !decision.allowed && decision.reason === "role-in-use"
+          ? Effect.fail(new RoleInUse(held))
+          : allowedOrNotAllowed(decision);
+
+        const correlationId = CorrelationId.make(yield* random.uuidV4());
+
+        yield* Effect.annotateLogsScoped({ correlation_id: correlationId });
+
+        yield* commands
+          .deleteRole(
+            new DeleteRole({
+              venueId: membership.venue.id,
+              actorId: user.id,
+              correlationId,
+              roleId: params.roleId,
+            })
+          )
+          .pipe(
+            Effect.catchTags({
+              CommandRefused: notAllowed,
+              // Deleting never checks a name.
+              RoleRejected: (rejected) =>
+                rejected.problem === "role-not-found"
+                  ? Effect.fail(new RoleNotFound())
+                  : Effect.die(rejected),
+              RoleInUse: roleInUse,
             })
           );
       }, Effect.scoped),
