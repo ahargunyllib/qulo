@@ -362,7 +362,7 @@ What it doesn't prove: that workerd's storage, alarms and RPC behave like the st
 | Limit (Free) | Our usage | Notes |
 | --- | --- | --- |
 | 100,000 Worker requests a day | A busy venue: a few thousand | Opening a **Board** socket is one Worker request. WebSocket messages are not Worker requests. |
-| 10 ms CPU per request | Pricing and policy are small, pure functions. An **Override** of a **Session**'s times prices it once more, and can't move a time more than 24 hours. | Building a **Board** with 30 playing **Tables** and their estimates takes about 1.6 ms in Node, and a **Command** that changes the **Board** builds it once for its push. |
+| 10 ms CPU per request | Pricing and policy are small, pure functions. An **Override** of a **Session**'s times prices it once more, and can't move a time more than 24 hours. | Building a **Board** with 30 playing **Tables** and their estimates takes about 1.6 ms in Node, and a **Command** that changes the **Board** builds it once for its push. In production most requests are over 10 ms: the Worker's own overhead is 6 to 15 ms, and a new isolate or woken `VenueObject` costs 40 to 90 ms. See [CPU time](#cpu-time). |
 | Queues: 10,000 operations a day, which is about 3,300 delivered messages | One message per alarm flush, not per event | Messages are kept for 24 hours on Free. |
 | D1: 5 million rows read and 100,000 rows written a day, 500 MB per database | Read models and receipts only | Venue data lives in Durable Objects, not D1. |
 | Durable Objects: 100,000 requests a day, counting RPC calls, WebSocket upgrades, incoming WebSocket messages (20 messages count as 1) and alarms | One RPC per **Command**, one alarm per event flush. Deleting an account makes one RPC per **Venue** the **User** leaves, at most 20 a request. The live **Board** adds one request per socket opened, and the tablets' pings: 3 tablets pinging once a minute for a 12-hour night send 2,160 messages, at most 108 requests, if auto-answered pings count at all. Polling made 2,160 requests a day for the same 3 tablets. | Tablets send **Commands** over HTTP and only `ping` on the **Board** WebSocket. Outgoing messages are free. |
@@ -370,6 +370,76 @@ What it doesn't prove: that workerd's storage, alarms and RPC behave like the st
 | Durable Objects SQLite: 5 million rows read and 100,000 rows written a day, 5 GB stored per account | A night of play writes a few hundred rows per venue. Building a **Board** of 30 playing **Tables** and 10 **Packages** reads an estimated 260 rows. A busy night of about 240 **Board**-changing **Commands** (120 starts, 120 stops) builds it 240 times, and about 30 cold reconnects build it 30 more: about 70,000 rows a day, 1.4% of the limit. A warm read reads about 3 rows, for `can()`. | Before #22, 3 tablets polling every 60 seconds read about 540,000 rows a day, so about 9 busy **Venues** fit. Now about 70 fit. The figures are estimates from the queries: the local runtime doesn't report rows read. |
 | Resend: 3,000 emails a month, 100 a day | Magic links and invites | **Demo venues** send nothing. |
 | Static Assets | Free, unlimited |  |
+
+## CPU time
+
+Measured on production on 11 December 2026, between 21:47 and 22:25 UTC (#24). The Worker ran commit `f125e2b` until 21:50:21 and `6765baa` (#71, Move a Session) after it. Neither changed sign-in or Create Venue, so their runs are counted together.
+
+**Most paths are over the 10 ms limit.** The Worker spends 6 to 15 ms on a typical request to a **Venue**, and 39 to 89 ms on the first request in a new isolate. Opening a **Board** WebSocket costs it 53 ms at the median. The `VenueObject` spends 2 to 18 ms on a **Command**, and about 73 ms on Create Venue. Every invocation still ended `ok`: Cloudflare didn't stop any of them for CPU. We can't count on that, so these are tracked in issues:
+
+- [#74](https://github.com/ahargunyllib/qulo/issues/74): the Worker's own CPU on every request.
+- [#75](https://github.com/ahargunyllib/qulo/issues/75): the first request in a new Worker isolate, the first call to a new or woken `VenueObject`, and opening a **Board** WebSocket.
+
+### Method
+
+- `wrangler tail --format json` on the production Worker. Each invocation reports `cpuTime` and `wallTime` in whole milliseconds. The Worker and the `VenueObject` are separate invocations, each with its own `cpuTime` and its own limit, so the table lists both.
+- Workers Logs keeps the same numbers. The `wrangler` login used here couldn't query them: its token has no Workers Observability scope.
+- A real Chrome, driven by `agent-browser`, sent the requests with `fetch` from the app's own page, about 0.4 s apart. Bot Fight Mode blocks plain scripted clients.
+- One test **Venue**, "CPU check hall", with one **Table type** and 30 **Tables**, owned by `cpu-check-owner@example.com`. The account signed in through real **Magic links**: we put rows with known tokens in D1's `magic_links`, then redeemed them through the API. Afterwards the **Venue** and the account were deleted through the app's own delete flows.
+- "3 Boards open" means three **Board** WebSockets were connected, so each **Command** that changes the **Board** also built it and pushed it. The `VenueObject` builds it once and sends the same text to every socket.
+- `wrangler tail` dropped about 1 event in 5 when requests came this close together. _n_ is the number of events that arrived. With _n_ near 10, the max is the p99.
+- "After idle" is one request sent after 200 seconds with no requests, long enough for Cloudflare to evict an idle `VenueObject`. It is a single sample per path.
+
+### Numbers
+
+CPU time in ms, median / max. Worker and `VenueObject` are separate invocations.
+
+| Path | n | Worker | `VenueObject` | After idle: Worker / `VenueObject` |
+| --- | --- | --- | --- | --- |
+| Send magic link | 15 | 9 / 77 | – | – |
+| Redeem magic link | 17 | 8 / 11 | – | – |
+| Read the auth session (`GET /api/auth/me`) | 20 | 4 / 9 | – | 87 / – |
+| Create Venue, 30 **Tables** | 10 / 11 | 10.5 / 14 | 73 / 78 | Each is a new `VenueObject` |
+| Delete Venue | 10 / 11 | 11.5 / 89 | 12 / 16 | – |
+| Read Board, 0 playing | 10 | 10 / 12 | 2 / 9 | 86 / 10, and 83 / 46 |
+| Read Board, 30 playing | 11 | 15 / 29 | 6 / 20 | – |
+| Open the **Board** WebSocket | 16 / 14 | 53 / 105 | 5 / 17 | 13 / 49 |
+| Start an Open session, no **Board** open | 7 | 8 / 14 | 5 / 7 | 23 / 61 |
+| Start an Open session, 3 **Boards** open | 9 | 8 / 12 | 8 / 11 | – |
+| Start a **Package session**, 3 **Boards** open | 10 | 10 / 15 | 15 / 22 | – |
+| Stop a **Session**, 3 **Boards** open | 37 | 7 / 12 | 10 / 18 | 17 / 57, no **Board** open |
+| Move a **Session**, 3 **Boards** open | 9 | 8 / 12 | 12 / 18 | – |
+| Reserve a **Table**, no **Board** open | 5 | 10 / 13 | 3 / 3 | 51 / 55 |
+| Reserve a **Table**, 3 **Boards** open | 11 | 10 / 15 | 6 / 9 | – |
+| Clear a reservation, 3 **Boards** open | 6 | 6.5 / 8 | 5 / 11 | – |
+| Save **Rate rules**, 50 **Time windows** | 6 | 11.5 / 13 | 3 / 7 | – |
+| Save **Rate rules**, 50 **Time windows** and 10 **Special dates** | 10 | 12.5 / 17 | 4 / 12 | – |
+| Add a **Special date**, 24 **Time windows** | 9 | 11 / 17 | 7 / 11 | – |
+
+**Send magic link** ran without Resend: production has no `RESEND_API_KEY`, so it did the guard, both D1 counts and the insert, then answered 503 instead of calling Resend. Calling Resend adds one `fetch`, which is mostly waiting, not CPU.
+
+**Spikes inside the runs** are new Worker isolates: 77 ms on a Send magic link and 89 ms on a Delete Venue, each with a wall time two to three times longer than its neighbours. The first requests of the test, `/api/health` and `/api/auth/me`, cost 41 and 39 ms.
+
+**Opening a Board WebSocket** cost the Worker 48 to 105 ms on 10 of 16 tries, and 7 to 19 ms on the rest. We don't know why yet. [#75](https://github.com/ahargunyllib/qulo/issues/75) has two guesses to test: each WebSocket lands on a new isolate, or the Worker stays in the socket's path.
+
+**The push.** Building the **Board** for 30 **Tables** and sending it to 3 sockets adds about 3 ms to a **Command** in the `VenueObject`: start Open session 5 ms without a **Board** open, 8 ms with 3.
+
+### Measure again
+
+1. Sign `wrangler` in to the Cloudflare account with the `workers_tail` scope: `wrangler login`, then `wrangler whoami`.
+2. Find the Worker's script name: `qulo-worker-prod-<suffix>`, on the Workers page of the dashboard.
+3. Run `wrangler tail <script> --format json > tail.jsonl`. It records the Worker and the `VenueObject`, with `cpuTime` on each line. It includes request headers and IP addresses, so keep the file out of the repository.
+4. From a signed-in browser on the app, send each request at least 10 times, about 0.4 s apart. Use a test **Venue** and `@example.com` accounts, and delete both afterwards.
+
+Workers Logs keeps the same `cpuTime` for every invocation, because `invocationLogs` is on in `worker.ts`. To query it with the API instead of tailing, use a token with Workers Observability read access.
+
+### Not measured yet
+
+- **Google sign-in callback.** Production has no `GOOGLE_CLIENT_ID`, so the callback answers that Google sign-in is unavailable.
+- **Sending the Magic link email** through Resend, for the same reason. Only the `fetch` to Resend is missing.
+- **The queue consumer and the alarm.** No outbox flush ran during the test. One alarm, a `VenueObject` with nothing to send, used 2 ms.
+- **A busier Venue.** One **Table type**, 30 **Tables**, 1 **Package**, 10 **Special dates**. A **Venue** at the setup limit of 100 **Tables** costs more on every **Board** read and push.
+- **Measuring again after the fixes**, and in CI. There is no automatic check yet.
 
 ## Later (not v1)
 
