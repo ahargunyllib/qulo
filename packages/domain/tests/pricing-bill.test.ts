@@ -579,6 +579,20 @@ describe("Package sessions", () => {
       total: 140_000,
     },
     {
+      // The Package covers nothing: its Table type played less than a minute.
+      name: "ends at a move within the first minute: all VIP minutes are overtime",
+      input: {
+        settings: settingsWith({ packageOnMove: "ends-at-move" }),
+        session: withPackage,
+        segments: [
+          play(regular, "2026-12-11 17:00", "2026-12-11 17:00"),
+          play(vip, "2026-12-11 17:00", "2026-12-11 18:30"),
+        ],
+      },
+      lines: ["package 50000", "table-time 90000"],
+      total: 140_000,
+    },
+    {
       name: "ends at the move: a move within the Table type keeps counting",
       input: {
         settings: settingsWith({ packageOnMove: "ends-at-move" }),

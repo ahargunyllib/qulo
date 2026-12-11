@@ -233,17 +233,24 @@ const playedSpans = (input: BillInput): readonly Span[] =>
     );
 
 /**
- * The spans a Package can cover, and the spans after a move to another Table
- * type when the Package ends at that move.
+ * The Table type of the Session's first Segment. A Segment shorter than a
+ * minute has no spans, so it comes from the Segments, not the spans.
  */
-const splitAtPackageEnd = (
-  spans: readonly Span[],
-  settings: PricingSettings
-) => {
-  const firstType = spans[0]?.tableTypeId;
+const firstTableType = (input: BillInput) =>
+  input.segments.toSorted(
+    (a, b) => toEpochMinute(a.startedAt) - toEpochMinute(b.startedAt)
+  )[0]?.tableTypeId;
+
+/**
+ * The spans a Package can cover, and the spans after a move to another Table
+ * type when the Package ends at that move. A move to another Table type
+ * within the first minute leaves the Package nothing to cover.
+ */
+const splitAtPackageEnd = (spans: readonly Span[], input: BillInput) => {
+  const firstType = firstTableType(input);
 
   const moved =
-    settings.packageOnMove === "ends-at-move"
+    input.settings.packageOnMove === "ends-at-move"
       ? spans.findIndex((span) => span.tableTypeId !== firstType)
       : -1;
 
@@ -256,11 +263,11 @@ const splitAtPackageEnd = (
 const packageCovers = (
   spans: readonly Span[],
   terms: PackageTerms,
-  settings: PricingSettings
+  input: BillInput
 ) =>
   Math.min(
     terms.minutes,
-    minutesOf(splitAtPackageEnd(spans, settings).withPackage)
+    minutesOf(splitAtPackageEnd(spans, input).withPackage)
   );
 
 /** The spans left after the first `minutes` of play. */
@@ -332,12 +339,9 @@ const billableSpans = (
   }
 
   const terms = input.session.package;
-  const { withPackage, afterMove } = splitAtPackageEnd(spans, input.settings);
+  const { withPackage, afterMove } = splitAtPackageEnd(spans, input);
 
-  const overtime = afterFirst(
-    withPackage,
-    packageCovers(spans, terms, input.settings)
-  );
+  const overtime = afterFirst(withPackage, packageCovers(spans, terms, input));
 
   return [
     ...(input.settings.packageOvertime === "package-rate"
@@ -417,7 +421,7 @@ const packageLines = (
           kind: "package",
           label: "Package",
           amount: input.session.package.price,
-          minutes: packageCovers(spans, input.session.package, input.settings),
+          minutes: packageCovers(spans, input.session.package, input),
           packageMinutes: input.session.package.minutes,
         },
       ]
