@@ -159,7 +159,7 @@ Schema migrations live in the code and run when a `VenueObject` starts, before i
 
 ## Sign-in and authorization
 
-- **Google**: OpenID Connect with PKCE and a signed, short-lived `state`.
+- **Google**: OpenID Connect with PKCE, a nonce, and a `state` kept in a signed cookie for 10 minutes. A Google account joins the User with the same verified email. After that, the account finds its User even if its email changes.
 - **Magic link**: a random token, stored only as a hash, single use, and expired after 15 minutes. Sent through Resend.
 - **Auth session**: a random token in an `HttpOnly`, `Secure`, `SameSite=Lax` cookie, stored as a hash in D1.
 - **Policy**: one pure function, `can(actor, action, resource)`, in `packages/domain`. Each **Venue** makes its own **Roles** from a fixed list of **Permissions**. The built-in **Owner** holds every **Permission**. Rules on top: only the **Owner** deletes the **Venue** or hands over the **Owner** **Role**, nobody grants a **Permission** they don't hold, a paid **Bill** changes only through a **Correction**, and **Demo venues** can't send email or **Invites**. See [ADR 0006](./adr/0006-custom-roles-with-a-built-in-owner.md) and [ADR 0009](./adr/0009-overrides-and-corrections.md).

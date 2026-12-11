@@ -53,7 +53,14 @@ export const AppNoDeps = Html.component({
           onInitial: () => h.p.class("loading").children("Loading…"),
           onFailure: (failure) =>
             isSignedOut(failure)
-              ? SignInPage(h, {})
+              ? SignInPage(h, {
+                  props: {
+                    signInError:
+                      route._tag === "Home"
+                        ? route.search.signInError
+                        : undefined,
+                  },
+                })
               : h.main
                   .class("sign-in")
                   .children(

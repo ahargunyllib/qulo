@@ -1,3 +1,4 @@
+import { SignInErrorCode } from "@qulo/api";
 import { EmailInput } from "@qulo/domain";
 import { Option, Predicate, Schema } from "effect";
 import { Command, Component, UiSchema } from "effect/ui";
@@ -27,6 +28,19 @@ const Message = SignInMessage;
 
 const EMAIL_ERROR_ID = "sign-in-email-error";
 
+const isSignInErrorCode = Schema.is(SignInErrorCode);
+
+const googleErrorText: Record<SignInErrorCode, string> = {
+  google_cancelled:
+    "Google sign-in was cancelled. Try again, or use your email instead.",
+  google_failed:
+    "Google sign-in didn’t work. Try again, or use your email instead.",
+  google_unavailable:
+    "Google sign-in isn’t available right now. Use your email instead.",
+  google_email_unverified:
+    "Your Google account’s email isn’t verified yet. Verify it with Google, or use your email instead.",
+};
+
 const statusText = {
   unavailable:
     "Email sign-in isn’t available right now. Try again later, or sign in with Google.",
@@ -40,6 +54,7 @@ const statusText = {
  */
 export const SignInPageNoDeps = Html.component({
   name: "SignInPage",
+  props: Schema.Struct({ signInError: Schema.optional(Schema.String) }),
   model: Schema.Struct({
     email: Schema.String,
     status: Status,
@@ -106,8 +121,20 @@ export const SignInPageNoDeps = Html.component({
                 h.p
                   .class("muted")
                   .children(
-                    "Sign in to run your billiard hall. We’ll email you a link, so there’s no password."
+                    "Sign in to run your billiard hall. There’s no password."
                   ),
+                isSignInErrorCode(h.props.signInError)
+                  ? h.p
+                      .class("alert")
+                      .attr("role", "alert")
+                      .children(googleErrorText[h.props.signInError])
+                  : null,
+                h.a
+                  .class("button button-quiet button-large")
+                  // `external`: a full page load, so the Worker can redirect to Google.
+                  .attrs({ href: "/api/auth/google", rel: "external" })
+                  .children("Continue with Google"),
+                h.p.class("divider").children("or"),
                 h.div.class("field").children(
                   h.label
                     .class("field-label")
