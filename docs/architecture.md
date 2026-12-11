@@ -189,7 +189,7 @@ A public request that costs us something goes through one guard (`apps/api/src/a
 
 Every answer is the same whether or not the email has an account.
 
-Cloudflare's docs don't say whether the Rate Limiting binding works on the Free plan (checked 11 December 2026). M1 deploys one and finds out. If it doesn't work, the per-address limit moves to a small counter in a Durable Object. If the binding fails at runtime, the guard lets the request through and logs a warning.
+The Rate Limiting binding works on the Free plan. Cloudflare's docs didn't say. On 11 December 2026 the production deploy created the binding on the Free account, and the 7th request from one browser in a minute got a 429. It let 6 through, not 5, because Cloudflare counts per location and the count is eventually consistent. That is fine for a per-address limit. If the binding fails at runtime, the guard lets the request through and logs a warning.
 
 ## Observability
 
