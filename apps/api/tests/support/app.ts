@@ -12,6 +12,7 @@ import * as Turnstile from "../../src/abuse/turnstile.ts";
 import * as Auth from "../../src/auth/auth.ts";
 import type { GoogleClient } from "../../src/auth/google-sign-in.ts";
 import * as Mailer from "../../src/mail/mailer.ts";
+import { fromSettingsOutcome } from "../../src/venue/commands.ts";
 import * as Venues from "../../src/venue/http.ts";
 import { makeDatabase } from "./sqlite-d1.ts";
 import type { VenueObjectStandIn } from "./venue-object.ts";
@@ -72,6 +73,15 @@ export const makeApp = (options: AppOptions = {}) => {
           Effect.promise(
             async () => await venueObject(command.venueId).createVenue(command)
           ),
+        getSettings: (request) =>
+          Effect.promise(
+            async () => await venueObject(request.venueId).getSettings(request)
+          ).pipe(Effect.flatMap(fromSettingsOutcome)),
+        changeSettings: (command) =>
+          Effect.promise(
+            async () =>
+              await venueObject(command.venueId).changeSettings(command)
+          ).pipe(Effect.flatMap(fromSettingsOutcome)),
       })
     ),
     Layer.provide(
@@ -107,6 +117,8 @@ export const makeApp = (options: AppOptions = {}) => {
       readonly body?: unknown;
       readonly cookie?: string;
       readonly ip?: string;
+      /** POST when there is a body, else GET. */
+      readonly method?: "GET" | "POST" | "PUT";
     } = {}
   ) => {
     const headers = new Headers({ "content-type": "application/json" });
@@ -123,9 +135,9 @@ export const makeApp = (options: AppOptions = {}) => {
 
     const request =
       init.body === undefined
-        ? new Request(url, { headers })
+        ? new Request(url, { method: init.method ?? "GET", headers })
         : new Request(url, {
-            method: "POST",
+            method: init.method ?? "POST",
             headers,
             body: JSON.stringify(init.body),
           });

@@ -1,10 +1,11 @@
 import { User } from "@qulo/domain";
-import { Schema } from "effect";
+import { Match, Schema } from "effect";
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { SignOut } from "../api/auth.ts";
 import { HomePage } from "../pages/home.ts";
+import { VenueSettingsPage } from "../pages/venue-settings.ts";
 import { VenuePage } from "../pages/venue.ts";
 import { AppRoute } from "../routes.ts";
 
@@ -15,6 +16,26 @@ export const ShellMessage = UiSchema.TaggedEnum({
 });
 
 const Message = ShellMessage;
+
+/** The page for a signed-in route. */
+const pageFor = (h: Html.H<typeof ShellMessage.Type>, route: AppRoute) =>
+  Match.value(route).pipe(
+    Match.tagsExhaustive({
+      Venue: ({ params }) =>
+        VenuePage(h, {
+          key: params.venueId,
+          props: { venueId: params.venueId },
+        }),
+      VenueSettings: ({ params }) =>
+        VenueSettingsPage(h, {
+          key: params.venueId,
+          props: { venueId: params.venueId },
+        }),
+      Home: () => HomePage(h, {}),
+      MagicLink: () => HomePage(h, {}),
+      NotFound: () => HomePage(h, {}),
+    })
+  );
 
 /** The signed-in frame: who is signed in, the way out, and the page for the route. */
 export const ShellNoDeps = Html.component({
@@ -61,14 +82,7 @@ export const ShellNoDeps = Html.component({
               "We couldn’t sign you out. Check your internet connection and try again."
             )
         : null,
-      h.main.class("shell-main").children(
-        h.props.route._tag === "Venue"
-          ? VenuePage(h, {
-              key: h.props.route.params.venueId,
-              props: { venueId: h.props.route.params.venueId },
-            })
-          : HomePage(h, {})
-      )
+      h.main.class("shell-main").children(pageFor(h, h.props.route))
     ),
 });
 

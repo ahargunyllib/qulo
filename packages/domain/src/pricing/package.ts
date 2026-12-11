@@ -1,9 +1,9 @@
 import { Option, Schema } from "effect";
 import type { DateTime } from "effect";
 
+import type { PackageOnMove } from "../venue-settings.ts";
 import { Rupiah } from "./money.ts";
 import { TableTypeId } from "./rate-rules.ts";
-import type { PackageOnMove } from "./settings.ts";
 import { fromEpochMinute, toEpochMinute } from "./time-pieces.ts";
 
 /** The terms of a Package, copied into a Package session when it starts. */

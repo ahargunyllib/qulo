@@ -8,7 +8,17 @@ import { SecureRandom } from "effect/crypto";
 import * as Str from "effect/String";
 
 import { Database } from "../database.ts";
-import { catchUpD1, CreateVenue, createVenue, VenueAlarm } from "./commands.ts";
+import {
+  catchUpD1,
+  ChangeSettings,
+  changeSettings,
+  CreateVenue,
+  createVenue,
+  ReadSettings,
+  readSettings,
+  toSettingsOutcome,
+  VenueAlarm,
+} from "./commands.ts";
 import * as D1Rows from "./d1-rows.ts";
 
 const columnNames = {
@@ -17,6 +27,8 @@ const columnNames = {
 };
 
 const decodeCreateVenue = Schema.decodeUnknownEffect(CreateVenue);
+const decodeReadSettings = Schema.decodeUnknownEffect(ReadSettings);
+const decodeChangeSettings = Schema.decodeUnknownEffect(ChangeSettings);
 const encodeVenue = Schema.encodeEffect(Venue);
 
 /**
@@ -69,6 +81,22 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
             Effect.flatMap(encodeVenue),
             Effect.provide(services),
             Effect.orDie
+          ),
+        /** Answers an encoded `SettingsOutcome`: the settings, or why `can()` refused. */
+        getSettings: (request: typeof ReadSettings.Encoded) =>
+          decodeReadSettings(request).pipe(
+            Effect.orDie,
+            Effect.flatMap(readSettings),
+            toSettingsOutcome,
+            Effect.provide(services)
+          ),
+        /** Answers an encoded `SettingsOutcome`: the saved settings, or why `can()` refused. */
+        changeSettings: (command: typeof ChangeSettings.Encoded) =>
+          decodeChangeSettings(command).pipe(
+            Effect.orDie,
+            Effect.flatMap(changeSettings),
+            toSettingsOutcome,
+            Effect.provide(services)
           ),
         alarm: () =>
           catchUpD1().pipe(

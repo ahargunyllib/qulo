@@ -1,7 +1,9 @@
 import { Schema } from "effect";
 
+import { BusinessDayCutoff } from "./business-day.ts";
 import { Timestamp, UserId } from "./user.ts";
-import { Role, VenueId, VenueName, VenueSettings } from "./venue.ts";
+import { SomeVenueSettings, VenueSettings } from "./venue-settings.ts";
+import { Role, VenueId, VenueName } from "./venue.ts";
 
 /** A UUIDv7, so Events sort by the time they were written. */
 export const EventId = Schema.String.check(Schema.isUUID(7)).pipe(
@@ -45,10 +47,27 @@ export const makeEvent = <
   });
 
 /**
- * A User created a Venue and became its Owner. The Venue starts with the
- * starter Roles and the answers from setup.
+ * A User created a Venue and became its Owner, with the setup answers of the
+ * time. Written until Create Venue asked every Venue setting. Its settings
+ * are frozen here, so later settings never change this version.
  */
-export const VenueCreated = makeEvent("VenueCreated.v1", {
+export const VenueCreatedV1 = makeEvent("VenueCreated.v1", {
+  name: VenueName,
+  ownerId: UserId,
+  settings: Schema.Struct({
+    timeZone: Schema.TimeZoneNamedFromString,
+    businessDayCutoff: BusinessDayCutoff,
+  }),
+  roles: Schema.Array(Role),
+});
+
+export type VenueCreatedV1 = typeof VenueCreatedV1.Type;
+
+/**
+ * A User created a Venue and became its Owner. The Venue starts with the
+ * starter Roles and the answer to every Venue setting from setup.
+ */
+export const VenueCreated = makeEvent("VenueCreated.v2", {
   name: VenueName,
   ownerId: UserId,
   settings: VenueSettings,
@@ -57,7 +76,24 @@ export const VenueCreated = makeEvent("VenueCreated.v1", {
 
 export type VenueCreated = typeof VenueCreated.Type;
 
+/**
+ * A Member changed Venue settings. `changed` holds the new value of each
+ * setting that changed, and `previous` its value before. Settings that didn't
+ * change are in neither. It prices Bills from then on and never reprices a
+ * paid Bill (ADR 0008).
+ */
+export const VenueSettingsChanged = makeEvent("VenueSettingsChanged.v1", {
+  changed: SomeVenueSettings,
+  previous: SomeVenueSettings,
+});
+
+export type VenueSettingsChanged = typeof VenueSettingsChanged.Type;
+
 /** Every Event a Venue writes. */
-export const VenueEvent = Schema.Union([VenueCreated]);
+export const VenueEvent = Schema.Union([
+  VenueCreatedV1,
+  VenueCreated,
+  VenueSettingsChanged,
+]);
 
 export type VenueEvent = typeof VenueEvent.Type;

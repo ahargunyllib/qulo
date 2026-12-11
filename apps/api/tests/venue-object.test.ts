@@ -1,5 +1,8 @@
-import type { DatabaseSync } from "node:sqlite";
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 
+import type { VenueSettings } from "@qulo/domain";
 import {
   CorrelationId,
   ownerRoleId,
@@ -8,11 +11,17 @@ import {
   UserId,
   VenueId,
   VenueName,
+  VenueSettings as VenueSettingsSchema,
 } from "@qulo/domain";
-import { DateTime } from "effect";
+import { DateTime, Option, Schema } from "effect";
 import { describe, expect, it } from "vite-plus/test";
 
-import { CreateVenue } from "../src/venue/commands.ts";
+import {
+  ChangeSettings,
+  CreateVenue,
+  ReadSettings,
+} from "../src/venue/commands.ts";
+import { seedMember } from "./support/members.ts";
 import { makeDatabase } from "./support/sqlite-d1.ts";
 import { makeVenueObject } from "./support/venue-object.ts";
 
@@ -39,6 +48,14 @@ const setUp = () => {
 
   return { d1, venue: makeVenueObject(d1) };
 };
+
+const encodeSettings = Schema.encodeSync(VenueSettingsSchema);
+
+/** Settings as the `settings` table holds them, one row each, by key. */
+const settingRows = (settings: VenueSettings) =>
+  Object.entries(encodeSettings(settings))
+    .map(([key, value]) => ({ key, value: JSON.stringify(value) }))
+    .toSorted((a, b) => a.key.localeCompare(b.key));
 
 /** Rows as plain objects: node:sqlite gives objects with no prototype. */
 const rows = (db: DatabaseSync, sql: string) =>
@@ -72,10 +89,7 @@ describe("Create Venue", () => {
     ]);
     expect(
       rows(venue.sqlite, "SELECT key, value FROM settings ORDER BY key")
-    ).toStrictEqual([
-      { key: "businessDayCutoff", value: "360" },
-      { key: "timeZone", value: '"Asia/Jakarta"' },
-    ]);
+    ).toStrictEqual(settingRows(suggestedVenueSettings));
     expect(
       rows(venue.sqlite, "SELECT user_id, role_id FROM members")
     ).toStrictEqual([{ user_id: "user-ana", role_id: ownerRoleId }]);
@@ -89,7 +103,7 @@ describe("Create Venue", () => {
     );
   });
 
-  it("writes VenueCreated.v1 with the full envelope, unsent", async () => {
+  it("writes VenueCreated.v2 with the full envelope, unsent", async () => {
     const { venue } = setUp();
     const before = DateTime.nowUnsafe();
     await venue.createVenue(command);
@@ -97,7 +111,7 @@ describe("Create Venue", () => {
     const [event] = rows(venue.sqlite, "SELECT * FROM events");
 
     expect(event).toMatchObject({
-      type: "VenueCreated.v1",
+      type: "VenueCreated.v2",
       venue_id: "venue-1",
       actor_id: "user-ana",
       correlation_id: "correlation-1",
@@ -113,7 +127,7 @@ describe("Create Venue", () => {
     expect(JSON.parse(String(event?.payload))).toMatchObject({
       name: "Rack & Roll",
       ownerId: "user-ana",
-      settings: { timeZone: "Asia/Jakarta", businessDayCutoff: 360 },
+      settings: encodeSettings(suggestedVenueSettings),
       roles: [{ name: "Admin" }, { name: "Cashier" }],
     });
   });
@@ -223,5 +237,260 @@ describe("Create Venue", () => {
 
     expect(d1Rows(d1).venues).toStrictEqual([]);
     expect(venue.alarms).toStrictEqual([]);
+  });
+});
+
+const budi = UserId.make("user-budi");
+
+/** A Venue created by Ana, with Budi as a Member of the named Role. */
+const withMember = async (roleName: string) => {
+  const { d1, venue } = setUp();
+  d1.sqlite
+    .prepare(
+      "INSERT INTO users (id, email, created_at) VALUES (?, ?, '2026-12-11T00:00:00Z')"
+    )
+    .run(budi, "budi@example.com");
+  await venue.createVenue(command);
+  seedMember({
+    venueObject: venue.sqlite,
+    d1: d1.sqlite,
+    venueId,
+    userId: budi,
+    roleName,
+  });
+
+  return { d1, venue };
+};
+
+const withTax: VenueSettings = {
+  ...suggestedVenueSettings,
+  tax: 1100,
+  pricesIncludeTax: true,
+  receiptFooter: Option.some("Thank you!"),
+};
+
+const change = (actorId: UserId, settings: VenueSettings = withTax) =>
+  new ChangeSettings({
+    venueId,
+    actorId,
+    correlationId: CorrelationId.make("correlation-2"),
+    settings,
+  });
+
+const refusedForSettings = {
+  _tag: "CommandRefused",
+  reason: "missing-permission",
+  permission: "manage-settings",
+};
+
+describe("Change Venue settings", () => {
+  it("writes the changed settings and VenueSettingsChanged.v1 together", async () => {
+    const { venue } = setUp();
+    await venue.createVenue(command);
+
+    const outcome = await venue.changeSettings(change(ana));
+
+    expect(outcome).toStrictEqual({
+      _tag: "Settings",
+      settings: encodeSettings(withTax),
+    });
+    expect(
+      rows(venue.sqlite, "SELECT key, value FROM settings ORDER BY key")
+    ).toStrictEqual(settingRows(withTax));
+
+    const changed = rows(
+      venue.sqlite,
+      "SELECT * FROM events WHERE type = 'VenueSettingsChanged.v1'"
+    );
+
+    expect(changed).toHaveLength(1);
+    expect(changed[0]).toMatchObject({
+      venue_id: "venue-1",
+      actor_id: "user-ana",
+      correlation_id: "correlation-2",
+      sent_at: null,
+    });
+    expect(JSON.parse(String(changed[0]?.payload))).toStrictEqual({
+      changed: {
+        tax: 1100,
+        pricesIncludeTax: true,
+        receiptFooter: "Thank you!",
+      },
+      previous: { tax: 0, pricesIncludeTax: false, receiptFooter: null },
+    });
+  });
+
+  it("leaves no D1 rows behind, because settings have none", async () => {
+    const { venue } = setUp();
+    await venue.createVenue(command);
+
+    await venue.changeSettings(change(ana));
+
+    expect(rows(venue.sqlite, "SELECT * FROM d1_behind")).toStrictEqual([]);
+  });
+
+  it("writes nothing when any part of the transaction fails", async () => {
+    const { venue } = setUp();
+    await venue.createVenue(command);
+    venue.sqlite.exec(`
+      CREATE TRIGGER refuse_events BEFORE INSERT ON events
+      BEGIN SELECT RAISE(ABORT, 'refused'); END`);
+
+    await expect(venue.changeSettings(change(ana))).rejects.toThrow(
+      "Failed to execute statement"
+    );
+
+    expect(
+      rows(venue.sqlite, "SELECT key, value FROM settings ORDER BY key")
+    ).toStrictEqual(settingRows(suggestedVenueSettings));
+    expect(rows(venue.sqlite, "SELECT type FROM events")).toStrictEqual([
+      { type: "VenueCreated.v2" },
+    ]);
+  });
+
+  it("writes no Event when nothing changed", async () => {
+    const { venue } = setUp();
+    await venue.createVenue(command);
+
+    const outcome = await venue.changeSettings(
+      change(ana, suggestedVenueSettings)
+    );
+
+    expect(outcome).toMatchObject({ _tag: "Settings" });
+    expect(rows(venue.sqlite, "SELECT type FROM events")).toStrictEqual([
+      { type: "VenueCreated.v2" },
+    ]);
+  });
+
+  it("lets an Admin change them", async () => {
+    const { venue } = await withMember("Admin");
+
+    const outcome = await venue.changeSettings(change(budi));
+
+    expect(outcome).toMatchObject({ _tag: "Settings" });
+    expect(
+      rows(
+        venue.sqlite,
+        "SELECT actor_id FROM events WHERE type = 'VenueSettingsChanged.v1'"
+      )
+    ).toStrictEqual([{ actor_id: "user-budi" }]);
+  });
+
+  it("refuses a Cashier through can(), and writes nothing", async () => {
+    const { venue } = await withMember("Cashier");
+
+    const outcome = await venue.changeSettings(change(budi));
+
+    expect(outcome).toStrictEqual(refusedForSettings);
+    expect(
+      rows(venue.sqlite, "SELECT key, value FROM settings ORDER BY key")
+    ).toStrictEqual(settingRows(suggestedVenueSettings));
+    expect(rows(venue.sqlite, "SELECT type FROM events")).toHaveLength(1);
+  });
+
+  it("refuses a User who isn't a Member of the Venue", async () => {
+    const { venue } = setUp();
+    await venue.createVenue(command);
+
+    const outcome = await venue.changeSettings(change(budi));
+
+    expect(outcome).toStrictEqual(refusedForSettings);
+  });
+
+  it("reads the actor's Permissions from its own Roles, not from D1", async () => {
+    const { venue } = await withMember("Cashier");
+    // The Venue gives its Cashier Role the Permission. D1 still has the old copy.
+    venue.sqlite.exec(`
+      UPDATE roles SET permissions = json_insert(permissions, '$[#]', 'manage-settings')
+      WHERE name = 'Cashier'`);
+
+    const outcome = await venue.changeSettings(change(budi));
+
+    expect(outcome).toMatchObject({ _tag: "Settings" });
+  });
+
+  it("refuses a Member whose Role is gone", async () => {
+    const { venue } = await withMember("Admin");
+    venue.sqlite.exec("DELETE FROM roles WHERE name = 'Admin'");
+
+    const outcome = await venue.changeSettings(change(budi));
+
+    expect(outcome).toStrictEqual(refusedForSettings);
+  });
+});
+
+const read = (actorId: UserId) => new ReadSettings({ venueId, actorId });
+
+describe("Read Venue settings", () => {
+  it("gives the Owner every setting", async () => {
+    const { venue } = setUp();
+    await venue.createVenue(command);
+
+    await expect(venue.getSettings(read(ana))).resolves.toStrictEqual({
+      _tag: "Settings",
+      settings: encodeSettings(suggestedVenueSettings),
+    });
+  });
+
+  it("gives an Admin every setting", async () => {
+    const { venue } = await withMember("Admin");
+
+    await expect(venue.getSettings(read(budi))).resolves.toMatchObject({
+      _tag: "Settings",
+    });
+  });
+
+  it("refuses a Cashier", async () => {
+    const { venue } = await withMember("Cashier");
+
+    await expect(venue.getSettings(read(budi))).resolves.toStrictEqual(
+      refusedForSettings
+    );
+  });
+});
+
+describe("the migration to every Venue setting", () => {
+  const migrations = path.join(import.meta.dirname, "../venue-migrations");
+  const files = readdirSync(migrations).toSorted();
+
+  const apply = (db: DatabaseSync, file: string) => {
+    db.exec(readFileSync(path.join(migrations, file), "utf-8"));
+  };
+
+  it("gives a Venue created before it the suggested answer of every new setting", () => {
+    const db = new DatabaseSync(":memory:");
+    const [first = "", ...rest] = files;
+    apply(db, first);
+    db.exec(`
+      INSERT INTO venue (id, name, owner_id, created_at)
+        VALUES ('venue-1', 'Rack & Roll', 'user-ana', '2026-12-11T00:00:00Z');
+      INSERT INTO settings (key, value) VALUES
+        ('timeZone', '"Asia/Makassar"'), ('businessDayCutoff', '300');`);
+
+    for (const file of rest) {
+      apply(db, file);
+    }
+
+    expect(
+      rows(db, "SELECT key, value FROM settings ORDER BY key")
+    ).toStrictEqual(
+      settingRows({
+        ...suggestedVenueSettings,
+        timeZone: DateTime.zoneMakeNamedUnsafe("Asia/Makassar"),
+        businessDayCutoff: Schema.decodeSync(
+          VenueSettingsSchema.fields.businessDayCutoff
+        )(300),
+      })
+    );
+  });
+
+  it("gives an object with no Venue yet no settings", () => {
+    const db = new DatabaseSync(":memory:");
+
+    for (const file of files) {
+      apply(db, file);
+    }
+
+    expect(rows(db, "SELECT * FROM settings")).toStrictEqual([]);
   });
 });

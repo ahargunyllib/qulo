@@ -3,7 +3,11 @@ import { Effect, Layer, ManagedRuntime } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { afterEach } from "vite-plus/test";
 
-import type { CreateVenue } from "../../src/venue/commands.ts";
+import type {
+  ChangeSettings,
+  CreateVenue,
+  ReadSettings,
+} from "../../src/venue/commands.ts";
 import * as Commands from "../../src/venue/commands.ts";
 import * as D1Rows from "../../src/venue/d1-rows.ts";
 import type { makeDatabase } from "./sqlite-d1.ts";
@@ -49,6 +53,16 @@ export const makeVenueObject = (d1: ReturnType<typeof makeDatabase>) => {
     alarms,
     createVenue: async (command: CreateVenue) =>
       await runtime.runPromise(Commands.createVenue(command)),
+    /** The encoded outcome, as the real object answers over RPC. */
+    getSettings: async (request: ReadSettings) =>
+      await runtime.runPromise(
+        Commands.toSettingsOutcome(Commands.readSettings(request))
+      ),
+    /** The encoded outcome, as the real object answers over RPC. */
+    changeSettings: async (command: ChangeSettings) =>
+      await runtime.runPromise(
+        Commands.toSettingsOutcome(Commands.changeSettings(command))
+      ),
     /** What the real object's alarm runs. */
     alarm: async () => {
       await runtime.runPromise(Commands.catchUpD1());

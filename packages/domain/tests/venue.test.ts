@@ -13,13 +13,11 @@ import {
   VenueId,
   VenueName,
   VenueNameInput,
-  VenueSettings,
   starterRoles,
   suggestedVenueSettings,
 } from "../src/index.ts";
 
 const decodeName = Schema.decodeUnknownOption(VenueNameInput);
-const decodeSettings = Schema.decodeUnknownOption(VenueSettings);
 
 describe(VenueNameInput, () => {
   it("trims the name as typed", () => {
@@ -33,39 +31,7 @@ describe(VenueNameInput, () => {
   });
 });
 
-describe(VenueSettings, () => {
-  it("suggests Asia/Jakarta and a 06:00 Business day cutoff", () => {
-    expect(
-      Schema.encodeSync(VenueSettings)(suggestedVenueSettings)
-    ).toStrictEqual({
-      timeZone: "Asia/Jakarta",
-      businessDayCutoff: 360,
-    });
-  });
-
-  it("accepts any IANA time zone and any minute of the day", () => {
-    expect(
-      Option.isSome(
-        decodeSettings({ timeZone: "Asia/Makassar", businessDayCutoff: 0 })
-      )
-    ).toBeTruthy();
-    expect(
-      Option.isSome(
-        decodeSettings({ timeZone: "Asia/Jayapura", businessDayCutoff: 1439 })
-      )
-    ).toBeTruthy();
-  });
-
-  it.each([
-    { timeZone: "Mars/Olympus", businessDayCutoff: 360 },
-    { timeZone: "Asia/Jakarta", businessDayCutoff: 1440 },
-    { timeZone: "Asia/Jakarta", businessDayCutoff: 6.5 },
-  ])("refuses $timeZone with cutoff $businessDayCutoff", (settings) => {
-    expect(Option.isNone(decodeSettings(settings))).toBeTruthy();
-  });
-});
-
-describe("VenueCreated.v1", () => {
+describe("VenueCreated.v2", () => {
   const event: VenueCreated = VenueCreated.make({
     id: EventId.make("01960000-0000-7000-8000-000000000001"),
     venueId: VenueId.make("venue-1"),
@@ -89,14 +55,19 @@ describe("VenueCreated.v1", () => {
 
   it("carries the envelope and a versioned type", () => {
     expect(Schema.encodeSync(VenueEvent)(event)).toMatchObject({
-      type: "VenueCreated.v1",
+      type: "VenueCreated.v2",
       id: "01960000-0000-7000-8000-000000000001",
       venueId: "venue-1",
       actorId: "user-1",
       correlationId: "correlation-1",
       occurredAt: "2026-12-11T13:00:00.000Z",
       payload: {
-        settings: { timeZone: "Asia/Jakarta", businessDayCutoff: 360 },
+        settings: {
+          timeZone: "Asia/Jakarta",
+          businessDayCutoff: 360,
+          paymentMethods: ["Cash", "QRIS", "E-wallet"],
+          receiptName: null,
+        },
       },
     });
   });
@@ -117,6 +88,75 @@ describe("VenueCreated.v1", () => {
         Schema.decodeOption(VenueEvent)({
           ...encoded,
           id: "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+        })
+      )
+    ).toBeTruthy();
+  });
+});
+
+describe("VenueCreated.v1", () => {
+  const written = {
+    type: "VenueCreated.v1",
+    id: "01960000-0000-7000-8000-000000000001",
+    venueId: "venue-1",
+    actorId: "user-1",
+    correlationId: "correlation-1",
+    occurredAt: "2026-12-11T13:00:00.000Z",
+    payload: {
+      name: "Rack & Roll",
+      ownerId: "user-1",
+      settings: { timeZone: "Asia/Jakarta", businessDayCutoff: 360 },
+      roles: [
+        { id: "role-1", name: "Admin", permissions: ["manage-settings"] },
+      ],
+    },
+  };
+
+  it("still decodes as it was written, with only the settings of the time", () => {
+    expect(
+      Schema.encodeSync(VenueEvent)(
+        Schema.decodeUnknownSync(VenueEvent)(written)
+      )
+    ).toStrictEqual(written);
+  });
+});
+
+describe("VenueSettingsChanged.v1", () => {
+  it("carries only the settings that changed, new and previous", () => {
+    const written = {
+      type: "VenueSettingsChanged.v1",
+      id: "01960000-0000-7000-8000-000000000002",
+      venueId: "venue-1",
+      actorId: "user-1",
+      correlationId: "correlation-2",
+      occurredAt: "2026-12-11T14:00:00.000Z",
+      payload: {
+        changed: { tax: 1100, receiptFooter: "Thank you!" },
+        previous: { tax: 0, receiptFooter: null },
+      },
+    };
+
+    expect(
+      Schema.encodeSync(VenueEvent)(
+        Schema.decodeUnknownSync(VenueEvent)(written)
+      )
+    ).toStrictEqual(written);
+  });
+
+  it("refuses a changed value that isn't a valid answer", () => {
+    expect(
+      Option.isNone(
+        Schema.decodeUnknownOption(VenueEvent)({
+          type: "VenueSettingsChanged.v1",
+          id: "01960000-0000-7000-8000-000000000002",
+          venueId: "venue-1",
+          actorId: "user-1",
+          correlationId: "correlation-2",
+          occurredAt: "2026-12-11T14:00:00.000Z",
+          payload: {
+            changed: { roundingStep: 0 },
+            previous: { roundingStep: 15 },
+          },
         })
       )
     ).toBeTruthy();

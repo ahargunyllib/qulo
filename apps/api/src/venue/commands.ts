@@ -1,9 +1,11 @@
-import type { Decision } from "@qulo/domain";
+import type { Decision, VenueFacts } from "@qulo/domain";
 import {
   can,
+  changedSettings,
   CorrelationId,
   EventId,
   ownerRoleId,
+  Permission,
   Role,
   RoleId,
   RoleName,
@@ -15,12 +17,22 @@ import {
   VenueId,
   VenueName,
   VenueSettings,
+  VenueSettingsChanged,
 } from "@qulo/domain";
-import { Context, DateTime, Duration, Effect, Schema } from "effect";
+import {
+  Context,
+  DateTime,
+  Duration,
+  Effect,
+  Option,
+  Schema,
+  Struct,
+} from "effect";
 import { SecureRandom } from "effect/crypto";
 import { SqlClient, SqlSchema } from "effect/sql";
 
-import { D1Rows } from "./d1-rows.ts";
+import { actorOf } from "./actors.ts";
+import { D1Rows, hasD1Rows } from "./d1-rows.ts";
 
 /** Create Venue: the signed-in User creates a Venue and becomes its Owner. */
 export class CreateVenue extends Schema.Class<CreateVenue>("CreateVenue")({
@@ -33,10 +45,33 @@ export class CreateVenue extends Schema.Class<CreateVenue>("CreateVenue")({
   settings: VenueSettings,
 }) {}
 
-/** `can()` said no. */
+/** Read the Venue settings, for an actor who can change them. */
+export class ReadSettings extends Schema.Class<ReadSettings>("ReadSettings")({
+  venueId: VenueId,
+  actorId: UserId,
+}) {}
+
+/**
+ * Change Venue settings: the actor sends every setting, and the ones that
+ * differ are saved. The change prices Bills from then on and never reprices a
+ * paid Bill (ADR 0008).
+ */
+export class ChangeSettings extends Schema.Class<ChangeSettings>(
+  "ChangeSettings"
+)({
+  venueId: VenueId,
+  actorId: UserId,
+  correlationId: CorrelationId,
+  settings: VenueSettings,
+}) {}
+
+/** `can()` said no: the Denial's reason, and the Permission it needed, if any. */
 export class CommandRefused extends Schema.TaggedError<CommandRefused>()(
   "CommandRefused",
-  { reason: Schema.String }
+  {
+    reason: Schema.String,
+    permission: Schema.OptionFromNullOr(Permission),
+  }
 ) {}
 
 /** Wakes the VenueObject later, to finish work such as D1 rows that fell behind. */
@@ -64,7 +99,18 @@ const iso = (instant: DateTime.Utc) => DateTime.formatIso(instant);
 const refuseUnless = (decision: Decision) =>
   decision.allowed
     ? Effect.void
-    : Effect.fail(new CommandRefused({ reason: decision.reason }));
+    : Effect.fail(
+        new CommandRefused({
+          reason: decision.reason,
+          permission:
+            decision.reason === "missing-permission"
+              ? Option.some(decision.permission)
+              : Option.none(),
+        })
+      );
+
+/** Demo venues come in M5. Until then, every Venue is real. */
+const venueFacts: VenueFacts = { demo: false };
 
 const encodeEvent = Schema.encodeSync(VenueEvent);
 
@@ -84,8 +130,53 @@ const appendEvents = Effect.fn("VenueObject.appendEvents")(function* (
       ...envelope,
       payload: JSON.stringify(payload),
     })}`;
-    yield* sql`INSERT INTO d1_behind ${sql.insert({ eventId: envelope.id })}`;
+
+    if (hasD1Rows(event)) {
+      yield* sql`INSERT INTO d1_behind ${sql.insert({ eventId: envelope.id })}`;
+    }
   }
+});
+
+const encodeSettings = Schema.encodeSync(VenueSettings);
+
+/**
+ * Saves settings, one row each with a JSON value. Call it inside the
+ * Command's transaction.
+ */
+const saveSettings = Effect.fn("VenueObject.saveSettings")(function* (
+  encoded: Partial<typeof VenueSettings.Encoded>
+) {
+  const sql = yield* SqlClient.SqlClient;
+
+  for (const [key, value] of Object.entries(encoded)) {
+    yield* sql`INSERT INTO settings ${sql.insert({
+      key,
+      value: JSON.stringify(value),
+    })} ON CONFLICT (key) DO UPDATE SET value = excluded.value`;
+  }
+});
+
+const SettingRow = Schema.Struct({
+  key: Schema.String,
+  value: Schema.fromJsonString(Schema.Unknown),
+});
+
+const decodeSettings = Schema.decodeUnknownEffect(VenueSettings);
+
+/** The Venue's settings, as its `settings` rows hold them. */
+const loadSettings = Effect.fn("VenueObject.loadSettings")(function* () {
+  const sql = yield* SqlClient.SqlClient;
+
+  const rows = yield* SqlSchema.findAll({
+    Request: Schema.Void,
+    Result: SettingRow,
+    execute: () => sql`SELECT key, value FROM settings`,
+  })(undefined);
+
+  // Every row is written from a decoded VenueSettings, so a failure is a bug.
+  return yield* decodeSettings(
+    Object.fromEntries(rows.map((row) => [row.key, row.value]))
+  ).pipe(Effect.orDie);
 });
 
 const EventRow = Schema.Struct({
@@ -154,7 +245,7 @@ export const catchUpD1 = Effect.fn("VenueObject.catchUpD1")(function* () {
 
 /**
  * Create Venue. Writes the Venue, its settings, the starter Roles, the Owner
- * and `VenueCreated.v1` in one transaction, then the D1 rows.
+ * and `VenueCreated.v2` in one transaction, then the D1 rows.
  */
 export const createVenue = Effect.fn("VenueObject.createVenue")(function* (
   command: CreateVenue
@@ -222,8 +313,6 @@ export const createVenue = Effect.fn("VenueObject.createVenue")(function* (
   // the alarm still comes. If the transaction fails, it finds nothing to do.
   yield* alarm.wakeAt(DateTime.addDuration(now, firstCheck));
 
-  const settings = Schema.encodeSync(VenueSettings)(command.settings);
-
   yield* sql.withTransaction(
     Effect.gen(function* () {
       yield* sql`INSERT INTO venue ${sql.insert({
@@ -233,12 +322,7 @@ export const createVenue = Effect.fn("VenueObject.createVenue")(function* (
         createdAt: iso(now),
       })}`;
 
-      for (const [key, value] of Object.entries(settings)) {
-        yield* sql`INSERT INTO settings ${sql.insert({
-          key,
-          value: JSON.stringify(value),
-        })}`;
-      }
+      yield* saveSettings(encodeSettings(command.settings));
 
       for (const role of roles) {
         yield* sql`INSERT INTO roles ${sql.insert({
@@ -263,3 +347,116 @@ export const createVenue = Effect.fn("VenueObject.createVenue")(function* (
 
   return new Venue({ id: command.venueId, name: command.name, createdAt: now });
 }, Effect.scoped);
+
+/** The Venue settings, for an actor who can change them. */
+export const readSettings = Effect.fn("VenueObject.readSettings")(function* (
+  request: ReadSettings
+) {
+  yield* Effect.annotateLogsScoped({
+    venue_id: request.venueId,
+    actor_id: request.actorId,
+  });
+
+  const actor = yield* actorOf(request.actorId);
+
+  yield* refuseUnless(can(actor, { _tag: "EditSettings" }, venueFacts));
+
+  return yield* loadSettings();
+}, Effect.scoped);
+
+/**
+ * Change Venue settings. Writes the settings that changed and
+ * `VenueSettingsChanged.v1` in one transaction. A change to nothing writes
+ * nothing. The Event has no D1 rows.
+ */
+export const changeSettings = Effect.fn("VenueObject.changeSettings")(
+  function* (command: ChangeSettings) {
+    const sql = yield* SqlClient.SqlClient;
+    const random = yield* SecureRandom.SecureRandom;
+
+    yield* Effect.annotateLogsScoped({
+      venue_id: command.venueId,
+      actor_id: command.actorId,
+      correlation_id: command.correlationId,
+      command: "ChangeSettings",
+    });
+
+    const actor = yield* actorOf(command.actorId);
+
+    yield* refuseUnless(can(actor, { _tag: "EditSettings" }, venueFacts));
+
+    const current = yield* loadSettings();
+    const change = changedSettings(current, command.settings);
+
+    if (change.keys.length === 0) {
+      yield* Effect.logInfo("Venue settings unchanged");
+
+      return current;
+    }
+
+    const event = VenueSettingsChanged.make({
+      id: EventId.make(yield* random.uuidV7()),
+      venueId: command.venueId,
+      actorId: command.actorId,
+      correlationId: command.correlationId,
+      occurredAt: yield* DateTime.now,
+      payload: { changed: change.changed, previous: change.previous },
+    });
+
+    yield* Effect.annotateLogsScoped({
+      event_id: event.id,
+      settings_changed: change.keys.join(","),
+    });
+
+    yield* sql.withTransaction(
+      Effect.gen(function* () {
+        yield* saveSettings(
+          Struct.pick(encodeSettings(command.settings), change.keys)
+        );
+        yield* appendEvents([event]);
+      })
+    );
+
+    yield* Effect.logInfo("Venue settings changed");
+
+    return command.settings;
+  },
+  Effect.scoped
+);
+
+/**
+ * What a settings call answers across the VenueObject's RPC boundary: the
+ * settings, or why `can()` refused. Plain data, so it survives the trip.
+ */
+export const SettingsOutcome = Schema.Union([
+  Schema.TaggedStruct("Settings", { settings: VenueSettings }),
+  CommandRefused,
+]);
+
+/**
+ * Inside the VenueObject: turns a settings call into its encoded outcome. Any
+ * failure besides a refusal is a bug or an outage, so it dies.
+ */
+export const toSettingsOutcome = <E, R>(
+  effect: Effect.Effect<VenueSettings, CommandRefused | E, R>
+) =>
+  effect.pipe(
+    Effect.map((settings) => ({ _tag: "Settings" as const, settings })),
+    Effect.catchIf(
+      (failure): failure is CommandRefused => failure instanceof CommandRefused,
+      Effect.succeed
+    ),
+    Effect.flatMap(Schema.encodeEffect(SettingsOutcome)),
+    Effect.orDie
+  );
+
+/** In the Worker: turns an encoded outcome back into the settings or the refusal. */
+export const fromSettingsOutcome = (outcome: typeof SettingsOutcome.Encoded) =>
+  Schema.decodeEffect(SettingsOutcome)(outcome).pipe(
+    Effect.orDie,
+    Effect.flatMap((decoded) =>
+      decoded._tag === "Settings"
+        ? Effect.succeed(decoded.settings)
+        : Effect.fail(decoded)
+    )
+  );
