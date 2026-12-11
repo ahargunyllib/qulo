@@ -573,3 +573,9 @@ select.input {
   border-style: dashed;
   color: var(--text-muted);
 }
+
+/* Members: each Member's card reuses the Role card layout. */
+
+.member-email {
+  overflow-wrap: anywhere;
+}

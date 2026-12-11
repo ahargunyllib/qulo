@@ -19,6 +19,14 @@ import type {
 } from "../../src/venue/invite-commands.ts";
 import * as Invites from "../../src/venue/invite-commands.ts";
 import type {
+  ChangeMemberRole,
+  HandOverOwner,
+  LeaveVenue,
+  ListMembers,
+  RemoveMember,
+} from "../../src/venue/member-commands.ts";
+import * as Members from "../../src/venue/member-commands.ts";
+import type {
   DeleteRole,
   ListRoles,
   SaveRole,
@@ -108,6 +116,27 @@ export const makeVenueObject = (d1: ReturnType<typeof makeDatabase>) => {
     deleteRole: async (command: DeleteRole) =>
       await runtime.runPromise(
         Roles.DeletedRoleOutcome.to(Roles.deleteRole(command))
+      ),
+    /** Each Member call answers its encoded outcome, as the real object does. */
+    listMembers: async (request: ListMembers) =>
+      await runtime.runPromise(
+        Members.MembersOutcome.to(Members.listMembers(request))
+      ),
+    changeMemberRole: async (command: ChangeMemberRole) =>
+      await runtime.runPromise(
+        Members.MemberOutcome.to(Members.changeMemberRole(command))
+      ),
+    removeMember: async (command: RemoveMember) =>
+      await runtime.runPromise(
+        Members.MemberOutcome.to(Members.removeMember(command))
+      ),
+    leaveVenue: async (command: LeaveVenue) =>
+      await runtime.runPromise(
+        Members.MemberOutcome.to(Members.leaveVenue(command))
+      ),
+    handOverOwner: async (command: HandOverOwner) =>
+      await runtime.runPromise(
+        Members.MemberOutcome.to(Members.handOverOwner(command))
       ),
     /** What the real object's alarm runs. */
     alarm: async () => {

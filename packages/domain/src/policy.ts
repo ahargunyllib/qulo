@@ -43,7 +43,14 @@ interface Actions {
   /** `ownsAVenue`: the User already owns a Venue. One account has one Venue. */
   readonly CreateVenue: { readonly ownsAVenue: boolean };
   readonly DeleteVenue: object;
-  readonly HandOverOwner: { readonly to: TargetMember };
+  /**
+   * `toOwnsAVenue`: the Member who would take the Owner Role already owns
+   * another Venue. One account owns one Venue, as for CreateVenue.
+   */
+  readonly HandOverOwner: {
+    readonly to: TargetMember;
+    readonly toOwnsAVenue: boolean;
+  };
   readonly EditSettings: object;
   /**
    * Make or edit a Role. `isOwnRole`: the actor holds the Role being edited,
@@ -71,6 +78,11 @@ interface Actions {
     readonly role: TargetRole;
   };
   readonly RemoveMember: { readonly member: TargetMember };
+  /**
+   * A Member leaves the Venue on their own. It is their own choice, so it
+   * needs no Permission. The Owner hands over the Owner Role first.
+   */
+  readonly LeaveVenue: object;
   readonly ManageTables: object;
   readonly ManageRates: object;
   readonly ManageMenu: object;
@@ -119,6 +131,7 @@ export type Action = { readonly [Tag in ActionTag]: ActionOf<Tag> }[ActionTag];
  * - `owns-a-venue`: the User already owns a Venue, and an account has one.
  * - `wrong-email`: the Invite is for another email than the User's.
  * - `already-member`: the User is already a Member of the Venue.
+ * - `not-a-member`: the User isn't a Member of the Venue, so they can't leave it.
  */
 export type Denial =
   | { readonly reason: "missing-permission"; readonly permission: Permission }
@@ -136,7 +149,8 @@ export type Denial =
         | "already-owner"
         | "owns-a-venue"
         | "wrong-email"
-        | "already-member";
+        | "already-member"
+        | "not-a-member";
     };
 
 export type Decision =
@@ -187,6 +201,7 @@ const rules: Rules = {
   HandOverOwner: (actor, action) => [
     ownerOnly(actor),
     when(action.to.isSelf || action.to.isOwner, { reason: "already-owner" }),
+    when(action.toOwnsAVenue, { reason: "owns-a-venue" }),
   ],
   EditSettings: (actor) => [needs(actor, "manage-settings")],
   SaveRole: (actor, action) => [
@@ -220,6 +235,11 @@ const rules: Rules = {
   RemoveMember: (actor, action) => [
     needs(actor, "manage-members"),
     when(action.member.isOwner, { reason: "owner-is-fixed" }),
+  ],
+  // The Owner can't leave: a Venue always has exactly one Owner.
+  LeaveVenue: (actor) => [
+    when(actor.role === "owner", { reason: "owner-is-fixed" }),
+    when(actor.role === "user", { reason: "not-a-member" }),
   ],
   ManageTables: (actor) => [needs(actor, "manage-tables")],
   ManageRates: (actor) => [needs(actor, "manage-rates")],

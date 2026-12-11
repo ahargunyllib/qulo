@@ -33,6 +33,7 @@ Defaults fit Indonesian venues: prices in rupiah, the Asia/Jakarta time zone, an
 - Answer setup: each business rule is a **Venue setting**, explained in plain words with the usual answer already selected. Every answer can change later. See [Venue settings](#venue-settings).
 - Make **Roles** from a list of **Permissions**. Every **Venue** starts with an Admin and a Cashier **Role**, which it can edit or delete.
 - Invite staff by email with a **Role**. They accept by signing in.
+- See every **Member** with their **Role**, change a **Member**'s **Role**, or remove a **Member**. The **Owner** can't be removed or given another **Role**.
 - Set up **Table types**, **Tables**, **Rate rules**, **Special dates** and **Packages**.
 - Set up **Menu items** in categories, and the **Payment methods** the **Venue** accepts.
 
@@ -76,7 +77,8 @@ Real nights go wrong: a cashier forgets to press start, a customer pays with the
 ### Leave
 
 - The **Owner** can delete the **Venue**. All of its data is erased.
-- The **Owner** can hand the **Owner** **Role** to another **Member**.
+- The **Owner** can hand the **Owner** **Role** to another **Member** who owns no other **Venue**, and picks the **Role** they keep.
+- A **Member** can leave a **Venue** on their own. The **Owner** hands over the **Owner** **Role** first. (Proposed, waiting for the owner.)
 - A **User** can delete their account. An **Owner** must hand over the **Role** or delete the **Venue** first.
 
 ### Try the demo

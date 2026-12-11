@@ -22,6 +22,10 @@ import {
   RevokedOutcome,
 } from "../../src/venue/invite-commands.ts";
 import {
+  MemberOutcome,
+  MembersOutcome,
+} from "../../src/venue/member-commands.ts";
+import {
   DeletedRoleOutcome,
   RolesOutcome,
   SavedRoleOutcome,
@@ -127,6 +131,28 @@ export const makeApp = (options: AppOptions = {}) => {
           Effect.promise(
             async () => await venueObject(command.venueId).deleteRole(command)
           ).pipe(Effect.flatMap(DeletedRoleOutcome.from)),
+        listMembers: (request) =>
+          Effect.promise(
+            async () => await venueObject(request.venueId).listMembers(request)
+          ).pipe(Effect.flatMap(MembersOutcome.from)),
+        changeMemberRole: (command) =>
+          Effect.promise(
+            async () =>
+              await venueObject(command.venueId).changeMemberRole(command)
+          ).pipe(Effect.flatMap(MemberOutcome.from)),
+        removeMember: (command) =>
+          Effect.promise(
+            async () => await venueObject(command.venueId).removeMember(command)
+          ).pipe(Effect.flatMap(MemberOutcome.from)),
+        leaveVenue: (command) =>
+          Effect.promise(
+            async () => await venueObject(command.venueId).leaveVenue(command)
+          ).pipe(Effect.flatMap(MemberOutcome.from)),
+        handOverOwner: (command) =>
+          Effect.promise(
+            async () =>
+              await venueObject(command.venueId).handOverOwner(command)
+          ).pipe(Effect.flatMap(MemberOutcome.from)),
       })
     ),
     Layer.provide(

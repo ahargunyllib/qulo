@@ -4,6 +4,8 @@ export * from "./event.ts";
 
 export * from "./invite.ts";
 
+export * from "./member.ts";
+
 export * from "./permission.ts";
 
 export * from "./policy.ts";
