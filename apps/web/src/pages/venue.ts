@@ -3,6 +3,7 @@ import {
   can,
   canManageMembers,
   canManageRoles,
+  canManageTables,
   ownerRoleId,
   VenueId,
 } from "@qulo/domain";
@@ -184,6 +185,12 @@ export const VenuePageNoDeps = Html.component({
             h.div
               .class("venue-actions")
               .children(
+                canManageTables(value)
+                  ? h.a
+                      .class("button button-quiet")
+                      .attr("href", `/venues/${value.venue.id}/tables`)
+                      .children("Tables")
+                  : null,
                 canManageMembers(value)
                   ? h.a
                       .class("button button-quiet")

@@ -50,7 +50,7 @@ const venueOfAna = async () => {
 
   const created = await app.call("/api/venues", {
     cookie: ana,
-    body: { name: "Rack & Roll", settings: suggested },
+    body: { name: "Rack & Roll", settings: suggested, tableTypes: [] },
   });
 
   const { venue } = Schema.decodeUnknownSync(Membership)(await created.json());

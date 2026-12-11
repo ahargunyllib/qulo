@@ -10,6 +10,13 @@ import {
   RoleId,
   RoleName,
   starterRoles,
+  Table,
+  TableId,
+  TableSaved,
+  TableSetup,
+  TableType,
+  TableTypeId,
+  TableTypeSaved,
   UserId,
   Venue,
   VenueCreated,
@@ -33,6 +40,7 @@ import { SqlClient, SqlSchema } from "effect/sql";
 
 import { actorOf } from "./actors.ts";
 import { D1Rows, hasD1Rows } from "./d1-rows.ts";
+import { insertTable, insertTableType } from "./table-rows.ts";
 
 /** Create Venue: the signed-in User creates a Venue and becomes its Owner. */
 export class CreateVenue extends Schema.Class<CreateVenue>("CreateVenue")({
@@ -43,6 +51,8 @@ export class CreateVenue extends Schema.Class<CreateVenue>("CreateVenue")({
   ownsAVenue: Schema.Boolean,
   name: VenueName,
   settings: VenueSettings,
+  /** The Table types and Tables the Venue starts with, from setup. */
+  tableTypes: TableSetup,
 }) {}
 
 /** Read the Venue settings, for an actor who can change them. */
@@ -378,8 +388,44 @@ export const catchUpD1 = Effect.fn("VenueObject.catchUpD1")(function* () {
 });
 
 /**
- * Create Venue. Writes the Venue, its settings, the starter Roles, the Owner
- * and `VenueCreated.v2` in one transaction, then the D1 rows.
+ * The Table types and Tables of setup, with new ids, in order. A Table type
+ * is listed before its Tables, and the Tables in the order setup gave them.
+ */
+const tablesOfSetup = Effect.fn("VenueObject.tablesOfSetup")(function* (
+  setup: TableSetup
+) {
+  const random = yield* SecureRandom.SecureRandom;
+
+  return yield* Effect.forEach(setup, (entry) =>
+    Effect.gen(function* () {
+      const tableType = new TableType({
+        id: TableTypeId.make(yield* random.uuidV7()),
+        name: entry.name,
+      });
+
+      const tables = yield* Effect.forEach(entry.tables, (name) =>
+        random.uuidV7().pipe(
+          Effect.map(
+            (id) =>
+              new Table({
+                id: TableId.make(id),
+                name,
+                tableTypeId: tableType.id,
+              })
+          )
+        )
+      );
+
+      return { tableType, tables };
+    })
+  );
+});
+
+/**
+ * Create Venue. Writes the Venue, its settings, the starter Roles, the Owner,
+ * the Table types and Tables of setup, `VenueCreated.v2` and a
+ * `TableTypeSaved.v1` or `TableSaved.v1` for each Table type and Table, in
+ * one transaction, then the D1 rows.
  */
 export const createVenue = Effect.fn("VenueObject.createVenue")(function* (
   command: CreateVenue
@@ -441,7 +487,54 @@ export const createVenue = Effect.fn("VenueObject.createVenue")(function* (
     },
   });
 
-  yield* Effect.annotateLogsScoped({ event_id: event.id });
+  const setup = yield* tablesOfSetup(command.tableTypes);
+
+  const envelope = Effect.fn("VenueObject.setupEnvelope")(function* () {
+    return {
+      id: EventId.make(yield* random.uuidV7()),
+      venueId: command.venueId,
+      actorId: command.actorId,
+      correlationId: command.correlationId,
+      occurredAt: now,
+    };
+  });
+
+  const tableEvents = yield* Effect.forEach(setup, ({ tableType, tables }) =>
+    Effect.gen(function* () {
+      const typeSaved = TableTypeSaved.make({
+        ...(yield* envelope()),
+        payload: {
+          tableTypeId: tableType.id,
+          name: tableType.name,
+          previous: Option.none(),
+        },
+      });
+
+      const tablesSaved = yield* Effect.forEach(tables, (table) =>
+        envelope().pipe(
+          Effect.map((fields) =>
+            TableSaved.make({
+              ...fields,
+              payload: {
+                tableId: table.id,
+                name: table.name,
+                tableTypeId: table.tableTypeId,
+                previous: Option.none(),
+              },
+            })
+          )
+        )
+      );
+
+      return [typeSaved, ...tablesSaved];
+    })
+  );
+
+  yield* Effect.annotateLogsScoped({
+    event_id: event.id,
+    table_types: setup.length,
+    tables: setup.reduce((count, entry) => count + entry.tables.length, 0),
+  });
 
   // Set first: if the object stops after the commit but before the D1 write,
   // the alarm still comes. If the transaction fails, it finds nothing to do.
@@ -472,7 +565,16 @@ export const createVenue = Effect.fn("VenueObject.createVenue")(function* (
         roleId: ownerRoleId,
         joinedAt: iso(now),
       })}`;
-      yield* appendEvents([event]);
+
+      for (const { tableType, tables } of setup) {
+        yield* insertTableType(tableType, iso(now));
+
+        for (const table of tables) {
+          yield* insertTable(table, iso(now));
+        }
+      }
+
+      yield* appendEvents([event, ...tableEvents.flat()]);
     })
   );
 

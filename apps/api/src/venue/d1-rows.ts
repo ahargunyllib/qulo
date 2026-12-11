@@ -61,6 +61,13 @@ export const hasD1Rows = Match.type<VenueEvent>().pipe(
     "MemberRemoved.v1": () => true,
     "OwnerHandedOver.v1": () => true,
     "VenueDeleted.v1": () => true,
+    // The Board reads Table types and Tables from the VenueObject, so they
+    // have no copy in D1.
+    "TableTypeSaved.v1": () => false,
+    "TableTypeArchived.v1": () => false,
+    "TableSaved.v1": () => false,
+    "TableArchived.v1": () => false,
+    "TablesReordered.v1": () => false,
   })
 );
 
@@ -233,6 +240,11 @@ export const layer = Layer.effect(
         "MemberRemoved.v1": memberRemoved,
         "OwnerHandedOver.v1": ownerHandedOver,
         "VenueDeleted.v1": venueDeleted,
+        "TableTypeSaved.v1": () => [],
+        "TableTypeArchived.v1": () => [],
+        "TableSaved.v1": () => [],
+        "TableArchived.v1": () => [],
+        "TablesReordered.v1": () => [],
       })
     );
 

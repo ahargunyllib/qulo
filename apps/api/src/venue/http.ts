@@ -153,7 +153,7 @@ export class VenueCommands extends Context.Service<
 >()("api/venue/VenueCommands") {}
 
 /** The VenueObject's refusal, as the API answers it: 403 with the reason. */
-const notAllowed = (refused: CommandRefused) =>
+export const notAllowed = (refused: CommandRefused) =>
   Effect.fail(
     new NotAllowed({ reason: refused.reason, permission: refused.permission })
   );
@@ -162,7 +162,7 @@ const notAllowed = (refused: CommandRefused) =>
  * The VenueObject says the Venue was deleted, while D1 still listed it: the
  * same 404 as a Venue that doesn't exist.
  */
-const venueGone = (_gone: VenueGone) => Effect.fail(new VenueNotFound());
+export const venueGone = (_gone: VenueGone) => Effect.fail(new VenueNotFound());
 
 /** Checks `can()` in the Worker too, before the VenueObject checks it again. */
 export const allowedOrNotAllowed = (decision: Decision) =>
@@ -408,6 +408,7 @@ const handlers = HttpApiBuilder.group(
             ownsAVenue,
             name: payload.name,
             settings: payload.settings,
+            tableTypes: payload.tableTypes,
           })
         );
 

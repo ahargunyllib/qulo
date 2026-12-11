@@ -34,7 +34,7 @@ Defaults fit Indonesian venues: prices in rupiah, the Asia/Jakarta time zone, an
 - Make **Roles** from a list of **Permissions**. Every **Venue** starts with an Admin and a Cashier **Role**, which it can edit or delete.
 - Invite staff by email with a **Role**. They accept by signing in.
 - See every **Member** with their **Role**, change a **Member**'s **Role**, or remove a **Member**. The **Owner** can't be removed or given another **Role**.
-- Set up **Table types**, **Tables**, **Rate rules**, **Special dates** and **Packages**.
+- Set up **Table types**, **Tables**, **Rate rules**, **Special dates** and **Packages**. Setup suggests one **Table type**, Regular, with four **Tables** named 1 to 4, which the **Venue** can change. Removing a **Table** or **Table type** archives it, so past **Sessions** still name it.
 - Set up **Menu items** in categories, and the **Payment methods** the **Venue** accepts.
 
 ### Run the floor

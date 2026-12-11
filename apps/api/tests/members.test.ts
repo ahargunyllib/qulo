@@ -47,7 +47,7 @@ const venueOfAna = async () => {
 
   const created = await app.call("/api/venues", {
     cookie: ana,
-    body: { name: "Rack & Roll", settings: suggested },
+    body: { name: "Rack & Roll", settings: suggested, tableTypes: [] },
   });
 
   const { venue } = decodeMembership(await created.json());
@@ -640,12 +640,12 @@ describe("Hand over the Owner Role", () => {
 
     const anaCreates = await app.call("/api/venues", {
       cookie: ana,
-      body: { name: "Cue Corner", settings: suggested },
+      body: { name: "Cue Corner", settings: suggested, tableTypes: [] },
     });
 
     const budiCreates = await app.call("/api/venues", {
       cookie: budi.cookie,
-      body: { name: "Break Point", settings: suggested },
+      body: { name: "Break Point", settings: suggested, tableTypes: [] },
     });
 
     expect(anaCreates.status).toBe(200);
@@ -673,7 +673,7 @@ describe("Hand over the Owner Role", () => {
 
     await app.call("/api/venues", {
       cookie: citra.cookie,
-      body: { name: "Citra's Cues", settings: suggested },
+      body: { name: "Citra's Cues", settings: suggested, tableTypes: [] },
     });
 
     const response = await handOver(ana, citra.id, roleId("Admin"));

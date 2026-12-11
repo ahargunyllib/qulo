@@ -60,7 +60,7 @@ const venueOfAna = async () => {
 
   const created = await app.call("/api/venues", {
     cookie: ana,
-    body: { name: "Rack & Roll", settings: suggested },
+    body: { name: "Rack & Roll", settings: suggested, tableTypes: [] },
   });
 
   const { venue } = decodeMembership(await created.json());
@@ -356,7 +356,7 @@ describe("Delete Venue", () => {
 
     const created = await app.call("/api/venues", {
       cookie: ana,
-      body: { name: "Cue Club", settings: suggested },
+      body: { name: "Cue Club", settings: suggested, tableTypes: [] },
     });
 
     expect(created.status).toBe(200);
