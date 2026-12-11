@@ -59,14 +59,15 @@ export const TimeWindow = Schema.Struct({
 export type TimeWindow = typeof TimeWindow.Type;
 
 /**
- * A Time window on a Special date. The date is a cycle of its own: a window
- * that crosses midnight wraps to the start of the same date.
+ * A Time window on a Special date. The date's Business day is a cycle of its
+ * own: a window that crosses midnight runs into the next date, and a window
+ * that crosses the Business day cutoff wraps to the start of the Business day.
  */
 export const SpecialDateWindow = Schema.Struct(dayFields);
 
 export type SpecialDateWindow = typeof SpecialDateWindow.Type;
 
-/** A date whose Time windows replace the weekly ones for that local date. */
+/** A date whose Time windows replace the weekly ones for its Business day. */
 export const SpecialDate = Schema.Struct({
   date: LocalDate,
   windows: Schema.Array(SpecialDateWindow),

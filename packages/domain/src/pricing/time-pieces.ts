@@ -246,6 +246,9 @@ const offsetRuns = (
  * Splits `[start, end)` wherever a Time window begins or ends, in the Venue's
  * local time, and gives each piece its hourly rate.
  *
+ * A Special date replaces the weekly windows for its Business day, from the
+ * Business day cutoff on its date to the cutoff on the next date.
+ *
  * Each minute is priced by the window that the Venue's wall clock shows then.
  * Daylight saving changes count real elapsed minutes: both passes through a
  * repeated hour are priced by the clock, and a skipped hour is never played.
@@ -254,13 +257,17 @@ export const splitByTimeWindows = (
   start: EpochMinute,
   end: EpochMinute,
   rules: RateRules,
-  timeZone: DateTime.TimeZone
+  settings: {
+    readonly timeZone: DateTime.TimeZone;
+    readonly businessDayCutoff: number;
+  }
 ): readonly TimePiece[] => {
   if (end <= start) {
     return [];
   }
 
-  const laidOut = layOut(rules, 0);
+  const { timeZone } = settings;
+  const laidOut = layOut(rules, settings.businessDayCutoff);
   const pieces: TimePiece[] = [];
 
   for (const run of offsetRuns(start, end, timeZone)) {

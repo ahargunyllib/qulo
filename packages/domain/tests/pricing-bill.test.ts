@@ -2,7 +2,11 @@ import { DateTime, Option } from "effect";
 import { describe, expect, it, test } from "vite-plus/test";
 
 import type { BillInput, PackageTerms, RateRules } from "../src/index.ts";
-import { weekdays, wholeWeekRateRules } from "../src/index.ts";
+import {
+  BusinessDayCutoff,
+  weekdays,
+  wholeWeekRateRules,
+} from "../src/index.ts";
 import {
   hm,
   local,
@@ -128,6 +132,20 @@ const christmasNights: RateRules = {
   ],
 };
 
+/** 18:00 to 02:00 runs from New Year's Eve into New Year's Day. */
+const newYearsEve: RateRules = {
+  ...regularRules,
+  specialDates: [
+    {
+      date: "2026-12-31",
+      windows: [
+        { start: hm("18:00"), end: hm("02:00"), hourlyRate: 100_000 },
+        { start: hm("02:00"), end: hm("18:00"), hourlyRate: 30_000 },
+      ],
+    },
+  ],
+};
+
 const rulesFor = (rules: RateRules) => new Map([[regular, rules]]);
 
 interface SplitRow {
@@ -192,23 +210,58 @@ describe("splitting a Segment by Time window", () => {
       pieces: ["60@50000"],
     },
     {
-      name: "a Special date starts at local midnight",
+      name: "a Special date starts at the Business day cutoff",
       input: {
         rateRules: rulesFor(christmas),
-        segments: [play(regular, "2026-12-24 23:00", "2026-12-25 01:00")],
+        segments: [play(regular, "2026-12-25 05:00", "2026-12-25 07:00")],
       },
       pieces: ["60@40000", "60@50000"],
     },
     {
-      name: "the weekly windows return the day after a Special date",
+      name: "a Special date covers the night after its date",
       input: {
         rateRules: rulesFor(christmas),
         segments: [play(regular, "2026-12-25 23:00", "2026-12-26 01:00")],
       },
+      pieces: ["120@50000"],
+    },
+    {
+      name: "the weekly windows return at the next Business day cutoff",
+      input: {
+        rateRules: rulesFor(christmas),
+        segments: [play(regular, "2026-12-26 05:00", "2026-12-26 07:00")],
+      },
       pieces: ["60@50000", "60@40000"],
     },
     {
-      name: "a Special date window that crosses midnight wraps within the date",
+      name: "a Special date window that crosses midnight runs into the next date",
+      input: {
+        rateRules: rulesFor(newYearsEve),
+        segments: [play(regular, "2026-12-31 23:00", "2027-01-01 02:00")],
+      },
+      pieces: ["180@100000"],
+    },
+    {
+      name: "the early hours of a Special date belong to the Business day before",
+      input: {
+        rateRules: rulesFor(newYearsEve),
+        segments: [play(regular, "2026-12-31 00:00", "2026-12-31 02:00")],
+      },
+      pieces: ["120@40000"],
+    },
+    {
+      name: "a Business day cutoff of 00:00 keeps a Special date to its date",
+      input: {
+        settings: settingsWith({
+          businessDayCutoff: BusinessDayCutoff.make(0),
+        }),
+        rateRules: rulesFor(newYearsEve),
+        segments: [play(regular, "2026-12-31 23:00", "2027-01-01 02:00")],
+      },
+      pieces: ["60@100000", "120@40000"],
+    },
+    {
+      name: "a Special date window that crosses the cutoff wraps within its day",
       input: {
         rateRules: rulesFor(christmasNights),
         segments: [play(regular, "2026-12-25 09:00", "2026-12-25 11:00")],
@@ -272,6 +325,20 @@ const lateRules = rulesFor({
     { days: weekdays, start: hm("01:30"), end: hm("10:00"), hourlyRate: 0 },
   ],
   specialDates: [],
+});
+
+describe("New Year's Eve", () => {
+  checkRows([
+    {
+      name: "23:00 to 02:00 is all at the Special date's night rate",
+      input: {
+        rateRules: rulesFor(newYearsEve),
+        segments: [play(regular, "2026-12-31 23:00", "2027-01-01 02:00")],
+      },
+      lines: ["table-time 300000"],
+      total: 300_000,
+    },
+  ]);
 });
 
 describe("daylight saving time", () => {

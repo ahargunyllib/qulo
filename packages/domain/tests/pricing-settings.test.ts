@@ -24,6 +24,8 @@ describe("the PricingSettings schema", () => {
     ["a step of 61 minutes", { roundingStep: 61 }, false],
     ["a step of 0 minutes", { roundingStep: 0 }, false],
     ["an unknown time zone", { timeZone: "Mars/Olympus" }, false],
+    ["a Business day cutoff of 00:00", { businessDayCutoff: 0 }, true],
+    ["a Business day cutoff of 24:00", { businessDayCutoff: 1440 }, false],
     ["a fractional tax", { tax: 10.5 }, false],
     ["a total rounding of Rp200", { totalRounding: 200 }, false],
   ])("%s", (_, overrides, accepted) => {

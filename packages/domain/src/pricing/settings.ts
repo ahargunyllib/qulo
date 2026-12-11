@@ -1,5 +1,9 @@
 import { DateTime, Schema } from "effect";
 
+import {
+  BusinessDayCutoff,
+  defaultBusinessDayCutoff,
+} from "../business-day.ts";
 import { BasisPoints, Rupiah } from "./money.ts";
 
 /** Which way billable time rounds to the Rounding step. */
@@ -68,6 +72,8 @@ export const RoundingStep = Schema.Int.check(
 /** Every Venue setting that pricing reads (ADR 0008). */
 export const PricingSettings = Schema.Struct({
   timeZone: Schema.TimeZoneNamedFromString,
+  /** Where a Business day starts, and so where a Special date starts. */
+  businessDayCutoff: BusinessDayCutoff,
   roundingStep: RoundingStep,
   roundingDirection: RoundingDirection,
   /** Minutes past the last whole step that are not billed, below the step. */
@@ -98,6 +104,7 @@ export type PricingSettings = typeof PricingSettings.Type;
 /** The answers that setup selects for a new Venue (docs/product.md). */
 export const suggestedPricingSettings: PricingSettings = {
   timeZone: DateTime.zoneMakeNamedUnsafe("Asia/Jakarta"),
+  businessDayCutoff: defaultBusinessDayCutoff,
   roundingStep: 15,
   roundingDirection: "up",
   graceMinutes: 0,

@@ -217,7 +217,7 @@ const playedSpans = (input: BillInput): readonly Span[] =>
         toEpochMinute(segment.startedAt),
         toEpochMinute(segment.endedAt),
         rulesFor(input.rateRules, segment.tableTypeId),
-        input.settings.timeZone
+        input.settings
       ).map((piece) => ({
         ...piece,
         segment: index,
