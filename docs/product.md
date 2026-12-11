@@ -86,20 +86,36 @@ Real nights go wrong: a cashier forgets to press start, a customer pays with the
 
 ## How pricing works
 
-Every rule in _italics_ is a **Venue setting**. The steps show the suggested answer.
+Every rule in _italics_ is a **Venue setting**. The steps show the suggested answer. A rule marked "Proposed" is waiting for the owner's decision. See [Proposed pricing rules](#proposed-pricing-rules).
 
-1. A **Session** has one or more **Segments**. Each **Segment** has a **Table**, a start and an end. Pricing counts whole minutes and drops the seconds of each start and end.
-2. Each **Segment** is split wherever a **Time window** of its **Table type** begins or ends, in the **Venue**'s local time. On a **Special date**, that date's **Time windows** replace the weekly ones from 00:00 to 24:00 of that date. A **Special date** window that crosses midnight wraps to the start of the same date. Each piece is priced at its **Rate rule**, and pieces next to each other at the same rate are joined. Across a daylight saving change, pieces count the minutes that really passed.
-3. For a **Package session**, the first part of the time is covered by the **Package** price. Time played after the **Package** ends is priced _by the **Rate rules** in step 2, or at the **Package**'s own hourly rate_. When the **Session** moves to a **Table** of another **Table type**, _the **Package** keeps counting, the move is allowed only within the same **Table type**, or the **Package** ends at the move_.
-4. Billable time for the whole **Session** rounds _up_ to the _**Rounding step**_, after _0 grace minutes_ past a whole step that are not billed. For a **Package session**, only the time after the **Package** counts. Minutes that rounding adds are priced at the rate of the last piece. Minutes that rounding takes away come off the last piece first, then the piece before it, so no piece bills fewer than zero minutes.
-5. If table time costs less than the _**Minimum charge**_, the **Minimum charge** applies, _to **Open sessions** only_. A **Line** adds the difference. When it applies to every **Session**, the **Package** price counts as table time.
+1. A **Session** has one or more **Segments**. Each **Segment** has a **Table**, a start and an end. Proposed: pricing counts whole minutes (P1).
+2. Each **Segment** is split wherever a **Time window** of its **Table type** begins or ends, in the **Venue**'s local time. On a **Special date**, that date's **Time windows** replace the weekly ones. Each piece is priced at its **Rate rule**. Proposed: what a **Special date** covers (P2), joining pieces (P3) and daylight saving (P4).
+3. For a **Package session**, the first part of the time is covered by the **Package** price. Time played after the **Package** ends is priced _by the **Rate rules** in step 2, or at the **Package**'s own hourly rate_. When the **Session** moves to a **Table** of another **Table type**, _the **Package** keeps counting, the move is allowed only within the same **Table type**, or the **Package** ends at the move_. Proposed: how the **Package** ends at a move (P5, P6).
+4. Billable time for the whole **Session** rounds _up_ to the _**Rounding step**_, after _0 grace minutes_ past a whole step that are not billed. For a **Package session**, only the time after the **Package** counts. The extra minutes are priced at the rate of the last piece. Proposed: rounding that takes minutes away (P7).
+5. If table time costs less than the _**Minimum charge**_, the **Minimum charge** applies, _to **Open sessions** only_. Proposed: how the **Minimum charge** shows on the **Bill** (P8).
 6. **Orders** are added at the prices copied when they were ordered.
-7. The discount applies next, then the service charge _on table time and on food and drinks_, then tax _on the total after service_. _Prices exclude tax_. Each one is a separate **Line**.
-   - A discount amount never goes above the subtotal. The discount is split between table time and food and drinks in proportion to each, so the service charge applies to what is left of each part. The table time share rounds half up, and the rest goes to food and drinks.
-   - When prices include tax, the tax **Line** shows the tax already inside the total, `amount × rate ÷ (100% + rate)`, and adds nothing.
+7. The discount applies next, then the service charge _on table time and on food and drinks_, then tax _on the total after service_. _Prices exclude tax_. Each one is a separate **Line**. Proposed: the discount limit and split (P9), included tax (P10) and when a **Line** appears (P11).
 8. The total _isn't rounded_. A **Venue** can round it to the nearest Rp100, Rp500 or Rp1,000, as a separate **Line**.
 
 All amounts are whole rupiah. Each step rounds to the nearest rupiah, and halves round up. **Overrides** and **Corrections** come after pricing, as their own **Lines**.
+
+### Proposed pricing rules
+
+The pricing engine follows these rules, but the owner hasn't decided them yet. Each one is **Proposed, waiting for the owner**.
+
+- **P1. Whole minutes.** Pricing drops the seconds of each start and end, and counts whole minutes.
+- **P2. A Special date covers its Business day.** A **Special date**'s **Time windows** replace the weekly ones from the **Business day** cutoff on that date to the cutoff on the next date. A window that crosses midnight runs into the next date, like a weekly window. A window that crosses the cutoff wraps to the start of the **Business day**. With a 06:00 cutoff, play from 23:00 on 31 December to 02:00 on 1 January is priced by 31 December's windows, and play from 00:00 to 02:00 on 31 December is priced by the weekly windows. Several entries for the same date are read together.
+- **P3. Pieces at the same rate are joined.** Pieces of a **Segment** next to each other at the same rate become one piece, so a boundary between two equal rates never changes the amount.
+- **P4. Daylight saving.** Each minute is priced by the **Time window** that the **Venue**'s wall clock shows. Pieces count the minutes that really passed. Both passes through a repeated hour are priced by the clock, and a skipped hour is never played.
+- **P5. The Package ends only at a move to another Table type.** When the **Package** ends at the move, it covers time until the first move to a **Table** of another **Table type**. A move to a **Table** of the same **Table type** keeps counting.
+- **P6. Time after that move is priced by Rate rules.** After the **Package** ends at a move to another **Table type**, the time after the move is priced by the new **Table type**'s **Rate rules**, whatever the **Package** overtime setting says. Overtime before the move, on the **Package**'s **Table type**, follows the setting. When the **Package** keeps counting, overtime follows the setting on every **Segment**, with one **Line** per **Segment**.
+- **P7. Rounding that takes minutes away.** Minutes that rounding down or to the nearest step takes away come off the last piece first, then the piece before it, so no piece bills fewer than zero minutes.
+- **P8. The Minimum charge is a top-up Line.** A **Line** adds the difference between table time and the **Minimum charge**. When it applies to every **Session**, the **Package** price counts as table time.
+- **P9. Discount limit and split.** A discount amount never goes above the subtotal. The discount is split between table time and food and drinks in proportion to each, so the service charge applies to what is left of each part. The table time share rounds half up, and the rest goes to food and drinks.
+- **P10. Included tax.** When prices include tax, the tax **Line** shows the tax already inside the total, `amount × rate ÷ (100% + rate)`, and adds nothing.
+- **P11. When a Line appears.** Service charge and tax **Lines** appear only when their rate is above 0. A total rounding **Line** appears only when it changes the total. A discount **Line** appears whenever a discount is given, even a zero one.
+- **P12. Rate rules can't overlap.** Saving **Rate rules** is refused while any **Time window** leaves a gap or overlaps another, on the week or on a **Special date**.
+- **P13. Line labels.** **Line** labels are plain, such as "Table time", "Overtime", "Discount 10%", "Tax 11% (included)" and "Rounding". The UI can build richer text from each **Line**'s details.
 
 ### Example
 
