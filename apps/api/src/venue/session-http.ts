@@ -3,6 +3,8 @@ import {
   Api,
   CurrentUser,
   NoRateRules,
+  PackageNotForTableType,
+  PackageNotFound,
   SessionNotFound,
   SessionNotRunning,
   TableAlreadyPlaying,
@@ -26,10 +28,19 @@ import type { CommandRefused, VenueGone } from "./commands.ts";
 import * as ExplainInvalidRequest from "./explain-invalid-request.ts";
 import { allowedOrNotAllowed, notAllowed, venueGone } from "./http.ts";
 import * as Memberships from "./memberships.ts";
-import type { NoRateRulesYet, SessionRejected } from "./session-commands.ts";
+import type {
+  NoRateRulesYet,
+  PackageForOtherTableType,
+  SessionRejected,
+} from "./session-commands.ts";
 import { ReadBoard, StartSession, StopSession } from "./session-commands.ts";
 
-type Refusal = CommandRefused | VenueGone | SessionRejected | NoRateRulesYet;
+type Refusal =
+  | CommandRefused
+  | VenueGone
+  | SessionRejected
+  | NoRateRulesYet
+  | PackageForOtherTableType;
 
 /**
  * Sends Board reads and Session Commands to a Venue's VenueObject. The
@@ -59,6 +70,10 @@ const startRefused = (rejected: SessionRejected) => {
       return Effect.fail(new TableAlreadyPlaying());
     }
 
+    case "package-not-found": {
+      return Effect.fail(new PackageNotFound());
+    }
+
     // Starting never meets a Session's problems, so these are bugs.
     case "session-not-found":
     case "session-not-running": {
@@ -82,9 +97,10 @@ const stopRefused = (rejected: SessionRejected) => {
       return Effect.fail(new SessionNotRunning());
     }
 
-    // Stopping never meets a Table's problems, so these are bugs.
+    // Stopping never meets a Table's or a Package's problems, so these are bugs.
     case "table-not-found":
-    case "table-in-play": {
+    case "table-in-play":
+    case "package-not-found": {
       return Effect.die(rejected);
     }
 
@@ -153,6 +169,7 @@ const handlers = HttpApiBuilder.group(
             // Reading refuses nothing else.
             SessionRejected: Effect.die,
             NoRateRulesYet: Effect.die,
+            PackageForOtherTableType: Effect.die,
           })
         );
       }, Effect.scoped),
@@ -165,6 +182,7 @@ const handlers = HttpApiBuilder.group(
             new StartSession({
               ...(yield* command(params.venueId, startSession)),
               tableId: payload.tableId,
+              packageId: payload.packageId,
             })
           )
           .pipe(
@@ -175,6 +193,12 @@ const handlers = HttpApiBuilder.group(
               NoRateRulesYet: (missing) =>
                 Effect.fail(
                   new NoRateRules({ tableTypeName: missing.tableTypeName })
+                ),
+              PackageForOtherTableType: (other) =>
+                Effect.fail(
+                  new PackageNotForTableType({
+                    tableTypeName: other.tableTypeName,
+                  })
                 ),
             })
           );
@@ -194,6 +218,7 @@ const handlers = HttpApiBuilder.group(
               SessionRejected: stopRefused,
               // Stopping never needs Rate rules: each Segment kept its version.
               NoRateRulesYet: Effect.die,
+              PackageForOtherTableType: Effect.die,
             })
           );
       }, Effect.scoped),

@@ -5,9 +5,12 @@ import type { SessionSegment } from "../src/index.ts";
 import {
   computeBill,
   lineView,
+  packageClockOf,
   PackageId,
   PackageName,
+  packagePhaseAt,
   priceTableTime,
+  runningTableStatus,
   suggestedPricingSettings,
   wholeWeekRateRules,
 } from "../src/index.ts";
@@ -198,5 +201,121 @@ describe(computeBill, () => {
     });
 
     expect(bill.tableTime).toBe(10_000);
+  });
+});
+
+describe(packageClockOf, () => {
+  const twoHours = { minutes: 120 };
+
+  it("runs out after the Package's minutes, and warns before", () => {
+    const clock = packageClockOf(
+      [segment("2026-12-11 16:00", null)],
+      twoHours,
+      { packageOnMove: "keeps-counting", packageWarningMinutes: 5 }
+    );
+
+    expect(clock).toStrictEqual(
+      Option.some({
+        runsOutAt: local("2026-12-11 18:00"),
+        warnsAt: Option.some(local("2026-12-11 17:55")),
+      })
+    );
+  });
+
+  it("doesn't warn when the Venue warns 0 minutes before", () => {
+    const clock = packageClockOf(
+      [segment("2026-12-11 16:00", null)],
+      twoHours,
+      { packageOnMove: "keeps-counting", packageWarningMinutes: 0 }
+    );
+
+    expect(Option.map(clock, (found) => found.warnsAt)).toStrictEqual(
+      Option.some(Option.none())
+    );
+  });
+
+  it("counts every Segment, and ends at a move when the Venue says so", () => {
+    const moved = [
+      segment("2026-12-11 16:00", "2026-12-11 16:30"),
+      segment("2026-12-11 16:30", null, regularRules, vip),
+    ];
+
+    const runsOutAt = (packageOnMove: "keeps-counting" | "ends-at-move") =>
+      Option.map(
+        packageClockOf(moved, twoHours, {
+          packageOnMove,
+          packageWarningMinutes: 5,
+        }),
+        (found) => found.runsOutAt
+      );
+
+    expect([
+      runsOutAt("keeps-counting"),
+      runsOutAt("ends-at-move"),
+    ]).toStrictEqual([
+      Option.some(local("2026-12-11 18:00")),
+      Option.some(local("2026-12-11 16:30")),
+    ]);
+  });
+
+  it("has no clock once every Segment ended before the Package ran out", () => {
+    expect(
+      packageClockOf(
+        [segment("2026-12-11 16:00", "2026-12-11 17:00")],
+        twoHours,
+        {
+          packageOnMove: "keeps-counting",
+          packageWarningMinutes: 5,
+        }
+      )
+    ).toStrictEqual(Option.none());
+  });
+});
+
+describe(packagePhaseAt, () => {
+  const clock = {
+    runsOutAt: local("2026-12-11 18:00"),
+    warnsAt: Option.some(local("2026-12-11 17:55")),
+  };
+
+  it("counts, then warns, then shows Time's up, from the exact minute", () => {
+    expect(
+      [
+        "2026-12-11 16:00",
+        "2026-12-11 17:54",
+        "2026-12-11 17:55",
+        "2026-12-11 17:59",
+        "2026-12-11 18:00",
+        "2026-12-11 23:00",
+      ].map((now) => packagePhaseAt(clock, local(now)))
+    ).toStrictEqual([
+      "counting",
+      "counting",
+      "warning",
+      "warning",
+      "times-up",
+      "times-up",
+    ]);
+  });
+
+  it("goes from counting straight to Time's up without a warning", () => {
+    const silent = { ...clock, warnsAt: Option.none() };
+
+    expect(
+      ["2026-12-11 17:59", "2026-12-11 18:00"].map((now) =>
+        packagePhaseAt(silent, local(now))
+      )
+    ).toStrictEqual(["counting", "times-up"]);
+  });
+});
+
+describe(runningTableStatus, () => {
+  it("is Time's up only once a Package ran out", () => {
+    expect([
+      runningTableStatus(Option.none()),
+      runningTableStatus(Option.some("counting")),
+      runningTableStatus(Option.some("warning")),
+      runningTableStatus(Option.some("times-up")),
+    ]).toStrictEqual(["playing", "playing", "playing", "times-up"]);
   });
 });

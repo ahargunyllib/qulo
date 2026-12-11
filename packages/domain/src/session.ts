@@ -1,5 +1,4 @@
-import { Option, Schema } from "effect";
-import type { DateTime } from "effect";
+import { DateTime, Option, Schema } from "effect";
 
 import { PackageId, PackageName } from "./package.ts";
 import type { ActionOf } from "./policy.ts";
@@ -11,10 +10,11 @@ import type {
   TableTimeLine,
 } from "./pricing/bill.ts";
 import { Rupiah } from "./pricing/money.ts";
-import { PackageTerms } from "./pricing/package.ts";
+import { PackageTerms, packageRunsOutAt } from "./pricing/package.ts";
 import type { RateRules, TableTypeId } from "./pricing/rate-rules.ts";
 import type { PricingSettings } from "./pricing/settings.ts";
 import { Timestamp } from "./user.ts";
+import type { VenueSettings } from "./venue-settings.ts";
 import type { Membership } from "./venue.ts";
 import { actorOfMembership } from "./venue.ts";
 
@@ -30,8 +30,8 @@ export type SegmentId = typeof SegmentId.Type;
 
 /**
  * What a Session is priced as: an Open session, or a Package session with
- * the terms it copied from its Package when it started. Start Session takes
- * only Open sessions until Package sessions come (#60).
+ * the terms it copied from its Package when it started, so editing or
+ * archiving the Package later never changes it.
  */
 export const SessionKind = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("open") }),
@@ -190,12 +190,86 @@ export const lineView = (line: TableTimePart): TableTimeLineView => {
 
 /**
  * A Table's status on the Board, derived from its Segments and never stored:
- * Free, or Playing while a Session's Segment runs on it. Time's up comes with
- * Package sessions (#60), and the Reserved flag sits beside it (#62).
+ * Free, Playing while a Session's Segment runs on it, or Time's up once a
+ * Package session's Package has run out. The Reserved flag sits beside it
+ * (#62).
  */
-export const TableStatus = Schema.Literals(["free", "playing"]);
+export const TableStatus = Schema.Literals(["free", "playing", "times-up"]);
 
 export type TableStatus = typeof TableStatus.Type;
+
+/**
+ * How far a Package session's Package has run: counting down, in the warning
+ * before time is up, or Time's up with overtime running. Qulo never stops a
+ * Session by itself: a person decides.
+ */
+export const PackagePhase = Schema.Literals([
+  "counting",
+  "warning",
+  "times-up",
+]);
+
+export type PackagePhase = typeof PackagePhase.Type;
+
+/** When a running Package session's Package runs out, and when the Board warns. */
+export interface PackageClock {
+  readonly runsOutAt: DateTime.Utc;
+  /** None when the Venue warns 0 minutes before, which is no warning. */
+  readonly warnsAt: Option.Option<DateTime.Utc>;
+}
+
+/**
+ * The clock of a running Package session, from its Segments, the terms it
+ * copied and the Venue's settings: the Package runs out by `packageRunsOutAt`,
+ * and the Board warns `packageWarningMinutes` before. None when the Package
+ * can no longer run out, because every Segment has ended.
+ */
+export const packageClockOf = (
+  segments: readonly SessionSegment[],
+  terms: Pick<PackageTerms, "minutes">,
+  settings: Pick<VenueSettings, "packageOnMove" | "packageWarningMinutes">
+): Option.Option<PackageClock> =>
+  Option.map(
+    packageRunsOutAt(segments, terms, settings.packageOnMove),
+    (runsOutAt) => ({
+      runsOutAt,
+      warnsAt:
+        settings.packageWarningMinutes === 0
+          ? Option.none()
+          : Option.some(
+              DateTime.subtract(runsOutAt, {
+                minutes: settings.packageWarningMinutes,
+              })
+            ),
+    })
+  );
+
+/**
+ * The Package's phase at `now`, by the server clock: Time's up from the
+ * minute it runs out, the warning from `warnsAt`, and counting before.
+ */
+export const packagePhaseAt = (
+  clock: PackageClock,
+  now: DateTime.Utc
+): PackagePhase => {
+  if (DateTime.isGreaterThanOrEqualTo(now, clock.runsOutAt)) {
+    return "times-up";
+  }
+
+  return Option.exists(clock.warnsAt, (warnsAt) =>
+    DateTime.isGreaterThanOrEqualTo(now, warnsAt)
+  )
+    ? "warning"
+    : "counting";
+};
+
+/**
+ * A Table's status with a running Session: Time's up once its Package has
+ * run out, else Playing. An Open session has no Package, so it is Playing.
+ */
+export const runningTableStatus = (
+  phase: Option.Option<PackagePhase>
+): TableStatus => (Option.contains(phase, "times-up") ? "times-up" : "playing");
 
 /** The `can()` action for seeing the Board. */
 export const viewBoard: ActionOf<"ViewBoard"> = { _tag: "ViewBoard" };

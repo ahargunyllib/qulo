@@ -1,7 +1,19 @@
-import type { Board, BoardTable, BoardTableType } from "@qulo/api";
+import type {
+  Board,
+  BoardTable,
+  BoardTableType,
+  RunningPackage,
+  RunningSession,
+} from "@qulo/api";
 import { StoppedSession } from "@qulo/api";
-import type { TableTimeLineView } from "@qulo/domain";
-import { SessionId, TableId, VenueId } from "@qulo/domain";
+import type { Package, PackagePhase, TableTimeLineView } from "@qulo/domain";
+import {
+  PackageId,
+  packagePhaseAt,
+  SessionId,
+  TableId,
+  VenueId,
+} from "@qulo/domain";
 import { Clock, DateTime, Effect, Option, Schema, Stream } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
@@ -24,8 +36,20 @@ export const BoardMessage = UiSchema.TaggedEnum({
   Ticked: { now: Schema.Finite },
   WindowFocused: {},
   Refreshed: {},
-  PressedStart: { tableId: Schema.String, tableName: Schema.String },
-  Started: { tableName: Schema.String },
+  /** Opens the choice between an Open session and the Table type's Packages. */
+  PressedChoose: { tableId: Schema.String },
+  PressedCancelChoose: {},
+  /** Starts an Open session, or a Package session with `packageId`. */
+  PressedStart: {
+    tableId: Schema.String,
+    tableName: Schema.String,
+    packageId: Schema.NullOr(Schema.String),
+    packageName: Schema.NullOr(Schema.String),
+  },
+  Started: {
+    tableName: Schema.String,
+    packageName: Schema.NullOr(Schema.String),
+  },
   NotStarted: { tableId: Schema.String, text: Schema.String },
   PressedStop: { sessionId: Schema.String },
   PressedKeepPlaying: {},
@@ -113,6 +137,14 @@ const startProblem = (
       return `Table ${tableName} was archived. The Board now leaves it out.`;
     }
 
+    case "PackageNotFound": {
+      return "That Package was archived. The Board now shows the Packages you can pick.";
+    }
+
+    case "PackageNotForTableType": {
+      return `That Package isn’t for ${failure.tableTypeName ?? "this Table type"}. Pick one of its own Packages.`;
+    }
+
     case "NotAllowed": {
       return "Your Role can’t start Sessions. Ask your Venue’s Owner.";
     }
@@ -147,8 +179,29 @@ const stopProblem = (failure: { readonly _tag: string }) => {
 /** Whether any Table on the Board is playing, so the clock needs to tick. */
 const anyPlaying = (board: AsyncResult.AsyncResult<Board, unknown>) =>
   Option.exists(AsyncResult.value(board), (read) =>
-    read.tables.some((table) => table.status === "playing")
+    read.tables.some((table) => table.status !== "free")
   );
+
+/** The Table type's active Packages, which a Session there can start with. */
+const packagesOf = (read: Board, tableType: BoardTableType) =>
+  read.packages.filter((found) => found.terms.tableTypeId === tableType.id);
+
+/**
+ * A Package's phase at the tablet's reading of the server clock, so every
+ * tablet warns and shows Time's up at the same moment, between Board reads.
+ */
+const phaseAt = (running: RunningPackage, now: number): PackagePhase =>
+  packagePhaseAt(running, DateTime.makeUnsafe(now));
+
+/** How a Table card is marked, which colors it: by its Package's phase. */
+const statusOfPhase = {
+  counting: { status: "playing", label: "Playing" },
+  warning: { status: "warning", label: "Ending soon" },
+  "times-up": { status: "times-up", label: "Time’s up" },
+} as const satisfies Record<
+  PackagePhase,
+  { readonly status: string; readonly label: string }
+>;
 
 /**
  * The Board: every active Table in the Venue's order, grouped by Table type,
@@ -174,6 +227,7 @@ export const BoardViewNoDeps = Html.component({
   model: Schema.Struct({
     now: Schema.NullOr(Schema.Finite),
     offset: Schema.Finite,
+    choosing: Schema.NullOr(Schema.String),
     starting: Schema.NullOr(Schema.String),
     confirmingStop: Schema.NullOr(Schema.String),
     stopping: Schema.Boolean,
@@ -200,6 +254,7 @@ export const BoardViewNoDeps = Html.component({
   init: () => ({
     now: null,
     offset: 0,
+    choosing: null,
     starting: null,
     confirmingStop: null,
     stopping: false,
@@ -215,9 +270,18 @@ export const BoardViewNoDeps = Html.component({
     WindowFocused: ($) =>
       $.run(RefreshBoard.make({ venueId: $.props.venueId })),
     Refreshed: ($) => $.model,
-    PressedStart: ($, { tableId, tableName }) =>
+    PressedChoose: ($, { tableId }) =>
+      $.evolve({
+        choosing: tableId,
+        problem: null,
+        notice: null,
+        confirmingStop: null,
+      }),
+    PressedCancelChoose: ($) => $.evolve({ choosing: null }),
+    PressedStart: ($, { tableId, tableName, packageId, packageName }) =>
       $.model.starting === null
         ? $.evolve({
+            choosing: null,
             starting: tableId,
             problem: null,
             notice: null,
@@ -225,10 +289,15 @@ export const BoardViewNoDeps = Html.component({
           }).run(
             StartSession.make({
               params: { venueId: VenueId.make($.props.venueId) },
-              payload: { tableId: TableId.make(tableId) },
+              payload: {
+                tableId: TableId.make(tableId),
+                packageId: Option.map(Option.fromNullOr(packageId), (id) =>
+                  PackageId.make(id)
+                ),
+              },
             }).pipe(
               Command.match({
-                onSuccess: () => Message.Started({ tableName }),
+                onSuccess: () => Message.Started({ tableName, packageName }),
                 onFailure: (failure) =>
                   Message.NotStarted({
                     tableId,
@@ -238,14 +307,25 @@ export const BoardViewNoDeps = Html.component({
             )
           )
         : $.model,
-    Started: ($, { tableName }) =>
-      $.evolve({ starting: null, notice: `Started Table ${tableName}.` }),
+    Started: ($, { tableName, packageName }) =>
+      $.evolve({
+        starting: null,
+        notice:
+          packageName === null
+            ? `Started Table ${tableName}.`
+            : `Started Table ${tableName} with ${packageName}.`,
+      }),
     NotStarted: ($, { tableId, text }) =>
       $.evolve({ starting: null, problem: { about: tableId, text } }).run(
         RefreshBoard.make({ venueId: $.props.venueId })
       ),
     PressedStop: ($, { sessionId }) =>
-      $.evolve({ confirmingStop: sessionId, problem: null, notice: null }),
+      $.evolve({
+        confirmingStop: sessionId,
+        choosing: null,
+        problem: null,
+        notice: null,
+      }),
     PressedKeepPlaying: ($) => $.evolve({ confirmingStop: null }),
     ConfirmedStop: ($, { sessionId }) =>
       $.model.stopping
@@ -383,6 +463,156 @@ export const BoardViewNoDeps = Html.component({
         ? DateTime.toEpochMillis(read.now)
         : model.now + model.offset;
 
+    /**
+     * Start on a Free Table. With no Packages for its Table type, Start
+     * starts an Open session at once. With Packages, it first offers Open or
+     * one of them.
+     */
+    const startView = (
+      table: BoardTable,
+      tableType: BoardTableType,
+      packages: readonly Package[]
+    ) => {
+      if (!h.props.canStart || !tableType.hasRateRules) {
+        return null;
+      }
+
+      const disabled = model.starting === null ? undefined : "";
+
+      const start = (chosen: Package | null) =>
+        Message.PressedStart({
+          tableId: table.id,
+          tableName: table.name,
+          packageId: chosen === null ? null : chosen.id,
+          packageName: chosen === null ? null : chosen.name,
+        });
+
+      if (packages.length > 0 && model.choosing === table.id) {
+        return h.div
+          .class("board-picker")
+          .attr("role", "group")
+          .attr("aria-label", `Start Table ${table.name} with`)
+          .children(
+            h.button
+              .class("button button-primary board-action")
+              .attrs({ type: "button", disabled })
+              .on("click", start(null))
+              .children(h.span.children("Open session")),
+            ...packages.map((offered) =>
+              h.button
+                .class("button button-primary board-action")
+                .attrs({ type: "button", disabled })
+                .on("click", start(offered))
+                .children(
+                  h.span.children(offered.name),
+                  h.span
+                    .class("money")
+                    .children(rupiahText(offered.terms.price))
+                )
+            ),
+            h.button
+              .class("button button-quiet board-action")
+              .attr("type", "button")
+              .on("click", Message.PressedCancelChoose())
+              .children("Cancel")
+          );
+      }
+
+      return h.button
+        .class("button button-primary board-action")
+        .attrs({ type: "button", disabled })
+        .on(
+          "click",
+          packages.length > 0
+            ? Message.PressedChoose({ tableId: table.id })
+            : start(null)
+        )
+        .children(model.starting === table.id ? "Starting…" : "Start");
+    };
+
+    /** An Open session: how long it has run, and its table time so far. */
+    const openBody = (
+      session: RunningSession,
+      now: number,
+      time: ReturnType<typeof timeIn>
+    ) => {
+      const running = clockText(
+        now - DateTime.toEpochMillis(session.startedAt)
+      );
+
+      return h.div
+        .class("board-table-body")
+        .children(
+          h.p
+            .class("board-clock")
+            .attr("aria-label", `Running for ${running}`)
+            .children(running),
+          h.p
+            .class("muted")
+            .children(
+              `Since ${time(session.startedAt)} · about ${rupiahText(
+                session.estimate
+              )} so far`
+            )
+        );
+    };
+
+    /**
+     * A Package session: the time left on its Package, then Time's up with
+     * the overtime running. Qulo never stops it: a person decides.
+     */
+    const packageBody = (
+      session: RunningSession,
+      running: RunningPackage,
+      now: number,
+      time: ReturnType<typeof timeIn>
+    ) => {
+      const runsOut = DateTime.toEpochMillis(running.runsOutAt);
+      const sofar = `about ${rupiahText(session.estimate)} so far`;
+
+      if (phaseAt(running, now) === "times-up") {
+        const overtime = clockText(now - runsOut);
+
+        return h.div
+          .class("board-table-body")
+          .children(
+            h.p.class("board-times-up").children("Time’s up"),
+            h.p
+              .class("board-overtime")
+              .attr("aria-label", `Overtime ${overtime}`)
+              .children(`+${overtime} overtime`),
+            h.p
+              .class("muted")
+              .children(
+                h.span
+                  .class("board-package-name")
+                  .children(running.packageName),
+                ` ended ${time(running.runsOutAt)} · ${sofar}`
+              )
+          );
+      }
+
+      const left = clockText(runsOut - now);
+
+      return h.div
+        .class("board-table-body")
+        .children(
+          h.p
+            .class("board-clock")
+            .attr("aria-label", `${left} left`)
+            .children(`${left} left`),
+          h.p
+            .class("muted")
+            .children(
+              h.span.class("board-package-name").children(running.packageName),
+              ` · ends ${time(running.runsOutAt)}`
+            ),
+          h.p
+            .class("muted")
+            .children(`Since ${time(session.startedAt)} · ${sofar}`)
+        );
+    };
+
     const tableCard = (
       read: Board,
       table: BoardTable,
@@ -403,58 +633,39 @@ export const BoardViewNoDeps = Html.component({
                   h.span.class("board-status").children("Free")
                 ),
               h.div.class("board-table-body"),
-              h.props.canStart && tableType.hasRateRules
-                ? h.button
-                    .class("button button-primary board-action")
-                    .attrs({
-                      type: "button",
-                      disabled: model.starting === null ? undefined : "",
-                    })
-                    .on(
-                      "click",
-                      Message.PressedStart({
-                        tableId: table.id,
-                        tableName: table.name,
-                      })
-                    )
-                    .children(
-                      model.starting === table.id ? "Starting…" : "Start"
-                    )
-                : null,
+              startView(table, tableType, packagesOf(read, tableType)),
               problemFor(table.id)
             ),
         onSome: (session) => {
           const confirming = model.confirmingStop === session.sessionId;
+          const now = nowOf(read);
 
-          const running = clockText(
-            nowOf(read) - DateTime.toEpochMillis(session.startedAt)
+          const phase = Option.map(session.package, (running) =>
+            phaseAt(running, now)
           );
+
+          const marked =
+            statusOfPhase[
+              Option.getOrElse(phase, (): PackagePhase => "counting")
+            ];
 
           return h.li
             .class("board-table")
-            .attr("data-status", "playing")
+            .attr("data-status", marked.status)
             .children(
               h.div
                 .class("board-table-head")
                 .children(
                   h.span.class("board-table-name").children(table.name),
-                  h.span.class("board-status").children("Playing")
+                  h.span
+                    .class("board-status")
+                    .attr("role", "status")
+                    .children(marked.label)
                 ),
-              h.div
-                .class("board-table-body")
-                .children(
-                  h.p
-                    .class("board-clock")
-                    .attr("aria-label", `Running for ${running}`)
-                    .children(running),
-                  h.p
-                    .class("muted")
-                    .children(
-                      `Since ${time(session.startedAt)} · about ${rupiahText(
-                        session.estimate
-                      )} so far`
-                    )
-                ),
+              Option.match(session.package, {
+                onNone: () => openBody(session, now, time),
+                onSome: (running) => packageBody(session, running, now, time),
+              }),
               h.props.canStop && !confirming
                 ? h.button
                     .class("button button-quiet board-action")

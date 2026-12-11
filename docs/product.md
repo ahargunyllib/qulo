@@ -46,6 +46,7 @@ Defaults fit Indonesian venues: prices in rupiah, the Asia/Jakarta time zone, an
 - Move a **Session** to another **Table**. Each **Segment** is priced by its own **Table type**.
 - Mark a **Table** as Reserved, with an optional note such as "Budi, 20:00".
 - A **Package session** shows "Time's up" when its time runs out. Qulo never stops a **Session** by itself. A person decides.
+- Start offers an **Open session** or one of the active **Packages** of the **Table**'s **Table type**, or starts an **Open session** at once when that **Table type** has none. The **Session** copies the **Package**'s terms when it starts, so editing or archiving the **Package** later never changes it. Its card shows the time left, turns amber "Ending soon" for the warning, then red "Time's up" with the overtime running. Every tablet changes at the same moment, by the server clock. Time's up comes at the start's whole minute plus the **Package**'s minutes, as pricing counts whole minutes (P1), so it can come up to 59 seconds before a stopwatch would. (Proposed.)
 
 ### Sell food and drinks
 
