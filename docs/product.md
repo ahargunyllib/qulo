@@ -88,13 +88,15 @@ Real nights go wrong: a cashier forgets to press start, a customer pays with the
 
 Every rule in _italics_ is a **Venue setting**. The steps show the suggested answer.
 
-1. A **Session** has one or more **Segments**. Each **Segment** has a **Table**, a start and an end.
-2. Each **Segment** is split wherever a **Time window** of its **Table type** begins or ends, in the **Venue**'s local time. On a **Special date**, that date's **Time windows** replace the weekly ones. Each piece is priced at its **Rate rule**.
+1. A **Session** has one or more **Segments**. Each **Segment** has a **Table**, a start and an end. Pricing counts whole minutes and drops the seconds of each start and end.
+2. Each **Segment** is split wherever a **Time window** of its **Table type** begins or ends, in the **Venue**'s local time. On a **Special date**, that date's **Time windows** replace the weekly ones from 00:00 to 24:00 of that date. A **Special date** window that crosses midnight wraps to the start of the same date. Each piece is priced at its **Rate rule**, and pieces next to each other at the same rate are joined. Across a daylight saving change, pieces count the minutes that really passed.
 3. For a **Package session**, the first part of the time is covered by the **Package** price. Time played after the **Package** ends is priced _by the **Rate rules** in step 2, or at the **Package**'s own hourly rate_. When the **Session** moves to a **Table** of another **Table type**, _the **Package** keeps counting, the move is allowed only within the same **Table type**, or the **Package** ends at the move_.
-4. Billable time for the whole **Session** rounds _up_ to the _**Rounding step**_, after _0 grace minutes_ past a whole step that are not billed. For a **Package session**, only the time after the **Package** counts. The extra minutes are priced at the rate of the last piece.
-5. If table time costs less than the _**Minimum charge**_, the **Minimum charge** applies, _to **Open sessions** only_.
+4. Billable time for the whole **Session** rounds _up_ to the _**Rounding step**_, after _0 grace minutes_ past a whole step that are not billed. For a **Package session**, only the time after the **Package** counts. Minutes that rounding adds are priced at the rate of the last piece. Minutes that rounding takes away come off the last piece first, then the piece before it, so no piece bills fewer than zero minutes.
+5. If table time costs less than the _**Minimum charge**_, the **Minimum charge** applies, _to **Open sessions** only_. A **Line** adds the difference. When it applies to every **Session**, the **Package** price counts as table time.
 6. **Orders** are added at the prices copied when they were ordered.
 7. The discount applies next, then the service charge _on table time and on food and drinks_, then tax _on the total after service_. _Prices exclude tax_. Each one is a separate **Line**.
+   - A discount amount never goes above the subtotal. The discount is split between table time and food and drinks in proportion to each, so the service charge applies to what is left of each part. The table time share rounds half up, and the rest goes to food and drinks.
+   - When prices include tax, the tax **Line** shows the tax already inside the total, `amount × rate ÷ (100% + rate)`, and adds nothing.
 8. The total _isn't rounded_. A **Venue** can round it to the nearest Rp100, Rp500 or Rp1,000, as a separate **Line**.
 
 All amounts are whole rupiah. Each step rounds to the nearest rupiah, and halves round up. **Overrides** and **Corrections** come after pricing, as their own **Lines**.
