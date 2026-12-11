@@ -13,6 +13,7 @@ import {
   VenueId,
   VenueName,
   VenueNameInput,
+  confirmsVenueName,
   starterRoles,
   suggestedVenueSettings,
 } from "../src/index.ts";
@@ -29,6 +30,21 @@ describe(VenueNameInput, () => {
   it.each(["", "   ", "x".repeat(81)])("refuses %j", (name) => {
     expect(Option.isNone(decodeName(name))).toBeTruthy();
   });
+});
+
+describe(confirmsVenueName, () => {
+  const name = VenueName.make("Rack & Roll");
+
+  it.each(["Rack & Roll", "  Rack & Roll  "])("accepts %j", (typed) => {
+    expect(confirmsVenueName(typed, name)).toBeTruthy();
+  });
+
+  it.each(["rack & roll", "Rack and Roll", "Rack & Roll!", ""])(
+    "refuses %j",
+    (typed) => {
+      expect(confirmsVenueName(typed, name)).toBeFalsy();
+    }
+  );
 });
 
 describe("VenueCreated.v2", () => {

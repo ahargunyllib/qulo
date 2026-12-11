@@ -191,6 +191,15 @@ export const OwnerHandedOver = makeEvent("OwnerHandedOver.v1", {
 
 export type OwnerHandedOver = typeof OwnerHandedOver.Type;
 
+/**
+ * The Owner deleted the Venue. From then on its VenueObject refuses every
+ * Command and read as not found. Once the Venue's D1 rows are deleted, it
+ * erases its storage, this Event and the rest of the log with it.
+ */
+export const VenueDeleted = makeEvent("VenueDeleted.v1", {});
+
+export type VenueDeleted = typeof VenueDeleted.Type;
+
 /** Every Event a Venue writes. */
 export const VenueEvent = Schema.Union([
   VenueCreatedV1,
@@ -204,6 +213,7 @@ export const VenueEvent = Schema.Union([
   MemberRoleChanged,
   MemberRemoved,
   OwnerHandedOver,
+  VenueDeleted,
 ]);
 
 export type VenueEvent = typeof VenueEvent.Type;

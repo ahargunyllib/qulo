@@ -20,9 +20,10 @@ const Message = HomeMessage;
 /** Why a Venue page sent the User here. */
 const noticeText: ReadonlyMap<string, string> = new Map([
   ["left", "You left the Venue. It no longer shows here."],
+  ["deleted", "You deleted the Venue. All of its data is erased."],
   [
     "not-a-member",
-    "You aren’t a Member of that Venue anymore, or the link is wrong. If you need it again, ask its Owner for a new Invite.",
+    "You can’t open that Venue. It was deleted, you aren’t its Member anymore, or the link is wrong. If you still need it, ask its Owner for a new Invite.",
   ],
 ]);
 

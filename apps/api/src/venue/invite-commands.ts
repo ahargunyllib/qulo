@@ -35,7 +35,9 @@ import {
   loadSettings,
   loadVenueFacts,
   refuseUnless,
+  requireVenue,
   VenueAlarm,
+  VenueGone,
 } from "./commands.ts";
 import { loadRoles } from "./role-commands.ts";
 
@@ -575,10 +577,12 @@ export const acceptInvite = Effect.fn("VenueObject.acceptInvite")(function* (
 }, Effect.scoped);
 
 /** Either refusal a Command can answer with, besides its value. */
-type Refusal = CommandRefused | InviteRejected;
+type Refusal = CommandRefused | VenueGone | InviteRejected;
 
 const isRefusal = (failure: unknown): failure is Refusal =>
-  failure instanceof CommandRefused || failure instanceof InviteRejected;
+  failure instanceof CommandRefused ||
+  failure instanceof VenueGone ||
+  failure instanceof InviteRejected;
 
 /**
  * What a call answers across the VenueObject's RPC boundary: its value, or
@@ -591,6 +595,7 @@ const outcomeOf = <A, I>(value: Schema.Codec<A, I>) => {
   const schema = Schema.Union([
     Schema.TaggedStruct("Done", { value }),
     CommandRefused,
+    VenueGone,
     InviteRejected,
   ]);
 
@@ -599,7 +604,8 @@ const outcomeOf = <A, I>(value: Schema.Codec<A, I>) => {
 
   return {
     to: <E, R>(effect: Effect.Effect<A, Refusal | E, R>) =>
-      effect.pipe(
+      requireVenue().pipe(
+        Effect.andThen(effect),
         Effect.map((done) => ({ _tag: "Done" as const, value: done })),
         Effect.catchIf(
           (failure): failure is Refusal => isRefusal(failure),

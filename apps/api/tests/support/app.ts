@@ -13,6 +13,7 @@ import * as Auth from "../../src/auth/auth.ts";
 import type { GoogleClient } from "../../src/auth/google-sign-in.ts";
 import * as Mailer from "../../src/mail/mailer.ts";
 import { fromSettingsOutcome } from "../../src/venue/commands.ts";
+import { DeletedVenueOutcome } from "../../src/venue/delete-venue.ts";
 import * as Venues from "../../src/venue/http.ts";
 import {
   InvitedOutcome,
@@ -148,6 +149,10 @@ export const makeApp = (options: AppOptions = {}) => {
           Effect.promise(
             async () => await venueObject(command.venueId).leaveVenue(command)
           ).pipe(Effect.flatMap(MemberOutcome.from)),
+        deleteVenue: (command) =>
+          Effect.promise(
+            async () => await venueObject(command.venueId).deleteVenue(command)
+          ).pipe(Effect.flatMap(DeletedVenueOutcome.from)),
         handOverOwner: (command) =>
           Effect.promise(
             async () =>
@@ -220,6 +225,7 @@ export const makeApp = (options: AppOptions = {}) => {
     call,
     sqlite: database.sqlite,
     d1Outage: database.outage,
+    holdNextD1Batch: database.holdNextBatch,
     venueObject,
   };
 };

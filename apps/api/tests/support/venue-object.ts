@@ -10,6 +10,8 @@ import type {
 } from "../../src/venue/commands.ts";
 import * as Commands from "../../src/venue/commands.ts";
 import * as D1Rows from "../../src/venue/d1-rows.ts";
+import type { DeleteVenue } from "../../src/venue/delete-venue.ts";
+import * as Deletion from "../../src/venue/delete-venue.ts";
 import type {
   AcceptInvite,
   InviteMember,
@@ -48,11 +50,30 @@ afterEach(async () => {
 /**
  * One VenueObject's Command logic, as the real object runs it, over an
  * in-memory SQLite for its storage and the given in-memory D1. The alarm only
- * records when it was asked to wake.
+ * records when it was asked to wake. Erasing drops every table, as
+ * `deleteAll()` does, and forgets the alarm.
  */
 export const makeVenueObject = (d1: ReturnType<typeof makeDatabase>) => {
   const storage = makeVenueStorage();
   const alarms: DateTime.Utc[] = [];
+  const state = { erased: false };
+
+  const erase = () => {
+    const tables = storage.sqlite
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+      .all()
+      .map((row) => String(row.name));
+
+    storage.sqlite.exec("PRAGMA foreign_keys = OFF");
+
+    for (const table of tables) {
+      storage.sqlite.exec(`DROP TABLE "${table}"`);
+    }
+
+    storage.sqlite.exec("PRAGMA foreign_keys = ON");
+    alarms.splice(0);
+    state.erased = true;
+  };
 
   const runtime = ManagedRuntime.make(
     Layer.mergeAll(
@@ -64,6 +85,10 @@ export const makeVenueObject = (d1: ReturnType<typeof makeDatabase>) => {
             alarms.push(at);
           }),
       }),
+      Layer.succeed(Commands.VenueStorage)({
+        erase: Effect.sync(erase),
+        erased: Effect.sync(() => state.erased),
+      }),
       SecureRandom.layerWebCrypto
     )
   );
@@ -73,6 +98,8 @@ export const makeVenueObject = (d1: ReturnType<typeof makeDatabase>) => {
   return {
     sqlite: storage.sqlite,
     alarms,
+    /** Whether the object erased its storage. */
+    erased: () => state.erased,
     createVenue: async (command: CreateVenue) =>
       await runtime.runPromise(Commands.createVenue(command)),
     /** The encoded outcome, as the real object answers over RPC. */
@@ -137,6 +164,11 @@ export const makeVenueObject = (d1: ReturnType<typeof makeDatabase>) => {
     handOverOwner: async (command: HandOverOwner) =>
       await runtime.runPromise(
         Members.MemberOutcome.to(Members.handOverOwner(command))
+      ),
+    /** The encoded outcome, as the real object answers over RPC. */
+    deleteVenue: async (command: DeleteVenue) =>
+      await runtime.runPromise(
+        Deletion.DeletedVenueOutcome.to(Deletion.deleteVenue(command))
       ),
     /** What the real object's alarm runs. */
     alarm: async () => {

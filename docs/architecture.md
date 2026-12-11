@@ -111,7 +111,7 @@ Every type ends in `.v1`. A merged event version never changes. A breaking chang
 | `reports` | `SessionStopped`, `OrderAdded`, `OrderVoided`, `BillPaid` | Daily revenue, table usage and item sales per **Business day** in D1 |
 | `receipts` | `BillPaid` | A frozen **Receipt** snapshot in D1, under a token that is hard to guess |
 | `email` | `MemberInvited` | The invite email, through the `Mailer`, from M4. Skipped for **Demo venues**. Until then the Worker sends it, because the **Event** holds only the token's hash and the link can't be rebuilt from it. |
-| `cleanup` | `VenueDeleted` | Deletes the venue's memberships, invites, receipts and read models in D1 |
+| `cleanup` | `VenueDeleted` | Deletes the venue's memberships, invites, receipts and read models in D1. Until M4, the `VenueObject` deletes the D1 rows itself: see [Deleting a Venue](#deleting-a-venue). |
 
 The **Board** does not go through the queue. The `VenueObject` pushes to WebSockets directly, because queue batching adds seconds.
 
@@ -138,7 +138,7 @@ Every query on venue data in D1 is scoped by a `venue_id` that comes from a chec
 
 | Table | Holds |
 | --- | --- |
-| `venue` | one row: the **Venue**'s id, name, **Owner**, demo flag and created at |
+| `venue` | one row: the **Venue**'s id, name, **Owner**, demo flag, created at, and when it was deleted |
 | `settings` | every **Venue setting**, one row each with a JSON value: see [the list in the product doc](./product.md#venue-settings) |
 | `roles`, `members`, `invites` | custom **Roles** and their **Permissions**, **Members** and pending **Invites** |
 | `table_types`, `rate_rules`, `special_dates`, `packages` | pricing setup |
@@ -160,6 +160,18 @@ Every timestamp in D1 and in the `VenueObject` is stored in UTC. Local time, fro
 Schema migrations live in `apps/api/venue-migrations` and run when a `VenueObject` starts, before it handles its first **Command**. Alchemy's `SqlMigrations` reads them when the Worker is built, carries them in its bundle, and records each one in the `migrations` table. Like events, merged migrations are append-only.
 
 The **Owner** is built in, so it has no row in either `roles` table. A **Member** whose Role id is `owner` is the **Owner**. Handing over the **Owner** **Role** changes two `members` rows and the `venue` row in one transaction, so a **Venue** always has exactly one **Owner**. A **Member** who leaves or is removed loses their `members` row, so the `VenueObject` refuses their next **Command**, and the D1 copy hides the **Venue** from them as soon as it catches up. `MemberRemoved` covers both: when its actor is the **Member**, they left. A **Role**'s name is unique in its **Venue**, compared without case after trimming, and no **Role** may take the name Owner. A change to a **Role**'s **Permissions** applies to its **Members** from their next request, because the `VenueObject` reads the actor's **Role** from its own tables for every **Command**.
+
+### Deleting a Venue
+
+Only the **Owner** deletes a **Venue**, and only after typing its name. The `VenueObject` checks both again. Deleting must never leave a half-deleted **Venue**, so it runs in three steps, and each one is safe to repeat:
+
+1. In one transaction, the `VenueObject` drops every row of `d1_behind`, writes `VenueDeleted.v1` and sets `deleted_at` on its `venue` row. From then on it refuses every **Command** and read as not found, and the Worker answers 404. Writing **Events** checks `deleted_at` inside each transaction, so a **Command** that started earlier writes nothing.
+2. It deletes the **Venue**'s D1 rows: `venues`, `memberships`, `roles` and `invites`. This is the D1 write of `VenueDeleted.v1`, so a failure is retried from the alarm like any other. The `VenueObject` sends its D1 writes one at a time, so a write already on its way lands before the delete and can't bring a row back.
+3. Once nothing is behind, it erases its storage with `deleteAll()`, the **Event** log too, and deletes its alarm.
+
+In M1 the `VenueObject` deletes the D1 rows itself (ADR 0007). M4 moves that into the `cleanup` **Handler**, which also deletes receipts and read models. The outbox isn't built yet, so `VenueDeleted.v1` never reaches the queue before the log is erased. M4 must send it before step 3.
+
+While D1 is down, D1 still lists the deleted **Venue**, the way it lags after any **Command** ([ADR 0007](./adr/0007-venue-object-writes-its-d1-rows.md)). Every page that asks the `VenueObject` gets 404. The former **Owner** can create a new **Venue** once the `venues` row is gone, because the one-**Venue** rule reads `venues.owner_id`.
 
 ## Sign-in and authorization
 

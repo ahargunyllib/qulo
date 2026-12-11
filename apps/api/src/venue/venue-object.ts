@@ -3,7 +3,7 @@ import * as SQL from "@alchemy.run/cloudflare/D1/SQL";
 import { D1Client } from "@effect/sql-d1";
 import { SqliteClient } from "@effect/sql-sqlite-do";
 import { Venue } from "@qulo/domain";
-import { DateTime, Effect, Layer, Schema } from "effect";
+import { DateTime, Effect, Layer, Ref, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import * as Str from "effect/String";
 
@@ -18,8 +18,14 @@ import {
   readSettings,
   toSettingsOutcome,
   VenueAlarm,
+  VenueStorage,
 } from "./commands.ts";
 import * as D1Rows from "./d1-rows.ts";
+import {
+  DeletedVenueOutcome,
+  DeleteVenue,
+  deleteVenue,
+} from "./delete-venue.ts";
 import {
   AcceptInvite,
   acceptInvite,
@@ -85,6 +91,7 @@ const decodeChangeMemberRole = Schema.decodeUnknownEffect(ChangeMemberRole);
 const decodeRemoveMember = Schema.decodeUnknownEffect(RemoveMember);
 const decodeLeaveVenue = Schema.decodeUnknownEffect(LeaveVenue);
 const decodeHandOverOwner = Schema.decodeUnknownEffect(HandOverOwner);
+const decodeDeleteVenue = Schema.decodeUnknownEffect(DeleteVenue);
 
 /**
  * One per Venue, named by the Venue's id. It handles every Command for its
@@ -111,6 +118,10 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
     return Effect.gen(function* () {
       yield* migrations.apply().pipe(Effect.orDie);
 
+      // Set once Delete Venue erases the storage. The tables are gone then, so
+      // every call answers that the Venue is gone without asking them.
+      const erased = yield* Ref.make(false);
+
       const services = yield* Layer.build(
         Layer.mergeAll(
           SqliteClient.layer({ storage: state.raw.storage, ...columnNames }),
@@ -122,6 +133,20 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
               Effect.promise(async () => {
                 await state.raw.storage.setAlarm(DateTime.toEpochMillis(at));
               }),
+          }),
+          Layer.succeed(VenueStorage)({
+            erase: Effect.promise(async () => {
+              // deleteAll() keeps the alarm, so it goes after.
+              await state.raw.storage.deleteAll();
+            }).pipe(
+              Effect.andThen(Ref.set(erased, true)),
+              Effect.andThen(
+                Effect.promise(async () => {
+                  await state.raw.storage.deleteAlarm();
+                })
+              )
+            ),
+            erased: Ref.get(erased),
           }),
           SecureRandom.layerWebCrypto
         )
@@ -245,6 +270,14 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
             Effect.orDie,
             Effect.flatMap(handOverOwner),
             MemberOutcome.to,
+            Effect.provide(services)
+          ),
+        /** Answers an encoded outcome: the Venue's id, or why it was refused. */
+        deleteVenue: (command: typeof DeleteVenue.Encoded) =>
+          decodeDeleteVenue(command).pipe(
+            Effect.orDie,
+            Effect.flatMap(deleteVenue),
+            DeletedVenueOutcome.to,
             Effect.provide(services)
           ),
         alarm: () =>

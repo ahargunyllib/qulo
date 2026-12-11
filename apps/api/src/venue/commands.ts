@@ -74,6 +74,26 @@ export class CommandRefused extends Schema.TaggedError<CommandRefused>()(
   }
 ) {}
 
+/**
+ * The Venue was deleted, or this object never held one. The Worker answers
+ * it as not found.
+ */
+export class VenueGone extends Schema.TaggedError<VenueGone>()(
+  "VenueGone",
+  {}
+) {}
+
+/** The VenueObject's storage as a whole, beyond its SQL. */
+export class VenueStorage extends Context.Service<
+  VenueStorage,
+  {
+    /** Erases every table, the Event log too, and the alarm, for good. */
+    readonly erase: Effect.Effect<void>;
+    /** Whether this instance erased its storage, so its tables are gone. */
+    readonly erased: Effect.Effect<boolean>;
+  }
+>()("api/venue/VenueStorage") {}
+
 /** Wakes the VenueObject later, to finish work such as D1 rows that fell behind. */
 export class VenueAlarm extends Context.Service<
   VenueAlarm,
@@ -127,16 +147,53 @@ export const loadVenueFacts = Effect.fn("VenueObject.loadVenueFacts")(
   }
 );
 
+/**
+ * Whether the object holds a Venue that wasn't deleted. Asks nothing of its
+ * tables once they are erased.
+ */
+const venueStands = Effect.fn("VenueObject.venueStands")(function* () {
+  const storage = yield* VenueStorage;
+
+  if (yield* storage.erased) {
+    return false;
+  }
+
+  const sql = yield* SqlClient.SqlClient;
+
+  const venue = yield* SqlSchema.findOneOption({
+    Request: Schema.Void,
+    Result: Schema.Struct({ deletedAt: Schema.NullOr(Schema.String) }),
+    execute: () => sql`SELECT deleted_at FROM venue`,
+  })(undefined);
+
+  return Option.exists(venue, (row) => row.deletedAt === null);
+});
+
+/**
+ * Fails with `VenueGone` if the Venue was deleted. Every call but Create
+ * Venue starts with it, and so does every write of Events, inside its
+ * transaction, so nothing is written after the Venue is deleted.
+ */
+export const requireVenue = Effect.fn("VenueObject.requireVenue")(function* () {
+  const stands = yield* venueStands();
+
+  return yield* stands ? Effect.void : new VenueGone();
+});
+
 const encodeEvent = Schema.encodeSync(VenueEvent);
 
 /**
  * Appends Events to the log and marks their D1 rows as behind. Call it inside
- * the Command's transaction, so the Events commit with the state they describe.
+ * the Command's transaction, so the Events commit with the state they
+ * describe. Fails with `VenueGone`, so the transaction writes nothing, if the
+ * Venue was deleted after the Command began.
  */
 export const appendEvents = Effect.fn("VenueObject.appendEvents")(function* (
   events: readonly VenueEvent[]
 ) {
   const sql = yield* SqlClient.SqlClient;
+
+  yield* requireVenue();
 
   for (const event of events) {
     const { payload, ...envelope } = encodeEvent(event);
@@ -210,9 +267,8 @@ const decodeEvent = Schema.decodeUnknownEffect(VenueEvent);
 /**
  * Writes the D1 rows of every Event still behind, then forgets them. If D1
  * fails, the Events stay behind and the alarm tries again later (ADR 0007).
- * Safe to run any number of times.
  */
-export const catchUpD1 = Effect.fn("VenueObject.catchUpD1")(function* () {
+const writeBehind = Effect.fn("VenueObject.writeBehind")(function* () {
   const sql = yield* SqlClient.SqlClient;
   const d1Rows = yield* D1Rows;
   const alarm = yield* VenueAlarm;
@@ -254,6 +310,69 @@ export const catchUpD1 = Effect.fn("VenueObject.catchUpD1")(function* () {
             attempts,
           });
         }),
+    })
+  );
+});
+
+/** Whether every Event's D1 rows are written. */
+const nothingBehind = Effect.fn("VenueObject.nothingBehind")(function* () {
+  const sql = yield* SqlClient.SqlClient;
+
+  const behind = yield* SqlSchema.findAll({
+    Request: Schema.Void,
+    Result: Schema.Struct({ eventId: Schema.String }),
+    execute: () => sql`SELECT event_id FROM d1_behind LIMIT 1`,
+  })(undefined);
+
+  return behind.length === 0;
+});
+
+/**
+ * Erases the storage. If that fails, the alarm tries again, since it finds
+ * the Venue deleted and nothing behind.
+ */
+const eraseStorage = Effect.fn("VenueObject.eraseStorage")(function* () {
+  const storage = yield* VenueStorage;
+  const alarm = yield* VenueAlarm;
+
+  yield* storage.erase.pipe(
+    Effect.andThen(Effect.logInfo("Venue storage erased")),
+    Effect.catchCause((cause) =>
+      Effect.gen(function* () {
+        const now = yield* DateTime.now;
+
+        yield* alarm.wakeAt(DateTime.addDuration(now, firstCheck));
+        yield* Effect.logWarning(
+          "Erasing the Venue's storage failed; the alarm retries",
+          cause
+        );
+      })
+    )
+  );
+});
+
+/**
+ * Catches D1 up with the Events still behind (ADR 0007). Once a deleted
+ * Venue has nothing left behind, its D1 rows are gone, so it erases the
+ * storage. One catch-up runs at a time. Safe to run any number of times, and
+ * from the alarm.
+ */
+export const catchUpD1 = Effect.fn("VenueObject.catchUpD1")(function* () {
+  const d1Rows = yield* D1Rows;
+  const storage = yield* VenueStorage;
+
+  yield* d1Rows.oneAtATime(
+    Effect.gen(function* () {
+      if (yield* storage.erased) {
+        return;
+      }
+
+      yield* writeBehind();
+
+      // Another call may have added Events while this one wrote, so count again.
+      if (!(yield* venueStands()) && (yield* nothingBehind())) {
+        yield* eraseStorage();
+      }
     })
   );
 });
@@ -450,6 +569,7 @@ export const changeSettings = Effect.fn("VenueObject.changeSettings")(
 export const SettingsOutcome = Schema.Union([
   Schema.TaggedStruct("Settings", { settings: VenueSettings }),
   CommandRefused,
+  VenueGone,
 ]);
 
 /**
@@ -457,12 +577,14 @@ export const SettingsOutcome = Schema.Union([
  * failure besides a refusal is a bug or an outage, so it dies.
  */
 export const toSettingsOutcome = <E, R>(
-  effect: Effect.Effect<VenueSettings, CommandRefused | E, R>
+  effect: Effect.Effect<VenueSettings, CommandRefused | VenueGone | E, R>
 ) =>
-  effect.pipe(
+  requireVenue().pipe(
+    Effect.andThen(effect),
     Effect.map((settings) => ({ _tag: "Settings" as const, settings })),
     Effect.catchIf(
-      (failure): failure is CommandRefused => failure instanceof CommandRefused,
+      (failure): failure is CommandRefused | VenueGone =>
+        failure instanceof CommandRefused || failure instanceof VenueGone,
       Effect.succeed
     ),
     Effect.flatMap(Schema.encodeEffect(SettingsOutcome)),
