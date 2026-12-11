@@ -12,6 +12,7 @@ import { VenueInvitesPage } from "../pages/venue-invites.ts";
 import { VenueMembersPage } from "../pages/venue-members.ts";
 import { VenueRolesPage } from "../pages/venue-roles.ts";
 import { VenueSettingsPage } from "../pages/venue-settings.ts";
+import { VenueTablesPage } from "../pages/venue-tables.ts";
 import { VenuePage } from "../pages/venue.ts";
 import { AppRoute } from "../routes.ts";
 
@@ -58,6 +59,11 @@ const pageFor = (
         }),
       VenueRoles: ({ params }) =>
         VenueRolesPage(h, {
+          key: params.venueId,
+          props: { venueId: params.venueId },
+        }),
+      VenueTables: ({ params }) =>
+        VenueTablesPage(h, {
           key: params.venueId,
           props: { venueId: params.venueId },
         }),

@@ -596,3 +596,62 @@ select.input {
 .member-email {
   overflow-wrap: anywhere;
 }
+
+/* Tables: the setup step and the Tables page */
+
+.table-setup-list,
+.table-list {
+  display: grid;
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.table-setup-row {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.875rem;
+  border: 1px solid var(--line);
+  border-radius: calc(var(--radius) - 0.25rem);
+}
+
+.table-setup-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.75rem;
+  align-items: start;
+}
+
+.table-setup-footer,
+.table-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.table-row {
+  min-height: var(--tap);
+  padding: 0.5rem 0.5rem 0.5rem 0.875rem;
+  border: 1px solid var(--line);
+  border-radius: calc(var(--radius) - 0.25rem);
+}
+
+.table-name {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.table-type-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.table-type-heading h2 {
+  margin: 0;
+}

@@ -57,6 +57,7 @@ const setUp = async () => {
       ownsAVenue: false,
       name: VenueName.make("Rack & Roll"),
       settings: suggestedVenueSettings,
+      tableTypes: [],
     })
   );
 

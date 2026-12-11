@@ -68,6 +68,27 @@ import {
   SaveRole,
   saveRole,
 } from "./role-commands.ts";
+import {
+  ArchivedTableOutcome,
+  ArchivedTableTypeOutcome,
+  ArchiveTable,
+  archiveTable,
+  ArchiveTableType,
+  archiveTableType,
+  ListTables,
+  listTables,
+  OrderedTablesOutcome,
+  ReorderTables,
+  reorderTables,
+  SavedTableOutcome,
+  SavedTableTypeOutcome,
+  SaveTable,
+  saveTable,
+  SaveTableType,
+  saveTableType,
+  TablesOutcome,
+} from "./table-commands.ts";
+import { noRunningSessions } from "./table-rows.ts";
 
 const columnNames = {
   transformQueryNames: Str.camelToSnake,
@@ -92,6 +113,12 @@ const decodeRemoveMember = Schema.decodeUnknownEffect(RemoveMember);
 const decodeLeaveVenue = Schema.decodeUnknownEffect(LeaveVenue);
 const decodeHandOverOwner = Schema.decodeUnknownEffect(HandOverOwner);
 const decodeDeleteVenue = Schema.decodeUnknownEffect(DeleteVenue);
+const decodeListTables = Schema.decodeUnknownEffect(ListTables);
+const decodeSaveTableType = Schema.decodeUnknownEffect(SaveTableType);
+const decodeArchiveTableType = Schema.decodeUnknownEffect(ArchiveTableType);
+const decodeSaveTable = Schema.decodeUnknownEffect(SaveTable);
+const decodeArchiveTable = Schema.decodeUnknownEffect(ArchiveTable);
+const decodeReorderTables = Schema.decodeUnknownEffect(ReorderTables);
 
 /**
  * One per Venue, named by the Venue's id. It handles every Command for its
@@ -148,6 +175,7 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
             ),
             erased: Ref.get(erased),
           }),
+          noRunningSessions,
           SecureRandom.layerWebCrypto
         )
       );
@@ -278,6 +306,49 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
             Effect.orDie,
             Effect.flatMap(deleteVenue),
             DeletedVenueOutcome.to,
+            Effect.provide(services)
+          ),
+        /** Each Table call answers an encoded outcome: its value, or why it was refused. */
+        listTables: (request: typeof ListTables.Encoded) =>
+          decodeListTables(request).pipe(
+            Effect.orDie,
+            Effect.flatMap(listTables),
+            TablesOutcome.to,
+            Effect.provide(services)
+          ),
+        saveTableType: (command: typeof SaveTableType.Encoded) =>
+          decodeSaveTableType(command).pipe(
+            Effect.orDie,
+            Effect.flatMap(saveTableType),
+            SavedTableTypeOutcome.to,
+            Effect.provide(services)
+          ),
+        archiveTableType: (command: typeof ArchiveTableType.Encoded) =>
+          decodeArchiveTableType(command).pipe(
+            Effect.orDie,
+            Effect.flatMap(archiveTableType),
+            ArchivedTableTypeOutcome.to,
+            Effect.provide(services)
+          ),
+        saveTable: (command: typeof SaveTable.Encoded) =>
+          decodeSaveTable(command).pipe(
+            Effect.orDie,
+            Effect.flatMap(saveTable),
+            SavedTableOutcome.to,
+            Effect.provide(services)
+          ),
+        archiveTable: (command: typeof ArchiveTable.Encoded) =>
+          decodeArchiveTable(command).pipe(
+            Effect.orDie,
+            Effect.flatMap(archiveTable),
+            ArchivedTableOutcome.to,
+            Effect.provide(services)
+          ),
+        reorderTables: (command: typeof ReorderTables.Encoded) =>
+          decodeReorderTables(command).pipe(
+            Effect.orDie,
+            Effect.flatMap(reorderTables),
+            OrderedTablesOutcome.to,
             Effect.provide(services)
           ),
         alarm: () =>

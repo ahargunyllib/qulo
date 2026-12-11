@@ -3,6 +3,8 @@ import { Schema } from "effect";
 import { BusinessDayCutoff } from "./business-day.ts";
 import { InviteId } from "./invite.ts";
 import { Permission } from "./permission.ts";
+import { TableTypeId } from "./pricing/rate-rules.ts";
+import { TableId, TableName, TableTypeName } from "./table.ts";
 import { Email, Timestamp, UserId } from "./user.ts";
 import { SomeVenueSettings, VenueSettings } from "./venue-settings.ts";
 import { Role, RoleId, RoleName, VenueId, VenueName } from "./venue.ts";
@@ -200,6 +202,72 @@ export const VenueDeleted = makeEvent("VenueDeleted.v1", {});
 
 export type VenueDeleted = typeof VenueDeleted.Type;
 
+/**
+ * A Member added a Table type or renamed one. `previous` is the Table type
+ * before a rename, and empty when it is new. Setup writes one for each Table
+ * type it starts with.
+ */
+export const TableTypeSaved = makeEvent("TableTypeSaved.v1", {
+  tableTypeId: TableTypeId,
+  name: TableTypeName,
+  previous: Schema.OptionFromNullOr(Schema.Struct({ name: TableTypeName })),
+});
+
+export type TableTypeSaved = typeof TableTypeSaved.Type;
+
+/**
+ * A Member archived a Table type that no active Table used. It is hidden
+ * from then on, and past Sessions still name it. `name` is its name then.
+ */
+export const TableTypeArchived = makeEvent("TableTypeArchived.v1", {
+  tableTypeId: TableTypeId,
+  name: TableTypeName,
+});
+
+export type TableTypeArchived = typeof TableTypeArchived.Type;
+
+/**
+ * A Member added a Table, or renamed one or moved it to another Table type.
+ * `previous` is the Table before an edit, and empty when it is new. A new
+ * Table goes last in the Venue's order. Setup writes one for each Table it
+ * starts with, in order.
+ */
+export const TableSaved = makeEvent("TableSaved.v1", {
+  tableId: TableId,
+  name: TableName,
+  tableTypeId: TableTypeId,
+  previous: Schema.OptionFromNullOr(
+    Schema.Struct({ name: TableName, tableTypeId: TableTypeId })
+  ),
+});
+
+export type TableSaved = typeof TableSaved.Type;
+
+/**
+ * A Member archived a Table with no running Session. It leaves the Board and
+ * the order, and past Sessions still name it. `name` and `tableTypeId` are
+ * the Table's then.
+ */
+export const TableArchived = makeEvent("TableArchived.v1", {
+  tableId: TableId,
+  name: TableName,
+  tableTypeId: TableTypeId,
+});
+
+export type TableArchived = typeof TableArchived.Type;
+
+/**
+ * A Member put the active Tables in a new order, the order the Board shows.
+ * `tableIds` lists every active Table once, first to last, and `previous`
+ * the order before.
+ */
+export const TablesReordered = makeEvent("TablesReordered.v1", {
+  tableIds: Schema.Array(TableId),
+  previous: Schema.Array(TableId),
+});
+
+export type TablesReordered = typeof TablesReordered.Type;
+
 /** Every Event a Venue writes. */
 export const VenueEvent = Schema.Union([
   VenueCreatedV1,
@@ -214,6 +282,11 @@ export const VenueEvent = Schema.Union([
   MemberRemoved,
   OwnerHandedOver,
   VenueDeleted,
+  TableTypeSaved,
+  TableTypeArchived,
+  TableSaved,
+  TableArchived,
+  TablesReordered,
 ]);
 
 export type VenueEvent = typeof VenueEvent.Type;

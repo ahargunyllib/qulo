@@ -4,6 +4,18 @@ import { Command, Component, Router, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { CreateVenue } from "../api/venues.ts";
+import type { TableSetupMessages } from "../components/table-setup-form.ts";
+import {
+  addTableType,
+  changeTableCount,
+  changeTableTypeName,
+  removeTableType,
+  submitTableSetup,
+  suggestedDraft,
+  TableSetupDraft,
+  tableSetupHasErrors,
+  tableSetupView,
+} from "../components/table-setup-form.ts";
 import type { SettingsFormMessages } from "../components/venue-settings-form.ts";
 import {
   addPaymentMethod,
@@ -30,6 +42,10 @@ export const CreateVenueMessage = UiSchema.TaggedEnum({
   ToggledGroup: { group: SettingsGroup, open: Schema.Boolean },
   AddedPaymentMethod: {},
   RemovedPaymentMethod: { index: Schema.Number },
+  ChangedTableTypeName: { index: Schema.Number, value: Schema.String },
+  ChangedTableCount: { index: Schema.Number, value: Schema.String },
+  AddedTableType: {},
+  RemovedTableType: { index: Schema.Number },
   PressedCreate: {},
   Created: { venueId: Schema.String },
   Failed: { alreadyOwnsAVenue: Schema.Boolean },
@@ -45,13 +61,21 @@ const formMessages: SettingsFormMessages<typeof Message.Type> = {
   removedPaymentMethod: (index) => Message.RemovedPaymentMethod({ index }),
 };
 
+const tableMessages: TableSetupMessages<typeof Message.Type> = {
+  changedName: (index, value) => Message.ChangedTableTypeName({ index, value }),
+  changedCount: (index, value) => Message.ChangedTableCount({ index, value }),
+  added: () => Message.AddedTableType(),
+  removed: (index) => Message.RemovedTableType({ index }),
+};
+
 const NAME_ERROR_ID = "create-venue-name-error";
 
 /**
- * Setup for a new Venue: its name and every Venue setting, each with the
- * usual answer already selected (ADR 0008). The settings start closed, with
- * their answers in one line each, so accepting them all is one tap on
- * Create Venue. Every answer can change later in Venue settings.
+ * Setup for a new Venue: its name, its Table types and Tables, and every
+ * Venue setting, each with the usual answer already selected (ADR 0008). The
+ * settings start closed, with their answers in one line each, so accepting
+ * them all is one tap on Create Venue. Every answer can change later, on the
+ * Tables page and in Venue settings.
  */
 export const CreateVenuePageNoDeps = Html.component({
   name: "CreateVenuePage",
@@ -59,6 +83,7 @@ export const CreateVenuePageNoDeps = Html.component({
     name: Schema.String,
     nameInvalid: Schema.Boolean,
     form: SettingsForm,
+    tables: TableSetupDraft,
     status: Schema.Literals(["editing", "creating", "failed", "already-owns"]),
   }),
   message: CreateVenueMessage,
@@ -67,6 +92,7 @@ export const CreateVenuePageNoDeps = Html.component({
     name: "",
     nameInvalid: false,
     form: formOf(suggestedVenueSettings),
+    tables: suggestedDraft,
     status: "editing" as const,
   }),
   update: {
@@ -80,6 +106,13 @@ export const CreateVenuePageNoDeps = Html.component({
       $.evolve({ form: addPaymentMethod($.model.form) }),
     RemovedPaymentMethod: ($, { index }) =>
       $.evolve({ form: removePaymentMethod($.model.form, index) }),
+    ChangedTableTypeName: ($, { index, value }) =>
+      $.evolve({ tables: changeTableTypeName($.model.tables, index, value) }),
+    ChangedTableCount: ($, { index, value }) =>
+      $.evolve({ tables: changeTableCount($.model.tables, index, value) }),
+    AddedTableType: ($) => $.evolve({ tables: addTableType($.model.tables) }),
+    RemovedTableType: ($, { index }) =>
+      $.evolve({ tables: removeTableType($.model.tables, index) }),
     PressedCreate: ($) => {
       if ($.model.status === "creating") {
         return $.model;
@@ -87,20 +120,33 @@ export const CreateVenuePageNoDeps = Html.component({
 
       const name = decodeName($.model.name);
       const settings = submitForm($.model.form);
+      const tables = submitTableSetup($.model.tables);
 
-      if (Option.isNone(name) || Result.isFailure(settings)) {
+      if (
+        Option.isNone(name) ||
+        Result.isFailure(settings) ||
+        Result.isFailure(tables)
+      ) {
         return $.evolve({
           nameInvalid: Option.isNone(name),
           form: Result.match(settings, {
             onFailure: (form) => form,
             onSuccess: () => $.model.form,
           }),
+          tables: Result.match(tables, {
+            onFailure: (draft) => draft,
+            onSuccess: () => $.model.tables,
+          }),
         });
       }
 
       return $.evolve({ status: "creating" }).run(
         CreateVenue.make({
-          payload: { name: name.value, settings: settings.success },
+          payload: {
+            name: name.value,
+            settings: settings.success,
+            tableTypes: tables.success,
+          },
         }).pipe(
           Command.match({
             onSuccess: (membership) =>
@@ -170,6 +216,17 @@ export const CreateVenuePageNoDeps = Html.component({
           h.div
             .class("stack-tight")
             .children(
+              h.h2.children("Your Tables"),
+              h.p
+                .class("muted")
+                .children(
+                  "We suggest one Table type with four Tables. Change it to match your hall, or keep it and fix it later."
+                )
+            ),
+          tableSetupView(h, model.tables, tableMessages),
+          h.div
+            .class("stack-tight")
+            .children(
               h.h2.children("Your rules"),
               h.p
                 .class("muted")
@@ -182,7 +239,9 @@ export const CreateVenuePageNoDeps = Html.component({
             .children(
               ...settingsFormView(h, model.form, formMessages, "setup")
             ),
-          model.nameInvalid || hasErrors(model.form)
+          model.nameInvalid ||
+            hasErrors(model.form) ||
+            tableSetupHasErrors(model.tables)
             ? h.p
                 .class("alert")
                 .attr("role", "alert")

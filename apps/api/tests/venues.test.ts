@@ -29,9 +29,14 @@ const suggested: SettingsBody = Schema.encodeSync(VenueSettings)(
 interface SetupBody {
   readonly name: string;
   readonly settings?: SettingsBody;
+  readonly tableTypes?: readonly unknown[];
 }
 
-const setup: SetupBody = { name: "  Rack & Roll ", settings: suggested };
+const setup: SetupBody = {
+  name: "  Rack & Roll ",
+  settings: suggested,
+  tableTypes: [],
+};
 
 /** An app with a way to sign people in through a Magic link. */
 const makeSignedInApp = () => {
@@ -91,7 +96,11 @@ describe("Venues", () => {
     const answers = { ...suggested, tax: 1100, paymentMethods: ["Cash"] };
 
     const { venue } = await membershipOf(
-      await createVenue(app, cookie, { name: "Rack & Roll", settings: answers })
+      await createVenue(app, cookie, {
+        name: "Rack & Roll",
+        settings: answers,
+        tableTypes: [],
+      })
     );
 
     const got = await app.call(`/api/venues/${venue.id}/settings`, { cookie });
@@ -197,7 +206,7 @@ describe("Venues", () => {
   });
 
   it.each<SetupBody>([
-    { name: "   ", settings: suggested },
+    { name: "   ", settings: suggested, tableTypes: [] },
     {
       name: "Rack & Roll",
       settings: { ...suggested, timeZone: "Mars/Olympus" },
@@ -229,6 +238,7 @@ describe("Venues", () => {
     const created = await createVenue(app, cookie, {
       name: "",
       settings: { ...suggested, tax: -1 },
+      tableTypes: [],
     });
 
     expect(created.status).toBe(400);

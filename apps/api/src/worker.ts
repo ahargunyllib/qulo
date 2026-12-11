@@ -59,6 +59,21 @@ import {
   SavedRoleOutcome,
   SaveRole,
 } from "./venue/role-commands.ts";
+import {
+  ArchivedTableOutcome,
+  ArchivedTableTypeOutcome,
+  ArchiveTable,
+  ArchiveTableType,
+  ListTables,
+  OrderedTablesOutcome,
+  ReorderTables,
+  SavedTableOutcome,
+  SavedTableTypeOutcome,
+  SaveTable,
+  SaveTableType,
+  TablesOutcome,
+} from "./venue/table-commands.ts";
+import * as Tables from "./venue/table-http.ts";
 import { VenueObject } from "./venue/venue-object.ts";
 
 /** Every Venue's Events, sent in batches by each VenueObject's alarm (ADR 0003). */
@@ -139,6 +154,55 @@ export default Cloudflare.Worker(
             Venues.layer({ appUrl: authOptions.magicLinks.appUrl })
           ),
           Layer.provide(Account.layer),
+          Layer.provide(Tables.layer),
+          Layer.provide(
+            Layer.succeed(Tables.TableCommands)({
+              listTables: (request) =>
+                venues
+                  .getByName(request.venueId)
+                  .listTables(Schema.encodeSync(ListTables)(request))
+                  .pipe(Effect.orDie, Effect.flatMap(TablesOutcome.from)),
+              saveTableType: (command) =>
+                venues
+                  .getByName(command.venueId)
+                  .saveTableType(Schema.encodeSync(SaveTableType)(command))
+                  .pipe(
+                    Effect.orDie,
+                    Effect.flatMap(SavedTableTypeOutcome.from)
+                  ),
+              archiveTableType: (command) =>
+                venues
+                  .getByName(command.venueId)
+                  .archiveTableType(
+                    Schema.encodeSync(ArchiveTableType)(command)
+                  )
+                  .pipe(
+                    Effect.orDie,
+                    Effect.flatMap(ArchivedTableTypeOutcome.from)
+                  ),
+              saveTable: (command) =>
+                venues
+                  .getByName(command.venueId)
+                  .saveTable(Schema.encodeSync(SaveTable)(command))
+                  .pipe(Effect.orDie, Effect.flatMap(SavedTableOutcome.from)),
+              archiveTable: (command) =>
+                venues
+                  .getByName(command.venueId)
+                  .archiveTable(Schema.encodeSync(ArchiveTable)(command))
+                  .pipe(
+                    Effect.orDie,
+                    Effect.flatMap(ArchivedTableOutcome.from)
+                  ),
+              reorderTables: (command) =>
+                venues
+                  .getByName(command.venueId)
+                  .reorderTables(Schema.encodeSync(ReorderTables)(command))
+                  .pipe(
+                    Effect.orDie,
+                    Effect.flatMap(OrderedTablesOutcome.from)
+                  ),
+            })
+          ),
           Layer.provide(
             Layer.succeed(Venues.VenueCommands)({
               createVenue: (command) =>

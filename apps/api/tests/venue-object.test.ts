@@ -35,6 +35,7 @@ const command = new CreateVenue({
   ownsAVenue: false,
   name: VenueName.make("Rack & Roll"),
   settings: suggestedVenueSettings,
+  tableTypes: [],
 });
 
 /** A D1 with Ana's User in it, and her VenueObject for venue-1. */

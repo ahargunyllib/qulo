@@ -14,6 +14,7 @@ import {
   UserId,
   VenueId,
   VenueNameInput,
+  TableSetup,
   VenueSettings,
 } from "@qulo/domain";
 import { Schema } from "effect";
@@ -184,10 +185,14 @@ export class ExplainInvalidRequest extends HttpApiMiddleware.Service<ExplainInva
   { error: InvalidRequest }
 ) {}
 
-/** The answers to setup: the name and every Venue setting (ADR 0008). */
+/**
+ * The answers to setup: the name, every Venue setting (ADR 0008), and the
+ * Table types and Tables the Venue starts with.
+ */
 export const SetupAnswers = Schema.Struct({
   name: VenueNameInput,
   settings: VenueSettings,
+  tableTypes: TableSetup,
 });
 
 export type SetupAnswers = typeof SetupAnswers.Type;

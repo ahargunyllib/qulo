@@ -34,9 +34,9 @@ Use these words in code, events, the UI and docs. When a word under _Avoid_ show
 
 ## Tables and pricing
 
-**Table**: One billiard table in a **Venue**. It has a number or name and one **Table type**. _Avoid_: Meja (in code), court, station
+**Table**: One billiard table in a **Venue**. It has a number or name and one **Table type**. Removing a **Table** archives it: the **Board** hides it, and past **Sessions** still name it. _Avoid_: Meja (in code), court, station
 
-**Table type**: A group of **Tables** priced the same way, such as Regular or VIP. _Avoid_: Category, class, tier
+**Table type**: A group of **Tables** priced the same way, such as Regular or VIP. Removing one archives it, like a **Table**. _Avoid_: Category, class, tier
 
 **Rate rule**: The price per hour for a **Table type** during one **Time window**. _Avoid_: Tariff, price, tarif
 

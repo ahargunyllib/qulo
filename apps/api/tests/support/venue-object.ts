@@ -34,6 +34,16 @@ import type {
   SaveRole,
 } from "../../src/venue/role-commands.ts";
 import * as Roles from "../../src/venue/role-commands.ts";
+import type {
+  ArchiveTable,
+  ArchiveTableType,
+  ListTables,
+  ReorderTables,
+  SaveTable,
+  SaveTableType,
+} from "../../src/venue/table-commands.ts";
+import * as Tables from "../../src/venue/table-commands.ts";
+import { RunningSessions } from "../../src/venue/table-rows.ts";
 import type { makeDatabase } from "./sqlite-d1.ts";
 import { makeVenueStorage } from "./sqlite-do.ts";
 
@@ -57,6 +67,8 @@ export const makeVenueObject = (d1: ReturnType<typeof makeDatabase>) => {
   const storage = makeVenueStorage();
   const alarms: DateTime.Utc[] = [];
   const state = { erased: false };
+  // Sessions come in #59. Until then a test marks a Table as in play here.
+  const inPlay = new Set<string>();
 
   const erase = () => {
     const tables = storage.sqlite
@@ -88,6 +100,9 @@ export const makeVenueObject = (d1: ReturnType<typeof makeDatabase>) => {
       Layer.succeed(Commands.VenueStorage)({
         erase: Effect.sync(erase),
         erased: Effect.sync(() => state.erased),
+      }),
+      Layer.succeed(RunningSessions)({
+        onTable: (tableId) => Effect.sync(() => inPlay.has(tableId)),
       }),
       SecureRandom.layerWebCrypto
     )
@@ -169,6 +184,33 @@ export const makeVenueObject = (d1: ReturnType<typeof makeDatabase>) => {
     deleteVenue: async (command: DeleteVenue) =>
       await runtime.runPromise(
         Deletion.DeletedVenueOutcome.to(Deletion.deleteVenue(command))
+      ),
+    /** Table ids with a running Session, as Start Session will record them. */
+    inPlay,
+    /** Each Table call answers its encoded outcome, as the real object does. */
+    listTables: async (request: ListTables) =>
+      await runtime.runPromise(
+        Tables.TablesOutcome.to(Tables.listTables(request))
+      ),
+    saveTableType: async (command: SaveTableType) =>
+      await runtime.runPromise(
+        Tables.SavedTableTypeOutcome.to(Tables.saveTableType(command))
+      ),
+    archiveTableType: async (command: ArchiveTableType) =>
+      await runtime.runPromise(
+        Tables.ArchivedTableTypeOutcome.to(Tables.archiveTableType(command))
+      ),
+    saveTable: async (command: SaveTable) =>
+      await runtime.runPromise(
+        Tables.SavedTableOutcome.to(Tables.saveTable(command))
+      ),
+    archiveTable: async (command: ArchiveTable) =>
+      await runtime.runPromise(
+        Tables.ArchivedTableOutcome.to(Tables.archiveTable(command))
+      ),
+    reorderTables: async (command: ReorderTables) =>
+      await runtime.runPromise(
+        Tables.OrderedTablesOutcome.to(Tables.reorderTables(command))
       ),
     /** What the real object's alarm runs. */
     alarm: async () => {

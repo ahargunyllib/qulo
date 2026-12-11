@@ -44,6 +44,10 @@ export const AppRoute = Route.union({
   VenueRoles: Route.make("/venues/:venueId/roles", {
     params: { venueId: Schema.String },
   }),
+  /** The Table types and Tables of a Venue, for a Member who can manage them. */
+  VenueTables: Route.make("/venues/:venueId/tables", {
+    params: { venueId: Schema.String },
+  }),
   /** The Members of a Venue, for a Member who can manage them. */
   VenueMembers: Route.make("/venues/:venueId/members", {
     params: { venueId: Schema.String },

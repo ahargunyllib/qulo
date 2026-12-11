@@ -79,7 +79,7 @@ const world = () => {
   const createVenue = async (cookie: string, name: string) => {
     const created = await app.call("/api/venues", {
       cookie,
-      body: { name, settings: suggested },
+      body: { name, settings: suggested, tableTypes: [] },
     });
 
     return decodeMembership(await created.json()).venue.id;

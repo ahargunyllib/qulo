@@ -32,6 +32,15 @@ import {
   RolesOutcome,
   SavedRoleOutcome,
 } from "../../src/venue/role-commands.ts";
+import {
+  ArchivedTableOutcome,
+  ArchivedTableTypeOutcome,
+  OrderedTablesOutcome,
+  SavedTableOutcome,
+  SavedTableTypeOutcome,
+  TablesOutcome,
+} from "../../src/venue/table-commands.ts";
+import * as Tables from "../../src/venue/table-http.ts";
 import { makeDatabase } from "./sqlite-d1.ts";
 import type { VenueObjectStandIn } from "./venue-object.ts";
 import { makeVenueObject } from "./venue-object.ts";
@@ -90,6 +99,38 @@ export const makeApp = (options: AppOptions = {}) => {
     Layer.provide(SystemStub),
     Layer.provide(Venues.layer({ appUrl })),
     Layer.provide(Account.layer),
+    Layer.provide(Tables.layer),
+    Layer.provide(
+      Layer.succeed(Tables.TableCommands)({
+        listTables: (request) =>
+          Effect.promise(
+            async () => await venueObject(request.venueId).listTables(request)
+          ).pipe(Effect.flatMap(TablesOutcome.from)),
+        saveTableType: (command) =>
+          Effect.promise(
+            async () =>
+              await venueObject(command.venueId).saveTableType(command)
+          ).pipe(Effect.flatMap(SavedTableTypeOutcome.from)),
+        archiveTableType: (command) =>
+          Effect.promise(
+            async () =>
+              await venueObject(command.venueId).archiveTableType(command)
+          ).pipe(Effect.flatMap(ArchivedTableTypeOutcome.from)),
+        saveTable: (command) =>
+          Effect.promise(
+            async () => await venueObject(command.venueId).saveTable(command)
+          ).pipe(Effect.flatMap(SavedTableOutcome.from)),
+        archiveTable: (command) =>
+          Effect.promise(
+            async () => await venueObject(command.venueId).archiveTable(command)
+          ).pipe(Effect.flatMap(ArchivedTableOutcome.from)),
+        reorderTables: (command) =>
+          Effect.promise(
+            async () =>
+              await venueObject(command.venueId).reorderTables(command)
+          ).pipe(Effect.flatMap(OrderedTablesOutcome.from)),
+      })
+    ),
     Layer.provide(
       Layer.succeed(Venues.VenueCommands)({
         createVenue: (command) =>
