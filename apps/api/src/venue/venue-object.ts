@@ -69,6 +69,18 @@ import {
   savePackage,
 } from "./package-commands.ts";
 import {
+  ListRates,
+  listRates,
+  RatesOutcome,
+  RemoveSpecialDate,
+  removeSpecialDate,
+  SavedRatesOutcome,
+  SaveRateRules,
+  saveRateRules,
+  SaveSpecialDate,
+  saveSpecialDate,
+} from "./rate-commands.ts";
+import {
   DeletedRoleOutcome,
   DeleteRole,
   deleteRole,
@@ -133,6 +145,10 @@ const decodeReorderTables = Schema.decodeUnknownEffect(ReorderTables);
 const decodeListPackages = Schema.decodeUnknownEffect(ListPackages);
 const decodeSavePackage = Schema.decodeUnknownEffect(SavePackage);
 const decodeArchivePackage = Schema.decodeUnknownEffect(ArchivePackage);
+const decodeListRates = Schema.decodeUnknownEffect(ListRates);
+const decodeSaveRateRules = Schema.decodeUnknownEffect(SaveRateRules);
+const decodeSaveSpecialDate = Schema.decodeUnknownEffect(SaveSpecialDate);
+const decodeRemoveSpecialDate = Schema.decodeUnknownEffect(RemoveSpecialDate);
 
 /**
  * One per Venue, named by the Venue's id. It handles every Command for its
@@ -385,6 +401,35 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
             Effect.orDie,
             Effect.flatMap(archivePackage),
             ArchivedPackageOutcome.to,
+            Effect.provide(services)
+          ),
+        /** Each Rate call answers an encoded outcome: its value, or why it was refused. */
+        listRates: (request: typeof ListRates.Encoded) =>
+          decodeListRates(request).pipe(
+            Effect.orDie,
+            Effect.flatMap(listRates),
+            RatesOutcome.to,
+            Effect.provide(services)
+          ),
+        saveRateRules: (command: typeof SaveRateRules.Encoded) =>
+          decodeSaveRateRules(command).pipe(
+            Effect.orDie,
+            Effect.flatMap(saveRateRules),
+            SavedRatesOutcome.to,
+            Effect.provide(services)
+          ),
+        saveSpecialDate: (command: typeof SaveSpecialDate.Encoded) =>
+          decodeSaveSpecialDate(command).pipe(
+            Effect.orDie,
+            Effect.flatMap(saveSpecialDate),
+            SavedRatesOutcome.to,
+            Effect.provide(services)
+          ),
+        removeSpecialDate: (command: typeof RemoveSpecialDate.Encoded) =>
+          decodeRemoveSpecialDate(command).pipe(
+            Effect.orDie,
+            Effect.flatMap(removeSpecialDate),
+            SavedRatesOutcome.to,
             Effect.provide(services)
           ),
         alarm: () =>

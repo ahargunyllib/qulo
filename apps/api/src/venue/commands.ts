@@ -8,6 +8,7 @@ import {
   Permission,
   Role,
   RoleId,
+  RateRulesChanged,
   RoleName,
   starterRoles,
   Table,
@@ -40,6 +41,7 @@ import { SqlClient, SqlSchema } from "effect/sql";
 
 import { actorOf } from "./actors.ts";
 import { D1Rows, hasD1Rows } from "./d1-rows.ts";
+import { firstRates, insertRates } from "./rate-rows.ts";
 import { insertTable, insertTableType } from "./table-rows.ts";
 
 /** Create Venue: the signed-in User creates a Venue and becomes its Owner. */
@@ -388,11 +390,13 @@ export const catchUpD1 = Effect.fn("VenueObject.catchUpD1")(function* () {
 });
 
 /**
- * The Table types and Tables of setup, with new ids, in order. A Table type
- * is listed before its Tables, and the Tables in the order setup gave them.
+ * The Table types and Tables of setup, with new ids, in order, and each
+ * Table type's first Rate rules at its setup rate. A Table type is listed
+ * before its Tables, and the Tables in the order setup gave them.
  */
 const tablesOfSetup = Effect.fn("VenueObject.tablesOfSetup")(function* (
-  setup: TableSetup
+  setup: TableSetup,
+  now: DateTime.Utc
 ) {
   const random = yield* SecureRandom.SecureRandom;
 
@@ -416,16 +420,21 @@ const tablesOfSetup = Effect.fn("VenueObject.tablesOfSetup")(function* (
         )
       );
 
-      return { tableType, tables };
+      return {
+        tableType,
+        tables,
+        rates: firstRates(tableType.id, entry.hourlyRate, now),
+      };
     })
   );
 });
 
 /**
  * Create Venue. Writes the Venue, its settings, the starter Roles, the Owner,
- * the Table types and Tables of setup, `VenueCreated.v2` and a
- * `TableTypeSaved.v1` or `TableSaved.v1` for each Table type and Table, in
- * one transaction, then the D1 rows.
+ * the Table types, their Rate rules and the Tables of setup,
+ * `VenueCreated.v2`, a `TableTypeSaved.v1` and `RateRulesChanged.v1` for each
+ * Table type and a `TableSaved.v1` for each Table, in one transaction, then
+ * the D1 rows.
  */
 export const createVenue = Effect.fn("VenueObject.createVenue")(function* (
   command: CreateVenue
@@ -487,7 +496,7 @@ export const createVenue = Effect.fn("VenueObject.createVenue")(function* (
     },
   });
 
-  const setup = yield* tablesOfSetup(command.tableTypes);
+  const setup = yield* tablesOfSetup(command.tableTypes, now);
 
   const envelope = Effect.fn("VenueObject.setupEnvelope")(function* () {
     return {
@@ -499,35 +508,47 @@ export const createVenue = Effect.fn("VenueObject.createVenue")(function* (
     };
   });
 
-  const tableEvents = yield* Effect.forEach(setup, ({ tableType, tables }) =>
-    Effect.gen(function* () {
-      const typeSaved = TableTypeSaved.make({
-        ...(yield* envelope()),
-        payload: {
-          tableTypeId: tableType.id,
-          name: tableType.name,
-          previous: Option.none(),
-        },
-      });
+  const tableEvents = yield* Effect.forEach(
+    setup,
+    ({ tableType, tables, rates }) =>
+      Effect.gen(function* () {
+        const typeSaved = TableTypeSaved.make({
+          ...(yield* envelope()),
+          payload: {
+            tableTypeId: tableType.id,
+            name: tableType.name,
+            previous: Option.none(),
+          },
+        });
 
-      const tablesSaved = yield* Effect.forEach(tables, (table) =>
-        envelope().pipe(
-          Effect.map((fields) =>
-            TableSaved.make({
-              ...fields,
-              payload: {
-                tableId: table.id,
-                name: table.name,
-                tableTypeId: table.tableTypeId,
-                previous: Option.none(),
-              },
-            })
+        const tablesSaved = yield* Effect.forEach(tables, (table) =>
+          envelope().pipe(
+            Effect.map((fields) =>
+              TableSaved.make({
+                ...fields,
+                payload: {
+                  tableId: table.id,
+                  name: table.name,
+                  tableTypeId: table.tableTypeId,
+                  previous: Option.none(),
+                },
+              })
+            )
           )
-        )
-      );
+        );
 
-      return [typeSaved, ...tablesSaved];
-    })
+        const ratesChanged = RateRulesChanged.make({
+          ...(yield* envelope()),
+          payload: {
+            tableTypeId: tableType.id,
+            version: rates.version,
+            weekly: rates.weekly,
+            previous: Option.none(),
+          },
+        });
+
+        return [typeSaved, ratesChanged, ...tablesSaved];
+      })
   );
 
   yield* Effect.annotateLogsScoped({
@@ -566,8 +587,9 @@ export const createVenue = Effect.fn("VenueObject.createVenue")(function* (
         joinedAt: iso(now),
       })}`;
 
-      for (const { tableType, tables } of setup) {
+      for (const { tableType, tables, rates } of setup) {
         yield* insertTableType(tableType, iso(now));
+        yield* insertRates(rates, iso(now));
 
         for (const table of tables) {
           yield* insertTable(table, iso(now));

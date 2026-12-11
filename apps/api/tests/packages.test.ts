@@ -96,7 +96,9 @@ const venueOfAna = async () => {
     body: {
       name: "Rack & Roll",
       settings: suggested,
-      tableTypes: [{ name: "Regular", tables: ["1", "2", "3", "4"] }],
+      tableTypes: [
+        { name: "Regular", tables: ["1", "2", "3", "4"], hourlyRate: 30_000 },
+      ],
     },
   });
 
@@ -194,7 +196,7 @@ const venueOfAna = async () => {
   const newTableType = async (name: string) => {
     const response = await app.call(`${base}/table-types`, {
       cookie: ana,
-      body: { name },
+      body: { name, hourlyRate: null },
     });
 
     expect(response.status).toBe(200);

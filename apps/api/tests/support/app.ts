@@ -34,6 +34,11 @@ import {
 } from "../../src/venue/package-commands.ts";
 import * as Packages from "../../src/venue/package-http.ts";
 import {
+  RatesOutcome,
+  SavedRatesOutcome,
+} from "../../src/venue/rate-commands.ts";
+import * as Rates from "../../src/venue/rate-http.ts";
+import {
   DeletedRoleOutcome,
   RolesOutcome,
   SavedRoleOutcome,
@@ -121,6 +126,30 @@ export const makeApp = (options: AppOptions = {}) => {
             async () =>
               await venueObject(command.venueId).archivePackage(command)
           ).pipe(Effect.flatMap(ArchivedPackageOutcome.from)),
+      })
+    ),
+    Layer.provide(Rates.layer),
+    Layer.provide(
+      Layer.succeed(Rates.RateCommands)({
+        listRates: (request) =>
+          Effect.promise(
+            async () => await venueObject(request.venueId).listRates(request)
+          ).pipe(Effect.flatMap(RatesOutcome.from)),
+        saveRateRules: (command) =>
+          Effect.promise(
+            async () =>
+              await venueObject(command.venueId).saveRateRules(command)
+          ).pipe(Effect.flatMap(SavedRatesOutcome.from)),
+        saveSpecialDate: (command) =>
+          Effect.promise(
+            async () =>
+              await venueObject(command.venueId).saveSpecialDate(command)
+          ).pipe(Effect.flatMap(SavedRatesOutcome.from)),
+        removeSpecialDate: (command) =>
+          Effect.promise(
+            async () =>
+              await venueObject(command.venueId).removeSpecialDate(command)
+          ).pipe(Effect.flatMap(SavedRatesOutcome.from)),
       })
     ),
     Layer.provide(Tables.layer),

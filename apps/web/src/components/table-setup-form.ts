@@ -1,7 +1,9 @@
 import type { TableSetup } from "@qulo/domain";
 import {
+  rateLimits,
   sameTableName,
   setupLimits,
+  suggestedHourlyRate,
   suggestedTableSetup,
   TableSetup as TableSetupSchema,
   TableTypeNameInput,
@@ -9,16 +11,22 @@ import {
 import { Option, Result, Schema } from "effect";
 import type { Html } from "effect/ui/html";
 
+import { parseRate, rupiahText } from "./rate-windows.ts";
+
 /** The most Tables setup adds, in all. */
 const maxTables = setupLimits.tables;
 
 /** The most Table types setup adds. */
 const maxTableTypes = setupLimits.tableTypes;
 
-/** One Table type in setup, as typed: its name and how many Tables it has. */
+/**
+ * One Table type in setup, as typed: its name, how many Tables it has, and
+ * its hourly rate for the whole week.
+ */
 const DraftTableType = Schema.Struct({
   name: Schema.String,
   count: Schema.String,
+  rate: Schema.String,
 });
 
 /**
@@ -32,11 +40,15 @@ export const TableSetupDraft = Schema.Struct({
 
 export type TableSetupDraft = typeof TableSetupDraft.Type;
 
-/** The suggested start, already selected: one Table type, Regular, with four Tables. */
+/**
+ * The suggested start, already selected: one Table type, Regular, with four
+ * Tables at the suggested hourly rate.
+ */
 export const suggestedDraft: TableSetupDraft = {
   tableTypes: suggestedTableSetup.map((tableType) => ({
     name: tableType.name,
     count: String(tableType.tables.length),
+    rate: String(tableType.hourlyRate),
   })),
   checked: false,
 };
@@ -71,7 +83,7 @@ const problemsOf = (draft: TableSetupDraft, index: number) => {
   const tableType = draft.tableTypes[index];
 
   if (tableType === undefined) {
-    return { name: undefined, count: undefined };
+    return { name: undefined, count: undefined, rate: undefined };
   }
 
   const repeated = draft.tableTypes
@@ -83,8 +95,16 @@ const problemsOf = (draft: TableSetupDraft, index: number) => {
     count: Option.isNone(countOf(tableType.count))
       ? `Enter a whole number from 0 to ${maxTables}.`
       : undefined,
+    rate: Option.isNone(parseRate(tableType.rate))
+      ? `Enter a rate in whole rupiah, up to ${rupiahText(rateLimits.hourlyRate)}.`
+      : undefined,
   };
 };
+
+const hasProblems = (problems: ReturnType<typeof problemsOf>) =>
+  problems.name !== undefined ||
+  problems.count !== undefined ||
+  problems.rate !== undefined;
 
 /**
  * Numbers the Tables across the Table types in order: Regular with 4 Tables
@@ -138,15 +158,14 @@ export const submitTableSetup = (
         tables: Array.from({ length: range.count }, (_, offset) =>
           String(range.first + offset)
         ),
+        hourlyRate: Option.getOrElse(parseRate(tableType.rate), () => -1),
       };
     })
   );
 
-  const valid = draft.tableTypes.every((_, index) => {
-    const problems = problemsOf(draft, index);
-
-    return problems.name === undefined && problems.count === undefined;
-  });
+  const valid = draft.tableTypes.every(
+    (_, index) => !hasProblems(problemsOf(draft, index))
+  );
 
   return valid && totalProblem(draft) === undefined && Option.isSome(setup)
     ? Result.succeed(setup.value)
@@ -166,11 +185,7 @@ const totalProblem = (draft: TableSetupDraft) => {
 export const tableSetupHasErrors = (draft: TableSetupDraft) =>
   draft.checked &&
   (totalProblem(draft) !== undefined ||
-    draft.tableTypes.some((_, index) => {
-      const problems = problemsOf(draft, index);
-
-      return problems.name !== undefined || problems.count !== undefined;
-    }));
+    draft.tableTypes.some((_, index) => hasProblems(problemsOf(draft, index))));
 
 export const changeTableTypeName = (
   draft: TableSetupDraft,
@@ -180,6 +195,17 @@ export const changeTableTypeName = (
   ...draft,
   tableTypes: draft.tableTypes.map((tableType, at) =>
     at === index ? { ...tableType, name } : tableType
+  ),
+});
+
+export const changeTableRate = (
+  draft: TableSetupDraft,
+  index: number,
+  rate: string
+): TableSetupDraft => ({
+  ...draft,
+  tableTypes: draft.tableTypes.map((tableType, at) =>
+    at === index ? { ...tableType, rate } : tableType
   ),
 });
 
@@ -197,7 +223,13 @@ export const changeTableCount = (
 export const addTableType = (draft: TableSetupDraft): TableSetupDraft =>
   draft.tableTypes.length >= maxTableTypes
     ? draft
-    : { ...draft, tableTypes: [...draft.tableTypes, { name: "", count: "1" }] };
+    : {
+        ...draft,
+        tableTypes: [
+          ...draft.tableTypes,
+          { name: "", count: "1", rate: String(suggestedHourlyRate) },
+        ],
+      };
 
 export const removeTableType = (
   draft: TableSetupDraft,
@@ -211,6 +243,7 @@ export const removeTableType = (
 export interface TableSetupMessages<Msg> {
   readonly changedName: (index: number, value: string) => Msg;
   readonly changedCount: (index: number, value: string) => Msg;
+  readonly changedRate: (index: number, value: string) => Msg;
   readonly added: () => Msg;
   readonly removed: (index: number) => Msg;
 }
@@ -229,10 +262,11 @@ export const tableSetupView = <Msg>(
   const row = (tableType: typeof DraftTableType.Type, index: number) => {
     const problems = draft.checked
       ? problemsOf(draft, index)
-      : { name: undefined, count: undefined };
+      : { name: undefined, count: undefined, rate: undefined };
 
     const nameId = `setup-table-type-${index}-name`;
     const countId = `setup-table-type-${index}-count`;
+    const rateId = `setup-table-type-${index}-rate`;
 
     const label =
       tableType.name.trim() === "" ? "this Table type" : tableType.name;
@@ -294,6 +328,34 @@ export const tableSetupView = <Msg>(
                 .children(problems.count)
         )
       ),
+      h.div.class("field").children(
+        h.label
+          .class("field-label")
+          .attr("for", rateId)
+          .children("Rate per hour, all week"),
+        h.div.class("input-with-unit").children(
+          h.span.class("unit").children("Rp"),
+          h.input
+            .class("input input-rate")
+            .attrs({
+              id: rateId,
+              type: "text",
+              inputmode: "numeric",
+              autocomplete: "off",
+              "aria-invalid": problems.rate === undefined ? undefined : "true",
+              "aria-describedby":
+                problems.rate === undefined ? undefined : `${rateId}-error`,
+            })
+            .value(tableType.rate)
+            .on("input", ({ value }) => on.changedRate(index, value))
+        ),
+        problems.rate === undefined
+          ? null
+          : h.p
+              .class("field-error")
+              .attr("id", `${rateId}-error`)
+              .children(problems.rate)
+      ),
       h.div.class("table-setup-footer").children(
         h.span
           .class("muted")
@@ -319,7 +381,7 @@ export const tableSetupView = <Msg>(
         .class("field-hint")
         .attr("id", "setup-tables-hint")
         .children(
-          "A Table type is a group of Tables priced the same way, such as Regular or VIP. We number your Tables in this order. You can rename, reorder and add Tables later on the Tables page."
+          "A Table type is a group of Tables priced the same way, such as Regular or VIP. We number your Tables in this order, and suggest one rate for the whole week. You can add Tables later on the Tables page, and set day and night rates and Special dates on the Rates page."
         ),
       h.ul.class("table-setup-list").children(...draft.tableTypes.map(row)),
       draft.checked && totalProblem(draft) !== undefined

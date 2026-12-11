@@ -113,8 +113,9 @@ export const packageNameTaken = (
 export const manageRates: ActionOf<"ManageRates"> = { _tag: "ManageRates" };
 
 /**
- * Whether a Membership may see the Packages page. The web app uses it only to
- * choose what to show. The VenueObject checks again.
+ * Whether a Membership may see the Rates and Packages pages, and set a new
+ * Table type's rate. The web app uses it only to choose what to show. The
+ * VenueObject checks again.
  */
 export const canManageRates = (membership: Membership) =>
   can(actorOfMembership(membership), manageRates, { demo: false }).allowed;

@@ -1,5 +1,8 @@
 import type { Table, TableType } from "@qulo/domain";
 import {
+  canManageRates,
+  rateLimits,
+  suggestedHourlyRate,
   TableId,
   TableNameInput,
   TableTypeId,
@@ -21,16 +24,22 @@ import {
   RenameTableType,
   ReorderTables,
 } from "../api/tables.ts";
+import { GetVenue } from "../api/venues.ts";
+import { parseRate, rupiahText } from "../components/rate-windows.ts";
 
 const decodeTypeName = Schema.decodeUnknownOption(TableTypeNameInput);
 const decodeTableName = Schema.decodeUnknownOption(TableNameInput);
 
 /**
- * What the person is editing: a new Table type, a Table type's name, a new
- * Table in a Table type, or a Table's name and Table type.
+ * What the person is editing: a new Table type with its hourly rate for the
+ * whole week, a Table type's name, a new Table in a Table type, or a Table's
+ * name and Table type. The rate is empty for a Member who can't set rates.
  */
 const Draft = Schema.Union([
-  Schema.TaggedStruct("NewTableType", { name: Schema.String }),
+  Schema.TaggedStruct("NewTableType", {
+    name: Schema.String,
+    rate: Schema.NullOr(Schema.String),
+  }),
   Schema.TaggedStruct("RenameTableType", {
     tableTypeId: Schema.String,
     name: Schema.String,
@@ -127,7 +136,7 @@ const problemText = (failure: {
   );
 
 export const VenueTablesMessage = UiSchema.TaggedEnum({
-  PressedAddTableType: {},
+  PressedAddTableType: { setsRate: Schema.Boolean },
   PressedRenameTableType: { tableTypeId: Schema.String, name: Schema.String },
   PressedAddTable: { tableTypeId: Schema.String },
   PressedEditTable: {
@@ -137,6 +146,7 @@ export const VenueTablesMessage = UiSchema.TaggedEnum({
   },
   PressedCancel: {},
   ChangedName: { value: Schema.String },
+  ChangedRate: { value: Schema.String },
   ChangedTableType: { value: Schema.String },
   PressedSave: {},
   Saved: { text: Schema.String },
@@ -164,6 +174,7 @@ const saved = (text: (name: string) => string) =>
 
 const NAME_ID = "table-draft-name";
 const NAME_ERROR_ID = "table-draft-name-error";
+const RATE_ID = "table-draft-rate";
 
 /** What a Draft is about, to place its problem next to it. */
 const aboutOf = (draft: Draft) =>
@@ -219,6 +230,7 @@ export const VenueTablesPageNoDeps = Html.component({
   model: Schema.Struct({
     draft: Schema.NullOr(Draft),
     nameInvalid: Schema.Boolean,
+    rateInvalid: Schema.Boolean,
     saving: Schema.Boolean,
     problem: Schema.NullOr(Problem),
     confirming: Schema.NullOr(Archiving),
@@ -232,11 +244,17 @@ export const VenueTablesPageNoDeps = Html.component({
       query: ListTables,
       args: ($) => ({ params: { venueId: VenueId.make($.props.venueId) } }),
     },
+    // Whether the Member can set a new Table type's rate.
+    venue: {
+      query: GetVenue,
+      args: ($) => ({ params: { venueId: VenueId.make($.props.venueId) } }),
+    },
   },
 }).make({
   init: () => ({
     draft: null,
     nameInvalid: false,
+    rateInvalid: false,
     saving: false,
     problem: null,
     confirming: null,
@@ -245,10 +263,15 @@ export const VenueTablesPageNoDeps = Html.component({
     notice: null,
   }),
   update: {
-    PressedAddTableType: ($) =>
+    PressedAddTableType: ($, { setsRate }) =>
       $.evolve({
-        draft: { _tag: "NewTableType", name: "" },
+        draft: {
+          _tag: "NewTableType",
+          name: "",
+          rate: setsRate ? String(suggestedHourlyRate) : null,
+        },
         nameInvalid: false,
+        rateInvalid: false,
         problem: null,
         confirming: null,
         notice: null,
@@ -286,6 +309,14 @@ export const VenueTablesPageNoDeps = Html.component({
             nameInvalid: false,
             problem: null,
           }),
+    ChangedRate: ($, { value }) =>
+      $.model.draft?._tag === "NewTableType"
+        ? $.evolve({
+            draft: { ...$.model.draft, rate: value },
+            rateInvalid: false,
+            problem: null,
+          })
+        : $.model,
     ChangedTableType: ($, { value }) =>
       $.model.draft?._tag === "EditTable"
         ? $.evolve({
@@ -308,17 +339,37 @@ export const VenueTablesPageNoDeps = Html.component({
 
       return Match.value(draft).pipe(
         Match.tagsExhaustive({
-          NewTableType: ({ name }) =>
-            Option.match(decodeTypeName(name), {
-              onNone: invalid,
-              onSome: (typed) =>
-                start.run(
-                  AddTableType.make({
-                    params: { venueId },
-                    payload: { name: typed },
-                  }).pipe(saved((done) => `Added the Table type ${done}.`))
-                ),
-            }),
+          NewTableType: ({ name, rate }) => {
+            const typed = decodeTypeName(name);
+
+            const hourlyRate =
+              rate === null
+                ? Option.some(Option.none<number>())
+                : Option.map(parseRate(rate), Option.some);
+
+            if (Option.isNone(typed) || Option.isNone(hourlyRate)) {
+              return $.evolve({
+                nameInvalid: Option.isNone(typed),
+                rateInvalid: Option.isNone(hourlyRate),
+              });
+            }
+
+            return start.run(
+              AddTableType.make({
+                params: { venueId },
+                payload: { name: typed.value, hourlyRate: hourlyRate.value },
+              }).pipe(
+                saved((done) =>
+                  Option.match(hourlyRate.value, {
+                    onNone: () =>
+                      `Added the Table type ${done}. Set its rates on the Rates page before Sessions start on it.`,
+                    onSome: (amount) =>
+                      `Added the Table type ${done} at ${rupiahText(amount)} an hour all week.`,
+                  })
+                )
+              )
+            );
+          },
           RenameTableType: ({ tableTypeId, name }) =>
             Option.match(decodeTypeName(name), {
               onNone: invalid,
@@ -557,6 +608,45 @@ export const VenueTablesPageNoDeps = Html.component({
                       h.option.attr("value", type.id).children(type.name)
                     )
                   )
+              )
+            : null,
+          draft._tag === "NewTableType" && draft.rate !== null
+            ? h.div.class("field").children(
+                h.label
+                  .class("field-label")
+                  .attr("for", RATE_ID)
+                  .children("Rate per hour, all week"),
+                h.p
+                  .class("field-hint")
+                  .attr("id", `${RATE_ID}-hint`)
+                  .children(
+                    "Sessions on its Tables are priced at this rate. You can set day and night rates and Special dates on the Rates page."
+                  ),
+                h.div.class("input-with-unit").children(
+                  h.span.class("unit").children("Rp"),
+                  h.input
+                    .class("input input-rate")
+                    .attrs({
+                      id: RATE_ID,
+                      type: "text",
+                      inputmode: "numeric",
+                      autocomplete: "off",
+                      "aria-invalid": model.rateInvalid ? "true" : undefined,
+                      "aria-describedby": model.rateInvalid
+                        ? `${RATE_ID}-hint ${RATE_ID}-error`
+                        : `${RATE_ID}-hint`,
+                    })
+                    .value(draft.rate)
+                    .on("input", ({ value }) => Message.ChangedRate({ value }))
+                ),
+                model.rateInvalid
+                  ? h.p
+                      .class("field-error")
+                      .attrs({ id: `${RATE_ID}-error`, role: "alert" })
+                      .children(
+                        `Enter a rate in whole rupiah, up to ${rupiahText(rateLimits.hourlyRate)}.`
+                      )
+                  : null
               )
             : null,
           problemFor(aboutOf(draft)),
@@ -841,52 +931,55 @@ export const VenueTablesPageNoDeps = Html.component({
       onSuccess: ({ value: { tableTypes, tables } }) => {
         const { draft } = model;
 
-        return h.section
-          .class("stack")
-          .children(
-            h.div
-              .class("stack-tight")
-              .children(
-                back,
-                h.h1.children("Tables"),
-                h.p
-                  .class("muted")
-                  .children(
-                    "Each Table has a number or name and one Table type. The Board shows your Tables in this order. Archiving hides a Table or Table type, and past Sessions still show it."
-                  )
-              ),
-            model.notice === null
-              ? null
-              : h.p
-                  .class("notice")
-                  .attr("role", "status")
-                  .children(model.notice),
-            problemFor("new-table-type"),
-            tableTypes.length === 0 && draft?._tag !== "NewTableType"
-              ? h.div
-                  .class("card empty-state")
-                  .children(
-                    h.h2.children("No Tables yet"),
-                    h.p
-                      .class("muted")
-                      .children(
-                        "Start with a Table type, such as Regular, then add its Tables."
-                      )
-                  )
-              : null,
-            ...tableTypes.map((tableType) =>
-              tableTypeCard(tableType, tables, tableTypes)
-            ),
-            draft?._tag === "NewTableType"
-              ? editor(draft, tableTypes)
-              : h.div.children(
-                  h.button
-                    .class("button button-primary")
-                    .attr("type", "button")
-                    .on("click", Message.PressedAddTableType())
-                    .children("Add a Table type")
+        return h.section.class("stack").children(
+          h.div
+            .class("stack-tight")
+            .children(
+              back,
+              h.h1.children("Tables"),
+              h.p
+                .class("muted")
+                .children(
+                  "Each Table has a number or name and one Table type. The Board shows your Tables in this order. Archiving hides a Table or Table type, and past Sessions still show it."
                 )
-          );
+            ),
+          model.notice === null
+            ? null
+            : h.p.class("notice").attr("role", "status").children(model.notice),
+          problemFor("new-table-type"),
+          tableTypes.length === 0 && draft?._tag !== "NewTableType"
+            ? h.div
+                .class("card empty-state")
+                .children(
+                  h.h2.children("No Tables yet"),
+                  h.p
+                    .class("muted")
+                    .children(
+                      "Start with a Table type, such as Regular, then add its Tables."
+                    )
+                )
+            : null,
+          ...tableTypes.map((tableType) =>
+            tableTypeCard(tableType, tables, tableTypes)
+          ),
+          draft?._tag === "NewTableType"
+            ? editor(draft, tableTypes)
+            : h.div.children(
+                h.button
+                  .class("button button-primary")
+                  .attr("type", "button")
+                  .on(
+                    "click",
+                    Message.PressedAddTableType({
+                      setsRate: Option.exists(
+                        AsyncResult.value(h.queries.venue),
+                        canManageRates
+                      ),
+                    })
+                  )
+                  .children("Add a Table type")
+              )
+        );
       },
     });
   },
@@ -894,6 +987,7 @@ export const VenueTablesPageNoDeps = Html.component({
 
 export const VenueTablesPage = VenueTablesPageNoDeps.pipe(
   Component.provide(ListTables.layer),
+  Component.provide(GetVenue.layer),
   Component.provide(AddTableType.layer),
   Component.provide(RenameTableType.layer),
   Component.provide(ArchiveTableType.layer),

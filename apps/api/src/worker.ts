@@ -61,6 +61,15 @@ import {
 } from "./venue/package-commands.ts";
 import * as Packages from "./venue/package-http.ts";
 import {
+  ListRates,
+  RatesOutcome,
+  RemoveSpecialDate,
+  SavedRatesOutcome,
+  SaveRateRules,
+  SaveSpecialDate,
+} from "./venue/rate-commands.ts";
+import * as Rates from "./venue/rate-http.ts";
+import {
   DeletedRoleOutcome,
   DeleteRole,
   ListRoles,
@@ -184,6 +193,33 @@ export default Cloudflare.Worker(
                     Effect.orDie,
                     Effect.flatMap(ArchivedPackageOutcome.from)
                   ),
+            })
+          ),
+          Layer.provide(Rates.layer),
+          Layer.provide(
+            Layer.succeed(Rates.RateCommands)({
+              listRates: (request) =>
+                venues
+                  .getByName(request.venueId)
+                  .listRates(Schema.encodeSync(ListRates)(request))
+                  .pipe(Effect.orDie, Effect.flatMap(RatesOutcome.from)),
+              saveRateRules: (command) =>
+                venues
+                  .getByName(command.venueId)
+                  .saveRateRules(Schema.encodeSync(SaveRateRules)(command))
+                  .pipe(Effect.orDie, Effect.flatMap(SavedRatesOutcome.from)),
+              saveSpecialDate: (command) =>
+                venues
+                  .getByName(command.venueId)
+                  .saveSpecialDate(Schema.encodeSync(SaveSpecialDate)(command))
+                  .pipe(Effect.orDie, Effect.flatMap(SavedRatesOutcome.from)),
+              removeSpecialDate: (command) =>
+                venues
+                  .getByName(command.venueId)
+                  .removeSpecialDate(
+                    Schema.encodeSync(RemoveSpecialDate)(command)
+                  )
+                  .pipe(Effect.orDie, Effect.flatMap(SavedRatesOutcome.from)),
             })
           ),
           Layer.provide(Tables.layer),

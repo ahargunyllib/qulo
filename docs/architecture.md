@@ -142,7 +142,7 @@ Every query on venue data in D1 is scoped by a `venue_id` that comes from a chec
 | `settings` | every **Venue setting**, one row each with a JSON value: see [the list in the product doc](./product.md#venue-settings) |
 | `roles`, `members`, `invites` | custom **Roles** and their **Permissions**, **Members** and pending **Invites** |
 | `table_types` | name, and when it was archived |
-| `rate_rules`, `special_dates` | pricing setup |
+| `rate_rules` | each Table type's Rate rules, one row per version: the weekly Time windows and the Special dates as JSON, and when the version was saved. A save adds a version and never changes an older one. The current Rate rules are the highest version. A Table type with no row has no Rate rules yet, and no Session can start on its Tables. See [Rate rules](#rate-rules). |
 | `packages` | name, **Table type**, minutes, price, the hourly rate after the **Package**, and when it was archived |
 | `tables` | name, **Table type**, its place in the **Board**'s order, and when it was archived. A reserved note comes with Reserve a **Table**. |
 | `menu_categories`, `menu_items` | the menu, with prices and the available flag |
@@ -166,6 +166,14 @@ Removing a **Table** or a **Table type** archives it: its row stays, with `archi
 A **Package session** copies its **Package**'s terms (`PackageTerms`: **Table type**, minutes, price and hourly rate) when it starts, so editing or archiving a **Package** never changes a running or past **Session**. Archiving a **Package** sets `archived_at`, and the start-**Session** picker skips it. A **Package**'s name is unique among the active **Packages** of its **Table type**, compared without case after trimming. A **Package** of an archived **Table type** is hidden with it. Only the `VenueObject` reads **Packages**, so they have no D1 copy, and their **Events** never wait in `d1_behind`. Changing them needs the `manage-rates` **Permission**.
 
 The **Owner** is built in, so it has no row in either `roles` table. A **Member** whose Role id is `owner` is the **Owner**. Handing over the **Owner** **Role** changes two `members` rows and the `venue` row in one transaction, so a **Venue** always has exactly one **Owner**. A **Member** who leaves or is removed loses their `members` row, so the `VenueObject` refuses their next **Command**, and the D1 copy hides the **Venue** from them as soon as it catches up. `MemberRemoved` covers both: when its actor is the **Member**, they left. A **Role**'s name is unique in its **Venue**, compared without case after trimming, and no **Role** may take the name Owner. A change to a **Role**'s **Permissions** applies to its **Members** from their next request, because the `VenueObject` reads the actor's **Role** from its own tables for every **Command**.
+
+### Rate rules
+
+A **Member** with `manage-rates` sets each **Table type**'s weekly **Time windows** and its **Special dates** on the Rates page. The `VenueObject` checks the whole set with `validateRateRules` from `packages/domain` before it saves: the week, and every **Special date**, must give every minute exactly one rate. A refusal names each gap and overlap in plain words, such as "No rate every day from 06:00 to 10:00." Checking a full week of 50 windows and 100 **Special dates** takes well under a millisecond, inside the 10 ms CPU limit.
+
+Each save adds a version to `rate_rules`, from 1, with the server time it was saved, and writes `RateRulesChanged.v1`, `SpecialDateSaved.v1` or `SpecialDateRemoved.v1` with that version. Older versions stay, so a change never reprices a stopped **Session**. Proposed for #59: each **Segment** records the version of its **Table type**'s Rate rules in force when it started, and is priced by that version, so a rate change during play doesn't surprise the group at checkout. A **Table type** has at most one **Special date** per date.
+
+Setup gives each **Table type** one rate for the whole week, Rp30,000 an hour suggested. A **Table type** added later on the Tables page gets its rate in the same form, from a **Member** who also holds `manage-rates`. Without one it has no Rate rules until someone sets them. Rate rules have no D1 copy ([ADR 0007](./adr/0007-venue-object-writes-its-d1-rows.md)).
 
 ### Deleting a Venue
 

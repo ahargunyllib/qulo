@@ -5,7 +5,13 @@ import { InviteId } from "./invite.ts";
 import { PackageId, PackageName } from "./package.ts";
 import { Permission } from "./permission.ts";
 import { PackageTerms } from "./pricing/package.ts";
-import { TableTypeId } from "./pricing/rate-rules.ts";
+import {
+  LocalDate,
+  SpecialDateWindow,
+  TableTypeId,
+  TimeWindow,
+} from "./pricing/rate-rules.ts";
+import { SpecialDateId, SpecialDateName } from "./rates.ts";
 import { TableId, TableName, TableTypeName } from "./table.ts";
 import { Email, Timestamp, UserId } from "./user.ts";
 import { SomeVenueSettings, VenueSettings } from "./venue-settings.ts";
@@ -299,6 +305,66 @@ export const PackageArchived = makeEvent("PackageArchived.v1", {
 
 export type PackageArchived = typeof PackageArchived.Type;
 
+/** The version of a Table type's Rate rules that an Event wrote, from 1. */
+const RateRulesVersion = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
+
+/**
+ * A Member set a Table type's weekly Time windows and their rates, which
+ * cover the week exactly once. `version` is the Rate rules' new version, in
+ * force from `occurredAt`. `previous` is the weekly windows before, and empty
+ * when the Table type had none: setup, or a new Table type with its rate.
+ * It never reprices a stopped Session.
+ */
+export const RateRulesChanged = makeEvent("RateRulesChanged.v1", {
+  tableTypeId: TableTypeId,
+  version: RateRulesVersion,
+  weekly: Schema.Array(TimeWindow),
+  previous: Schema.OptionFromNullOr(
+    Schema.Struct({ weekly: Schema.Array(TimeWindow) })
+  ),
+});
+
+export type RateRulesChanged = typeof RateRulesChanged.Type;
+
+/**
+ * A Member added a Special date to a Table type, or edited one. Its windows
+ * cover the date exactly once and replace the weekly ones for its Business
+ * day. `version` is the Rate rules' new version. `previous` is the Special
+ * date before an edit, and empty when it is new.
+ */
+export const SpecialDateSaved = makeEvent("SpecialDateSaved.v1", {
+  tableTypeId: TableTypeId,
+  version: RateRulesVersion,
+  specialDateId: SpecialDateId,
+  date: LocalDate,
+  name: Schema.OptionFromNullOr(SpecialDateName),
+  windows: Schema.Array(SpecialDateWindow),
+  previous: Schema.OptionFromNullOr(
+    Schema.Struct({
+      date: LocalDate,
+      name: Schema.OptionFromNullOr(SpecialDateName),
+      windows: Schema.Array(SpecialDateWindow),
+    })
+  ),
+});
+
+export type SpecialDateSaved = typeof SpecialDateSaved.Type;
+
+/**
+ * A Member removed a Special date from a Table type, so the weekly windows
+ * price its date again. `date` and `name` are the Special date's then.
+ * `version` is the Rate rules' new version.
+ */
+export const SpecialDateRemoved = makeEvent("SpecialDateRemoved.v1", {
+  tableTypeId: TableTypeId,
+  version: RateRulesVersion,
+  specialDateId: SpecialDateId,
+  date: LocalDate,
+  name: Schema.OptionFromNullOr(SpecialDateName),
+});
+
+export type SpecialDateRemoved = typeof SpecialDateRemoved.Type;
+
 /** Every Event a Venue writes. */
 export const VenueEvent = Schema.Union([
   VenueCreatedV1,
@@ -320,6 +386,9 @@ export const VenueEvent = Schema.Union([
   TablesReordered,
   PackageSaved,
   PackageArchived,
+  RateRulesChanged,
+  SpecialDateSaved,
+  SpecialDateRemoved,
 ]);
 
 export type VenueEvent = typeof VenueEvent.Type;

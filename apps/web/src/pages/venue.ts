@@ -195,6 +195,12 @@ export const VenuePageNoDeps = Html.component({
                 canManageRates(value)
                   ? h.a
                       .class("button button-quiet")
+                      .attr("href", `/venues/${value.venue.id}/rates`)
+                      .children("Rates")
+                  : null,
+                canManageRates(value)
+                  ? h.a
+                      .class("button button-quiet")
                       .attr("href", `/venues/${value.venue.id}/packages`)
                       .children("Packages")
                   : null,

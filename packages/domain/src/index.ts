@@ -16,6 +16,8 @@ export * from "./user.ts";
 
 export * from "./pricing/index.ts";
 
+export * from "./rates.ts";
+
 export * from "./role.ts";
 
 export * from "./table.ts";

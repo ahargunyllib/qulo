@@ -4,6 +4,7 @@ import { AccountApiGroup } from "./account.ts";
 import { AuthApiGroup } from "./auth.ts";
 import { InvitesApiGroup } from "./invites.ts";
 import { PackagesApiGroup } from "./packages.ts";
+import { RatesApiGroup } from "./rates.ts";
 import { SystemApiGroup } from "./system.ts";
 import { TablesApiGroup } from "./tables.ts";
 import { VenuesApiGroup } from "./venues.ts";
@@ -15,6 +16,8 @@ export * from "./auth.ts";
 export * from "./invites.ts";
 
 export * from "./packages.ts";
+
+export * from "./rates.ts";
 
 export * from "./system.ts";
 
@@ -28,5 +31,6 @@ export class Api extends HttpApi.make("Api")
   .add(VenuesApiGroup)
   .add(TablesApiGroup)
   .add(PackagesApiGroup)
+  .add(RatesApiGroup)
   .add(InvitesApiGroup)
   .add(AccountApiGroup) {}
