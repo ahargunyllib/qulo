@@ -12,7 +12,10 @@ import * as Turnstile from "../../src/abuse/turnstile.ts";
 import * as Auth from "../../src/auth/auth.ts";
 import type { GoogleClient } from "../../src/auth/google-sign-in.ts";
 import * as Mailer from "../../src/mail/mailer.ts";
+import * as Venues from "../../src/venue/http.ts";
 import { makeDatabase } from "./sqlite-d1.ts";
+import type { VenueObjectStandIn } from "./venue-object.ts";
+import { makeVenueObject } from "./venue-object.ts";
 
 export const appUrl = new URL("https://qulo.test");
 
@@ -44,8 +47,33 @@ export interface AppOptions {
 export const makeApp = (options: AppOptions = {}) => {
   const database = makeDatabase();
 
+  // One stand-in VenueObject per Venue id, as `getByName` gives on Cloudflare.
+  const venueObjects = new Map<string, VenueObjectStandIn>();
+
+  const venueObject = (venueId: string) => {
+    const existing = venueObjects.get(venueId);
+
+    if (existing !== undefined) {
+      return existing;
+    }
+
+    const created = makeVenueObject(database);
+    venueObjects.set(venueId, created);
+
+    return created;
+  };
+
   const app = HttpApiBuilder.layer(Api).pipe(
     Layer.provide(SystemStub),
+    Layer.provide(Venues.layer),
+    Layer.provide(
+      Layer.succeed(Venues.VenueCommands)({
+        createVenue: (command) =>
+          Effect.promise(
+            async () => await venueObject(command.venueId).createVenue(command)
+          ),
+      })
+    ),
     Layer.provide(
       Auth.layer({
         magicLinks: { appUrl },
@@ -105,7 +133,12 @@ export const makeApp = (options: AppOptions = {}) => {
     return await handler(request);
   };
 
-  return { call, sqlite: database.sqlite };
+  return {
+    call,
+    sqlite: database.sqlite,
+    d1Outage: database.outage,
+    venueObject,
+  };
 };
 
 export type App = ReturnType<typeof makeApp>;
