@@ -1,20 +1,27 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as SQL from "@alchemy.run/cloudflare/D1/SQL";
+import * as Digest from "effect/crypto/Digest";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Etag from "effect/http/Etag";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpPlatform from "effect/http/HttpPlatform";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as Layer from "effect/Layer";
 import * as Str from "effect/String";
 
 import * as Api from "./api.ts";
+import * as Auth from "./auth/auth.ts";
 import * as Consumer from "./events/consumer.ts";
+import * as Mailer from "./mail/mailer.ts";
 import { VenueObject } from "./venue/venue-object.ts";
 
 /** Shared data: users, auth sessions, memberships, venues, receipts and read models. */
 export const Database = Cloudflare.D1.Database("Database", {
   name: "qulo",
   primaryLocationHint: "apac",
+  // Append-only once merged (docs/engineering/releases.md).
+  migrations: "./migrations",
 });
 
 /** Every Venue's Events, sent in batches by each VenueObject's alarm (ADR 0003). */
@@ -70,6 +77,8 @@ export default Cloudflare.Worker(
     const venues = yield* VenueObject;
     const events = yield* Events;
     const deadEvents = yield* DeadEvents;
+    const authOptions = yield* Auth.config;
+    const mailerOptions = yield* Mailer.config;
 
     yield* Consumer.consume(events, deadEvents);
 
@@ -81,7 +90,15 @@ export default Cloudflare.Worker(
               venues.getByName(healthVenue).ping()
             )
           ),
-          Layer.provide([HttpPlatform.layer, Etag.layer]),
+          Layer.provide(Auth.layer(authOptions)),
+          Layer.provide(Mailer.resend(mailerOptions)),
+          Layer.provide([
+            HttpPlatform.layer,
+            Etag.layer,
+            FetchHttpClient.layer,
+            SecureRandom.layerWebCrypto,
+            Digest.layerWebCrypto,
+          ]),
           Layer.provide(
             SQL.D1Layer(d1, {
               transformQueryNames: Str.camelToSnake,

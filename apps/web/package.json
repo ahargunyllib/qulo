@@ -10,6 +10,8 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@qulo/api": "catalog:",
+    "@qulo/domain": "catalog:",
     "effect": "catalog:"
   },
   "devDependencies": {

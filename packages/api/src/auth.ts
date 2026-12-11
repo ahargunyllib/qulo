@@ -1,0 +1,85 @@
+import type { AuthSession } from "@qulo/domain";
+import { EmailInput, User } from "@qulo/domain";
+import { Context, Schema } from "effect";
+import { HttpStatus } from "effect/http";
+import {
+  HttpApiMiddleware,
+  HttpApiSchema,
+  HttpApiSecurity,
+} from "effect/http-api";
+import * as HttpApiEndpoint from "effect/http-api/HttpApiEndpoint";
+import * as HttpApiGroup from "effect/http-api/HttpApiGroup";
+
+/** The signed-in User, provided to every endpoint behind `RequireAuth`. */
+export class CurrentUser extends Context.Service<
+  CurrentUser,
+  { readonly user: User; readonly authSession: AuthSession }
+>()("api/auth/CurrentUser") {}
+
+export class Unauthorized extends Schema.TaggedError<Unauthorized>()(
+  "Unauthorized",
+  {},
+  { httpApiStatus: HttpStatus.fromLiteral("Unauthorized") }
+) {}
+
+/** The auth session's random token, in an `HttpOnly` cookie. */
+export const authSessionCookie = HttpApiSecurity.apiKey({
+  in: "cookie",
+  key: "qulo_auth",
+});
+
+export class RequireAuth extends HttpApiMiddleware.Service<
+  RequireAuth,
+  { provides: CurrentUser; requires: never }
+>()("api/auth/RequireAuth", {
+  requiredForClient: true,
+  security: { authSessionCookie },
+  error: Unauthorized,
+}) {}
+
+/** Email sign-in can't send right now, for example because no email provider is set up. */
+export class EmailSignInUnavailable extends Schema.TaggedError<EmailSignInUnavailable>()(
+  "EmailSignInUnavailable",
+  {},
+  { httpApiStatus: HttpStatus.fromLiteral("ServiceUnavailable") }
+) {}
+
+/** Why a Magic link didn't sign anyone in. */
+export const MagicLinkProblem = Schema.Literals(["expired", "used", "unknown"]);
+
+export type MagicLinkProblem = typeof MagicLinkProblem.Type;
+
+export class MagicLinkInvalid extends Schema.TaggedError<MagicLinkInvalid>()(
+  "MagicLinkInvalid",
+  { problem: MagicLinkProblem },
+  { httpApiStatus: HttpStatus.fromLiteral("BadRequest") }
+) {}
+
+export class AuthApiGroup extends HttpApiGroup.make("auth")
+  .add(
+    // Answers the same whether or not the email has an account.
+    HttpApiEndpoint.post("sendMagicLink", "/magic-link", {
+      payload: Schema.Struct({ email: EmailInput }),
+      success: HttpApiSchema.NoContent,
+      error: EmailSignInUnavailable,
+    })
+  )
+  .add(
+    // A POST, not the link itself, so email scanners that open links don't use it up.
+    HttpApiEndpoint.post("redeemMagicLink", "/magic-link/redeem", {
+      payload: Schema.Struct({ token: Schema.NonEmptyString }),
+      success: HttpApiSchema.NoContent,
+      error: MagicLinkInvalid,
+    })
+  )
+  .add(
+    HttpApiEndpoint.get("me", "/me", {
+      success: Schema.Struct({ user: User }),
+    }).middleware(RequireAuth)
+  )
+  .add(
+    HttpApiEndpoint.post("signOut", "/sign-out", {
+      success: HttpApiSchema.NoContent,
+    }).middleware(RequireAuth)
+  )
+  .prefix("/api/auth") {}

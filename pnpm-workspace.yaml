@@ -11,8 +11,11 @@ catalog:
   # Alchemy peers. Without platform-bun here, Alchemy resolves the old copy hoisted by effect-solutions.
   "@effect/platform-bun": 4.2.1
   "@effect/platform-node": 4.2.1
+  "@effect/sql-d1": 4.2.1
   "@effect/tsgo": ^0.74.1
   "@qulo/api": workspace:*
+  "@qulo/domain": workspace:*
+  "@types/node": ^24
   alchemy: 2.0.0-beta.88
   effect: 4.2.1
   effect-solutions: ^0.5.3
