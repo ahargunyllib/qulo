@@ -1,73 +1,10 @@
-import { Api } from "@qulo/api";
-import { Effect, FileSystem, Layer, Option, Path } from "effect";
-import { Digest, SecureRandom } from "effect/crypto";
-import { Etag, FetchHttpClient, HttpPlatform, HttpRouter } from "effect/http";
-import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { Layer, Option } from "effect";
+import { FetchHttpClient } from "effect/http";
+import { describe, expect, it } from "vite-plus/test";
 
-import * as Auth from "../src/auth/auth.ts";
 import * as Mailer from "../src/mail/mailer.ts";
-import { makeDatabase } from "./support/sqlite-d1.ts";
-
-const appUrl = new URL("https://qulo.test");
-
-const SystemStub = HttpApiBuilder.group(Api, "system", (handlers) =>
-  handlers.handle("health", () => Effect.die("not used in these tests"))
-);
-
-/** The Worker's HTTP app with a fake Mailer and an in-memory D1. */
-const makeApp = (mailer: Layer.Layer<Mailer.Mailer>) => {
-  const database = makeDatabase();
-
-  const app = HttpApiBuilder.layer(Api).pipe(
-    Layer.provide(SystemStub),
-    Layer.provide(Auth.layer({ magicLinks: { appUrl } })),
-    Layer.provide(mailer),
-    Layer.provide([
-      HttpPlatform.layer,
-      Etag.layer,
-      FetchHttpClient.layer,
-      SecureRandom.layerWebCrypto,
-      Digest.layerWebCrypto,
-    ]),
-    Layer.provide([FileSystem.layerNoop({}), Path.layer]),
-    Layer.provide(database.layer)
-  );
-
-  const { handler, dispose } = HttpRouter.toWebHandler(app, {
-    disableLogger: true,
-  });
-
-  disposers.push(dispose);
-
-  const call = async (
-    path: string,
-    init: { readonly body?: unknown; readonly cookie?: string } = {}
-  ) => {
-    const headers = new Headers({ "content-type": "application/json" });
-
-    if (init.cookie !== undefined) {
-      headers.set("cookie", init.cookie);
-    }
-
-    const url = new URL(path, appUrl);
-
-    const request =
-      init.body === undefined
-        ? new Request(url, { headers })
-        : new Request(url, {
-            method: "POST",
-            headers,
-            body: JSON.stringify(init.body),
-          });
-
-    return await handler(request);
-  };
-
-  return { call, sqlite: database.sqlite };
-};
-
-const disposers: (() => Promise<void>)[] = [];
+import type { App } from "./support/app.ts";
+import { cookieFrom, makeApp } from "./support/app.ts";
 
 /** The token in the link of the last email sent. */
 const tokenFrom = (sent: readonly Mailer.Message[]) => {
@@ -79,11 +16,8 @@ const tokenFrom = (sent: readonly Mailer.Message[]) => {
   return Option.fromNullishOr(match?.groups?.token).pipe(Option.getOrThrow);
 };
 
-const cookieFrom = (response: Response) =>
-  (response.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
-
 const signIn = async (
-  app: ReturnType<typeof makeApp>,
+  app: App,
   sent: readonly Mailer.Message[],
   email: string
 ) => {
@@ -97,17 +31,9 @@ const signIn = async (
 };
 
 describe("Magic link sign-in", () => {
-  afterEach(async () => {
-    await Promise.all(
-      disposers.splice(0).map(async (dispose) => {
-        await dispose();
-      })
-    );
-  });
-
   it("emails a link to the address as typed, trimmed and lowercased", async () => {
     const mail = Mailer.memory();
-    const app = makeApp(mail.layer);
+    const app = makeApp({ mailer: mail.layer });
 
     const sent = await app.call("/api/auth/magic-link", {
       body: { email: "  Ana@Example.COM " },
@@ -121,7 +47,7 @@ describe("Magic link sign-in", () => {
 
   it("signs in with a secure, HttpOnly cookie", async () => {
     const mail = Mailer.memory();
-    const app = makeApp(mail.layer);
+    const app = makeApp({ mailer: mail.layer });
     const { redeemed } = await signIn(app, mail.sent, "ana@example.com");
     const setCookie = redeemed.headers.get("set-cookie") ?? "";
 
@@ -133,7 +59,7 @@ describe("Magic link sign-in", () => {
 
   it("returns the signed-in User", async () => {
     const mail = Mailer.memory();
-    const app = makeApp(mail.layer);
+    const app = makeApp({ mailer: mail.layer });
     const { cookie } = await signIn(app, mail.sent, "ana@example.com");
     const me = await app.call("/api/auth/me", { cookie });
 
@@ -145,7 +71,7 @@ describe("Magic link sign-in", () => {
 
   it("refuses a link that was already used", async () => {
     const mail = Mailer.memory();
-    const app = makeApp(mail.layer);
+    const app = makeApp({ mailer: mail.layer });
     await signIn(app, mail.sent, "ana@example.com");
 
     const again = await app.call("/api/auth/magic-link/redeem", {
@@ -158,7 +84,7 @@ describe("Magic link sign-in", () => {
 
   it("stores only hashes of tokens", async () => {
     const mail = Mailer.memory();
-    const app = makeApp(mail.layer);
+    const app = makeApp({ mailer: mail.layer });
     const { cookie } = await signIn(app, mail.sent, "ana@example.com");
     const token = tokenFrom(mail.sent);
     const sessionToken = cookie.split("=")[1] ?? "";
@@ -174,7 +100,7 @@ describe("Magic link sign-in", () => {
 
   it("reaches the same User from a second Magic link", async () => {
     const mail = Mailer.memory();
-    const app = makeApp(mail.layer);
+    const app = makeApp({ mailer: mail.layer });
     await signIn(app, mail.sent, "ana@example.com");
     await signIn(app, mail.sent, "ANA@example.com");
 
@@ -186,7 +112,7 @@ describe("Magic link sign-in", () => {
 
   it("refuses an expired link", async () => {
     const mail = Mailer.memory();
-    const app = makeApp(mail.layer);
+    const app = makeApp({ mailer: mail.layer });
     await app.call("/api/auth/magic-link", {
       body: { email: "ana@example.com" },
     });
@@ -205,7 +131,7 @@ describe("Magic link sign-in", () => {
   });
 
   it("refuses an unknown link", async () => {
-    const app = makeApp(Mailer.memory().layer);
+    const app = makeApp();
 
     const redeemed = await app.call("/api/auth/magic-link/redeem", {
       body: { token: "not-a-real-token" },
@@ -219,7 +145,7 @@ describe("Magic link sign-in", () => {
 
   it("rejects an address that isn't an email", async () => {
     const mail = Mailer.memory();
-    const app = makeApp(mail.layer);
+    const app = makeApp({ mailer: mail.layer });
 
     const sent = await app.call("/api/auth/magic-link", {
       body: { email: "not an email" },
@@ -230,12 +156,12 @@ describe("Magic link sign-in", () => {
   });
 
   it("says email sign-in is unavailable when no provider is set up", async () => {
-    const app = makeApp(
-      Mailer.resend({
+    const app = makeApp({
+      mailer: Mailer.resend({
         resendApiKey: Option.none(),
         from: "Qulo <sign-in@qulo.test>",
-      }).pipe(Layer.provide(FetchHttpClient.layer))
-    );
+      }).pipe(Layer.provide(FetchHttpClient.layer)),
+    });
 
     const sent = await app.call("/api/auth/magic-link", {
       body: { email: "ana@example.com" },
@@ -249,7 +175,7 @@ describe("Magic link sign-in", () => {
 
   it("ends the auth session on sign-out", async () => {
     const mail = Mailer.memory();
-    const app = makeApp(mail.layer);
+    const app = makeApp({ mailer: mail.layer });
     const { cookie } = await signIn(app, mail.sent, "ana@example.com");
 
     const signedOut = await app.call("/api/auth/sign-out", {
@@ -265,7 +191,7 @@ describe("Magic link sign-in", () => {
   });
 
   it("refuses a request without an auth session", async () => {
-    const app = makeApp(Mailer.memory().layer);
+    const app = makeApp();
     const noCookie = await app.call("/api/auth/me");
 
     const forged = await app.call("/api/auth/me", {

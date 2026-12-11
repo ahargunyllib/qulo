@@ -1,6 +1,6 @@
-import { authSessionCookie } from "@qulo/api";
+import { authSessionCookie, oauthStateCookie } from "@qulo/api";
 import type { AuthSession } from "@qulo/domain";
-import { DateTime, Effect, Redacted } from "effect";
+import { DateTime, Duration, Effect, Redacted } from "effect";
 import type { Cookies } from "effect/http";
 import { HttpApiBuilder } from "effect/http-api";
 
@@ -35,4 +35,22 @@ export const clearAuthSessionCookie = HttpApiBuilder.securitySetCookie(
   authSessionCookie,
   "",
   { ...base, maxAge: 0 }
+);
+
+/** Sent only to the Google sign-in endpoints, and gone after 10 minutes. */
+const oauthState = {
+  ...base,
+  path: "/api/auth/google",
+} as const satisfies CookieOptions;
+
+export const setOAuthStateCookie = (value: string) =>
+  HttpApiBuilder.securitySetCookie(oauthStateCookie, value, {
+    ...oauthState,
+    maxAge: Duration.minutes(10),
+  });
+
+export const clearOAuthStateCookie = HttpApiBuilder.securitySetCookie(
+  oauthStateCookie,
+  "",
+  { ...oauthState, maxAge: 0 }
 );

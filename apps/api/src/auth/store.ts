@@ -29,6 +29,17 @@ export interface StoreShape {
     readonly email: Email;
     readonly now: DateTime.Utc;
   }) => Effect.Effect<User>;
+  /**
+   * The User with this Google account. Else the User with this email, now
+   * linked to the account. Else a new User.
+   */
+  readonly userForGoogle: (input: {
+    readonly id: UserId;
+    readonly subject: string;
+    readonly email: Email;
+    readonly name: Option.Option<string>;
+    readonly now: DateTime.Utc;
+  }) => Effect.Effect<User>;
   readonly insertAuthSession: (input: {
     readonly authSession: AuthSession;
     readonly tokenHash: string;
@@ -74,6 +85,24 @@ export const make = Effect.gen(function* () {
     execute: (email) =>
       sql`SELECT id, email, name, created_at FROM users WHERE email = ${email}`,
   });
+
+  const findUserBySubject = SqlSchema.findOneOption({
+    Request: Schema.String,
+    Result: User,
+    execute: (subject) =>
+      sql`SELECT id, email, name, created_at FROM users WHERE google_subject = ${subject}`,
+  });
+
+  const savedUser = (email: Email) =>
+    findUserByEmail(email).pipe(
+      Effect.flatMap(
+        Option.match({
+          onNone: () =>
+            Effect.die("The User vanished right after it was saved"),
+          onSome: Effect.succeed,
+        })
+      )
+    );
 
   const findSession = SqlSchema.findOneOption({
     Request: Schema.String,
@@ -127,17 +156,30 @@ export const make = Effect.gen(function* () {
       ),
     userForEmail: (input) =>
       orDie(
+        sql`INSERT INTO users (id, email, created_at)
+            VALUES (${input.id}, ${input.email}, ${iso(input.now)})
+            ON CONFLICT (email) DO NOTHING`.pipe(
+          Effect.andThen(savedUser(input.email))
+        )
+      ),
+    userForGoogle: (input) =>
+      orDie(
         Effect.gen(function* () {
-          yield* sql`INSERT INTO users (id, email, created_at)
-                     VALUES (${input.id}, ${input.email}, ${iso(input.now)})
-                     ON CONFLICT (email) DO NOTHING`;
-          const user = yield* findUserByEmail(input.email);
+          const linked = yield* findUserBySubject(input.subject);
 
-          return yield* Option.match(user, {
-            onNone: () =>
-              Effect.die("The User vanished right after it was saved"),
-            onSome: Effect.succeed,
-          });
+          if (Option.isSome(linked)) {
+            return linked.value;
+          }
+
+          // Google checked the email, so the account joins the User who has it.
+          yield* sql`INSERT INTO users (id, email, name, google_subject, created_at)
+                     VALUES (${input.id}, ${input.email}, ${Option.getOrNull(input.name)},
+                             ${input.subject}, ${iso(input.now)})
+                     ON CONFLICT (email) DO UPDATE SET
+                       google_subject = COALESCE(users.google_subject, excluded.google_subject),
+                       name = COALESCE(users.name, excluded.name)`;
+
+          return yield* savedUser(input.email);
         })
       ),
     insertAuthSession: (input) =>
