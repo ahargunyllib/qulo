@@ -75,6 +75,10 @@ export const hasD1Rows = Match.type<VenueEvent>().pipe(
     "RateRulesChanged.v1": () => false,
     "SpecialDateSaved.v1": () => false,
     "SpecialDateRemoved.v1": () => false,
+    // Sessions live only in the VenueObject. Reports read them from the
+    // queue in M4.
+    "SessionStarted.v1": () => false,
+    "SessionStopped.v1": () => false,
   })
 );
 
@@ -257,6 +261,8 @@ export const layer = Layer.effect(
         "RateRulesChanged.v1": () => [],
         "SpecialDateSaved.v1": () => [],
         "SpecialDateRemoved.v1": () => [],
+        "SessionStarted.v1": () => [],
+        "SessionStopped.v1": () => [],
       })
     );
 

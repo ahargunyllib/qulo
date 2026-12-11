@@ -44,6 +44,12 @@ import {
   SavedRoleOutcome,
 } from "../../src/venue/role-commands.ts";
 import {
+  BoardOutcome,
+  StartedSessionOutcome,
+  StoppedSessionOutcome,
+} from "../../src/venue/session-commands.ts";
+import * as Sessions from "../../src/venue/session-http.ts";
+import {
   ArchivedTableOutcome,
   ArchivedTableTypeOutcome,
   OrderedTablesOutcome,
@@ -151,6 +157,29 @@ export const makeApp = (options: AppOptions = {}) => {
               await venueObject(command.venueId).removeSpecialDate(command)
           ).pipe(Effect.flatMap(SavedRatesOutcome.from)),
       })
+    ),
+    Layer.provide(
+      Sessions.layer.pipe(
+        Layer.provide(
+          Layer.succeed(Sessions.SessionCommands)({
+            readBoard: (request) =>
+              Effect.promise(
+                async () =>
+                  await venueObject(request.venueId).readBoard(request)
+              ).pipe(Effect.flatMap(BoardOutcome.from)),
+            startSession: (command) =>
+              Effect.promise(
+                async () =>
+                  await venueObject(command.venueId).startSession(command)
+              ).pipe(Effect.flatMap(StartedSessionOutcome.from)),
+            stopSession: (command) =>
+              Effect.promise(
+                async () =>
+                  await venueObject(command.venueId).stopSession(command)
+              ).pipe(Effect.flatMap(StoppedSessionOutcome.from)),
+          })
+        )
+      )
     ),
     Layer.provide(Tables.layer),
     Layer.provide(

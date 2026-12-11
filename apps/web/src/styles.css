@@ -782,3 +782,153 @@ select.input {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+
+/* The Board: the Venue's main page, on a 10 to 11 inch tablet in either
+   orientation. It takes the width it can, and its cards are large touch
+   targets with numbers that line up. */
+
+.shell-main:has(.board) {
+  width: min(100%, 80rem);
+}
+
+.board-group-title {
+  font-size: 1.0625rem;
+  color: var(--text-muted);
+}
+
+.board-grid,
+.board-lines,
+.board-awaiting-list {
+  display: grid;
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.board-grid {
+  grid-template-columns: repeat(auto-fill, minmax(11.5rem, 1fr));
+}
+
+.board-table {
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  gap: 0.5rem;
+  min-height: 11rem;
+  padding: 0.875rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.board-table[data-status="playing"] {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.board-table-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.board-table-name {
+  font-size: 1.375rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.board-status {
+  padding: 0.125rem 0.5rem;
+  border-radius: 999px;
+  background: color-mix(in oklch, var(--text-muted) 14%, transparent);
+  color: var(--text-muted);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.board-table[data-status="playing"] .board-status {
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+.board-table-body {
+  display: grid;
+  align-content: start;
+  gap: 0.125rem;
+}
+
+.board-clock {
+  font-size: 1.75rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+
+.board-action {
+  width: 100%;
+}
+
+.board-confirm {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.board-problem {
+  font-size: 0.9375rem;
+}
+
+.money {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.board-stopped-head,
+.board-line-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.board-stopped {
+  border-color: var(--accent);
+}
+
+.board-piece {
+  font-size: 0.9375rem;
+}
+
+.board-total {
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--line);
+  font-size: 1.125rem;
+  font-weight: 650;
+}
+
+.board-awaiting-list {
+  gap: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.board-awaiting-row {
+  display: grid;
+  grid-template-columns: 4rem minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: var(--tap);
+  padding: 0.5rem 0.875rem;
+}
+
+.board-awaiting-row + .board-awaiting-row {
+  border-top: 1px solid var(--line);
+}
+
+.board-awaiting-row .board-table-name {
+  font-size: 1.0625rem;
+}

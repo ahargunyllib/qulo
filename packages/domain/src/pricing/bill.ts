@@ -26,6 +26,12 @@ export interface Segment {
   readonly tableTypeId: TableTypeId;
   readonly startedAt: DateTime.Utc;
   readonly endedAt: DateTime.Utc;
+  /**
+   * The Rate rules this Segment is priced by, such as the version in force
+   * when it started. Without them, its Table type's entry in
+   * `BillInput.rateRules` prices it.
+   */
+  readonly rateRules?: RateRules;
 }
 
 /** An Open session, or a Package session with its Package's terms. */
@@ -216,7 +222,7 @@ const playedSpans = (input: BillInput): readonly Span[] =>
       splitByTimeWindows(
         toEpochMinute(segment.startedAt),
         toEpochMinute(segment.endedAt),
-        rulesFor(input.rateRules, segment.tableTypeId),
+        segment.rateRules ?? rulesFor(input.rateRules, segment.tableTypeId),
         input.settings
       ).map((piece) => ({
         ...piece,

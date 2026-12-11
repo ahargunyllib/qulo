@@ -76,6 +76,11 @@ export const DateWindowsInput = Schema.Array(
   })
 ).check(Schema.isMinLength(1), Schema.isMaxLength(rateLimits.dateWindows));
 
+/** A version of a Table type's Rate rules, from 1. Each save adds one. */
+export const RateRulesVersion = Schema.Int.check(
+  Schema.isGreaterThanOrEqualTo(1)
+);
+
 /** A Special date of a Table type, with its own Time windows. */
 export class SavedSpecialDate extends Schema.Class<SavedSpecialDate>(
   "SavedSpecialDate"
@@ -96,7 +101,7 @@ export class TableTypeRates extends Schema.Class<TableTypeRates>(
   "TableTypeRates"
 )({
   tableTypeId: TableTypeId,
-  version: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+  version: RateRulesVersion,
   savedAt: Timestamp,
   weekly: Schema.Array(TimeWindow),
   specialDates: Schema.Array(SavedSpecialDate),

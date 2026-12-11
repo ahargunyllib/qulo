@@ -38,12 +38,12 @@ import {
   VenueGone,
 } from "./commands.ts";
 import { firstRates, insertRates } from "./rate-rows.ts";
+import { tableInPlay } from "./session-rows.ts";
 import {
   insertTable,
   insertTableType,
   loadTables,
   loadTableTypes,
-  RunningSessions,
 } from "./table-rows.ts";
 
 /**
@@ -382,7 +382,6 @@ export const saveTable = Effect.fn("VenueObject.saveTable")(function* (
 ) {
   const sql = yield* SqlClient.SqlClient;
   const random = yield* SecureRandom.SecureRandom;
-  const running = yield* RunningSessions;
 
   yield* allowed(command, {
     correlation_id: command.correlationId,
@@ -453,7 +452,7 @@ export const saveTable = Effect.fn("VenueObject.saveTable")(function* (
         (table) => table.tableTypeId !== saved.tableTypeId
       );
 
-      if (moves && (yield* running.onTable(id))) {
+      if (moves && (yield* tableInPlay(id))) {
         return yield* new TableRejected({ problem: "session-running" });
       }
 
@@ -497,7 +496,6 @@ export const archiveTable = Effect.fn("VenueObject.archiveTable")(function* (
   command: ArchiveTable
 ) {
   const sql = yield* SqlClient.SqlClient;
-  const running = yield* RunningSessions;
 
   yield* allowed(command, {
     correlation_id: command.correlationId,
@@ -518,7 +516,7 @@ export const archiveTable = Effect.fn("VenueObject.archiveTable")(function* (
         return yield* new TableRejected({ problem: "table-not-found" });
       }
 
-      if (yield* running.onTable(table.id)) {
+      if (yield* tableInPlay(table.id)) {
         return yield* new TableRejected({ problem: "session-running" });
       }
 

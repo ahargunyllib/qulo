@@ -146,8 +146,8 @@ Every query on venue data in D1 is scoped by a `venue_id` that comes from a chec
 | `packages` | name, **Table type**, minutes, price, the hourly rate after the **Package**, and when it was archived |
 | `tables` | name, **Table type**, its place in the **Board**'s order, and when it was archived. A reserved note comes with Reserve a **Table**. |
 | `menu_categories`, `menu_items` | the menu, with prices and the available flag |
-| `sessions` | kind (open or package), package, started at, stopped at |
-| `segments` | session, table, started at, ended at |
+| `sessions` | kind (open or package), the **Package**'s id, name and terms for a **Package session**, started at and by, stopped at and by. At the stop: the pricing settings then, the minutes played and billed, and the table time. A stopped **Session** with no paid **Bill** is awaiting payment. See [Sessions and the Board](#sessions-and-the-board). |
+| `segments` | session, its place in the **Session**, **Table**, the **Table**'s **Table type** and that type's **Rate rules** version when it started, started at, ended at. A **Table** has at most one running **Segment**, enforced by a unique partial index. |
 | `orders` | session, menu item, quantity, price copy, note, voided at |
 | `bills`, `bill_lines` | session, totals, paid at, paid by. **Lines** only grow once a **Bill** is paid: **Corrections** add new ones. |
 | `payments` | bill, **Payment method**, amount, change, **Tip** |
@@ -171,9 +171,21 @@ The **Owner** is built in, so it has no row in either `roles` table. A **Member*
 
 A **Member** with `manage-rates` sets each **Table type**'s weekly **Time windows** and its **Special dates** on the Rates page. The `VenueObject` checks the whole set with `validateRateRules` from `packages/domain` before it saves: the week, and every **Special date**, must give every minute exactly one rate. A refusal names each gap and overlap in plain words, such as "No rate every day from 06:00 to 10:00." Checking a full week of 50 windows and 100 **Special dates** takes well under a millisecond, inside the 10 ms CPU limit.
 
-Each save adds a version to `rate_rules`, from 1, with the server time it was saved, and writes `RateRulesChanged.v1`, `SpecialDateSaved.v1` or `SpecialDateRemoved.v1` with that version. Older versions stay, so a change never reprices a stopped **Session**. Proposed for #59: each **Segment** records the version of its **Table type**'s Rate rules in force when it started, and is priced by that version, so a rate change during play doesn't surprise the group at checkout. A **Table type** has at most one **Special date** per date.
+Each save adds a version to `rate_rules`, from 1, with the server time it was saved, and writes `RateRulesChanged.v1`, `SpecialDateSaved.v1` or `SpecialDateRemoved.v1` with that version. Older versions stay, so a change never reprices a stopped **Session**. Each **Segment** records the version of its **Table type**'s Rate rules in force when it started, and is priced by that version, so a rate change during play doesn't surprise the group at checkout. A **Table type** has at most one **Special date** per date.
 
 Setup gives each **Table type** one rate for the whole week, Rp30,000 an hour suggested. A **Table type** added later on the Tables page gets its rate in the same form, from a **Member** who also holds `manage-rates`. Without one it has no Rate rules until someone sets them. Rate rules have no D1 copy ([ADR 0007](./adr/0007-venue-object-writes-its-d1-rows.md)).
+
+### Sessions and the Board
+
+The **Board** is the **Venue**'s main page. Any **Member** can read it. Start Session needs `start-sessions` and Stop Session needs `stop-sessions`: the Worker checks `can()` against the D1 copy, and the `VenueObject` checks it again against its own tables.
+
+- **Start Session** takes a **Table**. In one transaction the `VenueObject` checks that the **Table** is active and Free, and that its **Table type** has **Rate rules**. It writes the **Session**, its first **Segment** with the current **Rate rules** version, and `SessionStarted.v1`. Commands run one at a time, so a second start on the same **Table** is refused with `TableAlreadyPlaying` (409). The unique index on running **Segments** backs this up. Starting will clear the Reserved flag once Reserve a **Table** (#62) adds it: the hook is `clearReservation` in `session-commands.ts`.
+- **Stop Session** takes a running **Session**. It ends the last **Segment** and prices the table time with `priceTableTime` from `packages/domain`: each **Segment** by its own **Rate rules** version, with the **Venue**'s pricing settings at the stop. It stores those settings, the minutes and the table time on the **Session** and writes `SessionStopped.v1`. The stored settings and versions reproduce the price exactly, so the **Bill** (M3) can build on them. The **Session** is then awaiting payment and its **Table** is Free.
+- **Read Board** returns every active **Table** in the **Venue**'s order with Free or Playing, each running **Session**'s minutes and an estimate of its table time so far from the same engine, and the 10 newest **Sessions** awaiting payment, with a flag when there are more. It runs in one read transaction. With 30 playing **Tables** it takes about 1.4 ms in Node, wall time, which is an upper bound on its CPU time.
+
+`SessionStarted.v1` carries `sessionId`, `segmentId`, `tableId`, `tableTypeId`, `rateRulesVersion` and `session`: `{ kind: "open" }` or a **Package session** with its **Package**'s id, name and terms. `SessionStopped.v1` carries `sessionId`, the ended `segmentId`, `tableId`, `minutes`, `billedMinutes`, `tableTime` and the pricing `settings`. Neither has D1 rows.
+
+Until the live **Board** (#22), a tablet reads the **Board** again after its own **Commands**, when its window gets focus, and every 60 seconds (Proposed). Between reads it counts running time from the server's clock, corrected by the offset it saw in the last read. See [the budget](#cloudflare-free-budget).
 
 ### Deleting a Venue
 
@@ -270,12 +282,12 @@ What it doesn't prove: that workerd's storage, alarms and RPC behave like the st
 | Limit (Free) | Our usage | Notes |
 | --- | --- | --- |
 | 100,000 Worker requests a day | A busy venue: a few thousand | WebSocket messages to the **Board** are not requests. |
-| 10 ms CPU per request | Pricing and policy are small, pure functions | Measure in M2, as `padukan` did. |
+| 10 ms CPU per request | Pricing and policy are small, pure functions | A **Board** read with 30 playing **Tables** and their estimates takes about 1.4 ms in Node. |
 | Queues: 10,000 operations a day, which is about 3,300 delivered messages | One message per alarm flush, not per event | Messages are kept for 24 hours on Free. |
 | D1: 5 million rows read and 100,000 rows written a day, 500 MB per database | Read models and receipts only | Venue data lives in Durable Objects, not D1. |
-| Durable Objects: 100,000 requests a day, counting RPC calls, incoming WebSocket messages and alarms | One RPC per **Command**, one alarm per event flush. Deleting an account makes one RPC per **Venue** the **User** leaves, at most 20 a request. | Tablets send **Commands** over HTTP and only receive on the **Board** WebSocket, so the **Board** adds few requests. |
+| Durable Objects: 100,000 requests a day, counting RPC calls, incoming WebSocket messages and alarms | One RPC per **Command**, one alarm per event flush. Deleting an account makes one RPC per **Venue** the **User** leaves, at most 20 a request. Until #22, each **Board** read is one RPC: a tablet reading every 60 seconds for a 12-hour night makes 720, so 3 tablets make 2,160 a day, 2.2% of the limit. | Tablets send **Commands** over HTTP and only receive on the **Board** WebSocket, so the **Board** adds few requests. |
 | Durable Objects: 13,000 GB-s of duration a day | Objects sleep between **Commands**, and **Board** sockets hibernate | Never keep an object awake with timers. |
-| Durable Objects SQLite: 5 million rows read and 100,000 rows written a day, 5 GB stored per account | A night of play writes a few hundred rows per venue | Free plan objects must use SQLite storage, which suits us. |
+| Durable Objects SQLite: 5 million rows read and 100,000 rows written a day, 5 GB stored per account | A night of play writes a few hundred rows per venue. Until #22, a **Board** read of 30 playing **Tables** reads an estimated 250 rows, so 2,160 reads read about 540,000 a day, 11% of the limit. | Rows read bind before requests do: polling fits about 9 such busy **Venues**. The live **Board** (#22) removes the polling. |
 | Resend: 3,000 emails a month, 100 a day | Magic links and invites | **Demo venues** send nothing. |
 | Static Assets | Free, unlimited |  |
 

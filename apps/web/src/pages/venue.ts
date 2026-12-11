@@ -5,6 +5,8 @@ import {
   canManageRates,
   canManageRoles,
   canManageTables,
+  canStartSessions,
+  canStopSessions,
   ownerRoleId,
   VenueId,
 } from "@qulo/domain";
@@ -14,6 +16,7 @@ import { Command, Component, Router, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { GetVenue, LeaveVenue } from "../api/venues.ts";
+import { BoardView } from "../components/board.ts";
 import { AppRoute } from "../routes.ts";
 
 const AppNavigation = Router.navigable(AppRoute);
@@ -38,9 +41,11 @@ const goHome = (notice: "left" | "not-a-member") =>
   );
 
 /**
- * One Venue the signed-in User is a Member of. It is empty until Tables
- * come. A Member who isn't the Owner can leave it here. A User who isn't a
- * Member, such as one just removed, goes home with a message.
+ * One Venue the signed-in User is a Member of, with its Board: the Venue's
+ * main page. Every Member sees the Board, and starts or stops Sessions on it
+ * if their Role allows. A Member who isn't the Owner can leave the Venue
+ * here. A User who isn't a Member, such as one just removed, goes home with a
+ * message.
  */
 export const VenuePageNoDeps = Html.component({
   name: "VenuePage",
@@ -234,16 +239,16 @@ export const VenuePageNoDeps = Html.component({
                   : null
               )
           ),
-          h.div
-            .class("card empty-state")
-            .children(
-              h.h2.children("Nothing here yet"),
-              h.p
-                .class("muted")
-                .children(
-                  "Your Venue is ready. Your Tables, rates and menu will show here once you add them."
-                )
-            ),
+          BoardView(h, {
+            key: value.venue.id,
+            props: {
+              venueId: value.venue.id,
+              canStart: canStartSessions(value),
+              canStop: canStopSessions(value),
+              canManageRates: canManageRates(value),
+              canManageTables: canManageTables(value),
+            },
+          }),
           h.div
             .class("stack-tight")
             .children(

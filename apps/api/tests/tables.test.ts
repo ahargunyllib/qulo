@@ -225,11 +225,22 @@ const venueOfAna = async (setup: readonly unknown[] = suggestedTableSetup) => {
     return found;
   };
 
+  /** Starts a Session on the Table, which must start. */
+  const play = async (tableId: string) => {
+    const started = await app.call(`${base}/sessions`, {
+      cookie: ana,
+      body: { tableId },
+    });
+
+    expect(started.status).toBe(200);
+  };
+
   return {
     app,
     venue,
     venueObject,
     ana,
+    play,
     memberWith,
     list,
     layout,
@@ -665,13 +676,12 @@ describe("Tables", () => {
   });
 
   it("refuses to move a Table with a running Session to another Table type", async () => {
-    const { newTableType, editTable, table, venueObject, layout } =
-      await venueOfAna();
+    const { newTableType, editTable, table, play, layout } = await venueOfAna();
 
     const vip = await newTableType("VIP");
     const one = await table("1");
 
-    venueObject.inPlay.add(one.id);
+    await play(one.id);
 
     const moved = await editTable(one.id, { name: "1", tableTypeId: vip.id });
 
@@ -684,10 +694,10 @@ describe("Tables", () => {
   });
 
   it("lets a Table with a running Session be renamed in its Table type", async () => {
-    const { editTable, table, venueObject } = await venueOfAna();
+    const { editTable, table, play } = await venueOfAna();
     const one = await table("1");
 
-    venueObject.inPlay.add(one.id);
+    await play(one.id);
 
     const renamed = await editTable(one.id, {
       name: "One",
@@ -733,10 +743,10 @@ describe("Tables", () => {
   });
 
   it("refuses to archive a Table with a running Session", async () => {
-    const { archiveTable, table, venueObject, events } = await venueOfAna();
+    const { archiveTable, table, play, events } = await venueOfAna();
     const three = await table("3");
 
-    venueObject.inPlay.add(three.id);
+    await play(three.id);
 
     const archived = await archiveTable(three.id);
 

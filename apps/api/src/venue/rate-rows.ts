@@ -12,7 +12,7 @@ import { Effect, Option, Schema } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
 
 /** What a `rate_rules` row keeps in its `rules` column, as JSON. */
-const StoredRules = Schema.fromJsonString(
+export const StoredRules = Schema.fromJsonString(
   Schema.Struct({
     weekly: Schema.Array(TimeWindow),
     specialDates: Schema.Array(SavedSpecialDate),
