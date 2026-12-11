@@ -185,6 +185,11 @@ h2 {
 
 /* Sign-in */
 
+/* Turnstile's widget is 65px tall. Holding the space stops the form jumping. */
+.turnstile {
+  min-height: 65px;
+}
+
 .divider {
   display: flex;
   align-items: center;

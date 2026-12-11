@@ -22,6 +22,21 @@ import { hashToken, randomId, randomToken } from "./tokens.ts";
 /** A Magic link works once, for 15 minutes (ADR 0004). */
 const lifetime = Duration.minutes(15);
 
+/** One email gets at most 3 links an hour, so nobody can flood an inbox. */
+const perEmail = { count: 3, window: Duration.hours(1) };
+
+/**
+ * Sign-in sends at most 80 links a UTC day. Resend Free sends 100 emails a
+ * day, and the rest are kept for Invites.
+ */
+const perDay = 80;
+
+/** Too many links: for this email, or for everyone today. */
+export class MagicLinkLimited extends Schema.TaggedError<MagicLinkLimited>()(
+  "MagicLinkLimited",
+  { reason: Schema.Literals(["email", "daily"]) }
+) {}
+
 export class MagicLinkRejected extends Schema.TaggedError<MagicLinkRejected>()(
   "MagicLinkRejected",
   { problem: Schema.Literals(["expired", "used", "unknown"]) }
@@ -31,7 +46,9 @@ export class MagicLinks extends Context.Service<
   MagicLinks,
   {
     /** Emails a new Magic link to `email`. */
-    readonly send: (email: Email) => Effect.Effect<void, MailNotSent>;
+    readonly send: (
+      email: Email
+    ) => Effect.Effect<void, MailNotSent | MagicLinkLimited>;
     /** Uses up a Magic link and returns its User, created if new. */
     readonly redeem: (
       token: Redacted.Redacted
@@ -74,6 +91,27 @@ export const make = (options: MagicLinksOptions) =>
     return MagicLinks.of({
       send: Effect.fn("MagicLinks.send")(function* (email) {
         const now = yield* DateTime.now;
+
+        const forEmail = yield* store.countMagicLinks({
+          email: Option.some(email),
+          since: DateTime.subtractDuration(now, perEmail.window),
+        });
+
+        if (forEmail >= perEmail.count) {
+          return yield* new MagicLinkLimited({ reason: "email" });
+        }
+
+        const today = yield* store.countMagicLinks({
+          email: Option.none(),
+          since: DateTime.startOf(now, "day"),
+        });
+
+        if (today >= perDay) {
+          yield* Effect.logWarning("Magic links hit the daily limit");
+
+          return yield* new MagicLinkLimited({ reason: "daily" });
+        }
+
         const token = yield* randomToken;
         yield* store.insertMagicLink({
           tokenHash: yield* hashToken(token),
@@ -84,7 +122,8 @@ export const make = (options: MagicLinksOptions) =>
 
         const link = new URL("/sign-in/link", options.appUrl);
         link.searchParams.set("token", Redacted.value(token));
-        yield* mailer.send({ to: email, ...message(link.toString()) });
+
+        return yield* mailer.send({ to: email, ...message(link.toString()) });
       }, Effect.provideContext(services)),
 
       redeem: Effect.fn("MagicLinks.redeem")(function* (token) {

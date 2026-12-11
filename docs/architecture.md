@@ -177,8 +177,19 @@ Seeded history is written straight into the read models instead of through the q
 
 ## Abuse protection
 
-- Turnstile protects "send magic link", "create demo venue" and sign-up.
-- Rate limits by IP address and by email on the same endpoints. Cloudflare's docs don't say whether the Workers Rate Limiting binding works on the Free plan (checked 11 December 2026). M1 deploys one and finds out. If it doesn't work, the limits use a small counter in a Durable Object.
+A public request that costs us something goes through one guard (`apps/api/src/abuse/guard.ts`). "Send magic link" uses it now, and "create demo venue" will use it in M5. The guard checks two things, in this order:
+
+1. **Per address:** at most 5 requests a minute from one IP address for each action. The Workers Rate Limiting binding counts them. It counts per Cloudflare location, so the limit is soft.
+2. **Turnstile:** the server sends the widget's token to Cloudflare's `siteverify` before it does anything else. With no Turnstile keys set, the check is off and the other limits still apply.
+
+"Send magic link" adds two limits, counted from the `magic_links` table in D1:
+
+- **Per email:** at most 3 links an hour.
+- **Per day:** at most 80 links a UTC day. Resend Free sends 100 emails a day, and the rest are kept for **Invites**. Past the cap, email sign-in says it is unavailable and offers Google.
+
+Every answer is the same whether or not the email has an account.
+
+Cloudflare's docs don't say whether the Rate Limiting binding works on the Free plan (checked 11 December 2026). M1 deploys one and finds out. If it doesn't work, the per-address limit moves to a small counter in a Durable Object. If the binding fails at runtime, the guard lets the request through and logs a warning.
 
 ## Observability
 

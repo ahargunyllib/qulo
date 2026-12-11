@@ -6,6 +6,9 @@ import { Etag, FetchHttpClient, HttpPlatform, HttpRouter } from "effect/http";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import { afterEach } from "vite-plus/test";
 
+import * as Guard from "../../src/abuse/guard.ts";
+import * as RateLimiter from "../../src/abuse/rate-limiter.ts";
+import * as Turnstile from "../../src/abuse/turnstile.ts";
 import * as Auth from "../../src/auth/auth.ts";
 import type { GoogleClient } from "../../src/auth/google-sign-in.ts";
 import * as Mailer from "../../src/mail/mailer.ts";
@@ -30,6 +33,9 @@ afterEach(async () => {
 export interface AppOptions {
   readonly mailer?: Layer.Layer<Mailer.Mailer>;
   readonly google?: GoogleClient;
+  readonly turnstile?: Turnstile.TurnstileKeys;
+  /** Requests each address may make per action. Defaults to plenty. */
+  readonly perAddress?: number;
   /** Answers the app's outgoing requests, such as Google's token endpoint. */
   readonly httpClient?: Layer.Layer<HttpClient.HttpClient>;
 }
@@ -47,6 +53,9 @@ export const makeApp = (options: AppOptions = {}) => {
       })
     ),
     Layer.provide(options.mailer ?? Mailer.memory().layer),
+    Layer.provide(Guard.layer),
+    Layer.provide(Turnstile.layer(Option.fromNullishOr(options.turnstile))),
+    Layer.provide(RateLimiter.memory(options.perAddress ?? 100)),
     Layer.provide(options.httpClient ?? FetchHttpClient.layer),
     Layer.provide([
       HttpPlatform.layer,
@@ -66,9 +75,17 @@ export const makeApp = (options: AppOptions = {}) => {
 
   const call = async (
     path: string | URL,
-    init: { readonly body?: unknown; readonly cookie?: string } = {}
+    init: {
+      readonly body?: unknown;
+      readonly cookie?: string;
+      readonly ip?: string;
+    } = {}
   ) => {
     const headers = new Headers({ "content-type": "application/json" });
+
+    if (init.ip !== undefined) {
+      headers.set("cf-connecting-ip", init.ip);
+    }
 
     if (init.cookie !== undefined) {
       headers.set("cookie", init.cookie);
