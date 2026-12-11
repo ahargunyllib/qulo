@@ -5,6 +5,7 @@ import {
   canManageRates,
   canManageRoles,
   canManageTables,
+  canReserveTables,
   canStartSessions,
   canStopSessions,
   ownerRoleId,
@@ -42,9 +43,9 @@ const goHome = (notice: "left" | "not-a-member") =>
 
 /**
  * One Venue the signed-in User is a Member of, with its Board: the Venue's
- * main page. Every Member sees the Board, and starts or stops Sessions on it
- * if their Role allows. A Member who isn't the Owner can leave the Venue
- * here. A User who isn't a Member, such as one just removed, goes home with a
+ * main page. Every Member sees the Board, and starts or stops Sessions and
+ * reserves Tables on it if their Role allows. A Member who isn't the Owner
+ * can leave the Venue here. A User who isn't a Member, such as one just removed, goes home with a
  * message.
  */
 export const VenuePageNoDeps = Html.component({
@@ -245,6 +246,7 @@ export const VenuePageNoDeps = Html.component({
               venueId: value.venue.id,
               canStart: canStartSessions(value),
               canStop: canStopSessions(value),
+              canReserve: canReserveTables(value),
               canManageRates: canManageRates(value),
               canManageTables: canManageTables(value),
             },

@@ -14,6 +14,7 @@ import {
 } from "./pricing/rate-rules.ts";
 import { PricingSettings } from "./pricing/settings.ts";
 import { RateRulesVersion, SpecialDateId, SpecialDateName } from "./rates.ts";
+import { ReservationNote } from "./reservation.ts";
 import { SegmentId, SessionId, SessionKind } from "./session.ts";
 import { TableId, TableName, TableTypeName } from "./table.ts";
 import { Email, Timestamp, UserId } from "./user.ts";
@@ -371,7 +372,8 @@ export type SpecialDateRemoved = typeof SpecialDateRemoved.Type;
  * `tableTypeId`, and is priced by that Table type's Rate rules version
  * `rateRulesVersion`, in force when it started, so a later rate change never
  * reprices it. `session` is an Open session, or a Package session with the
- * terms it copied. Starting clears the Table's Reserved flag (#62).
+ * terms it copied. Starting clears the Table's Reserved flag: when it was
+ * Reserved, the same transaction writes `TableReservationCleared.v1` next.
  */
 export const SessionStarted = makeEvent("SessionStarted.v1", {
   sessionId: SessionId,
@@ -404,6 +406,35 @@ export const SessionStopped = makeEvent("SessionStopped.v1", {
 
 export type SessionStopped = typeof SessionStopped.Type;
 
+/**
+ * A Member marked a Table as Reserved, with an optional `note` for staff such
+ * as "Budi, 20:00". It has no countdown, and a Playing Table can be Reserved
+ * for after its Session. `previous` is the flag before, when the Table was
+ * already Reserved and this changed its note, and empty when it wasn't.
+ */
+export const TableReserved = makeEvent("TableReserved.v1", {
+  tableId: TableId,
+  note: Schema.OptionFromNullOr(ReservationNote),
+  previous: Schema.OptionFromNullOr(
+    Schema.Struct({ note: Schema.OptionFromNullOr(ReservationNote) })
+  ),
+});
+
+export type TableReserved = typeof TableReserved.Type;
+
+/**
+ * A Table's Reserved flag was cleared. `note` was its note. `sessionId` is
+ * the Session that cleared it by starting on the Table, or moving onto it,
+ * and empty when a Member cleared it by hand.
+ */
+export const TableReservationCleared = makeEvent("TableReservationCleared.v1", {
+  tableId: TableId,
+  note: Schema.OptionFromNullOr(ReservationNote),
+  sessionId: Schema.OptionFromNullOr(SessionId),
+});
+
+export type TableReservationCleared = typeof TableReservationCleared.Type;
+
 /** Every Event a Venue writes. */
 export const VenueEvent = Schema.Union([
   VenueCreatedV1,
@@ -430,6 +461,8 @@ export const VenueEvent = Schema.Union([
   SpecialDateRemoved,
   SessionStarted,
   SessionStopped,
+  TableReserved,
+  TableReservationCleared,
 ]);
 
 export type VenueEvent = typeof VenueEvent.Type;

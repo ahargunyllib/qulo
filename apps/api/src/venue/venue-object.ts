@@ -81,6 +81,14 @@ import {
   saveSpecialDate,
 } from "./rate-commands.ts";
 import {
+  ClearedReservationOutcome,
+  ClearReservation,
+  clearTableReservation,
+  ReservedTableOutcome,
+  ReserveTable,
+  reserveTable,
+} from "./reservation-commands.ts";
+import {
   DeletedRoleOutcome,
   DeleteRole,
   deleteRole,
@@ -162,6 +170,8 @@ const decodeRemoveSpecialDate = Schema.decodeUnknownEffect(RemoveSpecialDate);
 const decodeReadBoard = Schema.decodeUnknownEffect(ReadBoard);
 const decodeStartSession = Schema.decodeUnknownEffect(StartSession);
 const decodeStopSession = Schema.decodeUnknownEffect(StopSession);
+const decodeReserveTable = Schema.decodeUnknownEffect(ReserveTable);
+const decodeClearReservation = Schema.decodeUnknownEffect(ClearReservation);
 
 /**
  * One per Venue, named by the Venue's id. It handles every Command for its
@@ -464,6 +474,21 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
             Effect.orDie,
             Effect.flatMap(stopSession),
             StoppedSessionOutcome.to,
+            Effect.provide(services)
+          ),
+        /** Each Reserved flag call answers an encoded outcome: its value, or why it was refused. */
+        reserveTable: (command: typeof ReserveTable.Encoded) =>
+          decodeReserveTable(command).pipe(
+            Effect.orDie,
+            Effect.flatMap(reserveTable),
+            ReservedTableOutcome.to,
+            Effect.provide(services)
+          ),
+        clearReservation: (command: typeof ClearReservation.Encoded) =>
+          decodeClearReservation(command).pipe(
+            Effect.orDie,
+            Effect.flatMap(clearTableReservation),
+            ClearedReservationOutcome.to,
             Effect.provide(services)
           ),
         alarm: () =>

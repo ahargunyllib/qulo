@@ -39,6 +39,11 @@ import {
 } from "../../src/venue/rate-commands.ts";
 import * as Rates from "../../src/venue/rate-http.ts";
 import {
+  ClearedReservationOutcome,
+  ReservedTableOutcome,
+} from "../../src/venue/reservation-commands.ts";
+import * as Reservations from "../../src/venue/reservation-http.ts";
+import {
   DeletedRoleOutcome,
   RolesOutcome,
   SavedRoleOutcome,
@@ -158,7 +163,8 @@ export const makeApp = (options: AppOptions = {}) => {
           ).pipe(Effect.flatMap(SavedRatesOutcome.from)),
       })
     ),
-    Layer.provide(
+    // The Board and its Reserved flags.
+    Layer.provide([
       Sessions.layer.pipe(
         Layer.provide(
           Layer.succeed(Sessions.SessionCommands)({
@@ -179,8 +185,24 @@ export const makeApp = (options: AppOptions = {}) => {
               ).pipe(Effect.flatMap(StoppedSessionOutcome.from)),
           })
         )
-      )
-    ),
+      ),
+      Reservations.layer.pipe(
+        Layer.provide(
+          Layer.succeed(Reservations.ReservationCommands)({
+            reserveTable: (command) =>
+              Effect.promise(
+                async () =>
+                  await venueObject(command.venueId).reserveTable(command)
+              ).pipe(Effect.flatMap(ReservedTableOutcome.from)),
+            clearReservation: (command) =>
+              Effect.promise(
+                async () =>
+                  await venueObject(command.venueId).clearReservation(command)
+              ).pipe(Effect.flatMap(ClearedReservationOutcome.from)),
+          })
+        )
+      ),
+    ]),
     Layer.provide(Tables.layer),
     Layer.provide(
       Layer.succeed(Tables.TableCommands)({

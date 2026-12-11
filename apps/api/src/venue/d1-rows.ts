@@ -79,6 +79,9 @@ export const hasD1Rows = Match.type<VenueEvent>().pipe(
     // queue in M4.
     "SessionStarted.v1": () => false,
     "SessionStopped.v1": () => false,
+    // The Reserved flag lives only in the VenueObject, on its Table.
+    "TableReserved.v1": () => false,
+    "TableReservationCleared.v1": () => false,
   })
 );
 
@@ -263,6 +266,8 @@ export const layer = Layer.effect(
         "SpecialDateRemoved.v1": () => [],
         "SessionStarted.v1": () => [],
         "SessionStopped.v1": () => [],
+        "TableReserved.v1": () => [],
+        "TableReservationCleared.v1": () => [],
       })
     );
 
