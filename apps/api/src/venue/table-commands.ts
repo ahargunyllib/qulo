@@ -156,7 +156,7 @@ const allowed = Effect.fn("VenueObject.manageTables")(function* (
 });
 
 /** The fields every Event of a Command carries, with a new id. */
-const envelopeOf = Effect.fn("VenueObject.envelopeOf")(function* (
+export const envelopeOf = Effect.fn("VenueObject.envelopeOf")(function* (
   command: {
     readonly venueId: VenueId;
     readonly actorId: UserId;

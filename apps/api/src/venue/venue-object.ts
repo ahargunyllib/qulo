@@ -58,6 +58,17 @@ import {
   removeMember,
 } from "./member-commands.ts";
 import {
+  ArchivedPackageOutcome,
+  ArchivePackage,
+  archivePackage,
+  ListPackages,
+  listPackages,
+  PackagesOutcome,
+  SavedPackageOutcome,
+  SavePackage,
+  savePackage,
+} from "./package-commands.ts";
+import {
   DeletedRoleOutcome,
   DeleteRole,
   deleteRole,
@@ -119,6 +130,9 @@ const decodeArchiveTableType = Schema.decodeUnknownEffect(ArchiveTableType);
 const decodeSaveTable = Schema.decodeUnknownEffect(SaveTable);
 const decodeArchiveTable = Schema.decodeUnknownEffect(ArchiveTable);
 const decodeReorderTables = Schema.decodeUnknownEffect(ReorderTables);
+const decodeListPackages = Schema.decodeUnknownEffect(ListPackages);
+const decodeSavePackage = Schema.decodeUnknownEffect(SavePackage);
+const decodeArchivePackage = Schema.decodeUnknownEffect(ArchivePackage);
 
 /**
  * One per Venue, named by the Venue's id. It handles every Command for its
@@ -349,6 +363,28 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
             Effect.orDie,
             Effect.flatMap(reorderTables),
             OrderedTablesOutcome.to,
+            Effect.provide(services)
+          ),
+        /** Each Package call answers an encoded outcome: its value, or why it was refused. */
+        listPackages: (request: typeof ListPackages.Encoded) =>
+          decodeListPackages(request).pipe(
+            Effect.orDie,
+            Effect.flatMap(listPackages),
+            PackagesOutcome.to,
+            Effect.provide(services)
+          ),
+        savePackage: (command: typeof SavePackage.Encoded) =>
+          decodeSavePackage(command).pipe(
+            Effect.orDie,
+            Effect.flatMap(savePackage),
+            SavedPackageOutcome.to,
+            Effect.provide(services)
+          ),
+        archivePackage: (command: typeof ArchivePackage.Encoded) =>
+          decodeArchivePackage(command).pipe(
+            Effect.orDie,
+            Effect.flatMap(archivePackage),
+            ArchivedPackageOutcome.to,
             Effect.provide(services)
           ),
         alarm: () =>

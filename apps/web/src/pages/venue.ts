@@ -2,6 +2,7 @@ import {
   actorOfMembership,
   can,
   canManageMembers,
+  canManageRates,
   canManageRoles,
   canManageTables,
   ownerRoleId,
@@ -190,6 +191,12 @@ export const VenuePageNoDeps = Html.component({
                       .class("button button-quiet")
                       .attr("href", `/venues/${value.venue.id}/tables`)
                       .children("Tables")
+                  : null,
+                canManageRates(value)
+                  ? h.a
+                      .class("button button-quiet")
+                      .attr("href", `/venues/${value.venue.id}/packages`)
+                      .children("Packages")
                   : null,
                 canManageMembers(value)
                   ? h.a

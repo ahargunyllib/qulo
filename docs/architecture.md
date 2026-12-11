@@ -94,7 +94,7 @@ The `events` table in each venue's SQLite is append-only. It is the audit log an
 | --- | --- |
 | Venue | `VenueCreated`, `VenueSettingsChanged`, `OwnerHandedOver`, `VenueDeleted` |
 | Roles and Members | `RoleSaved`, `RoleDeleted`, `MemberInvited`, `InviteRevoked`, `MemberJoined`, `MemberRoleChanged`, `MemberRemoved` |
-| Setup | `TableTypeSaved`, `TableTypeArchived`, `TableSaved`, `TableArchived`, `TablesReordered`, `RateRulesChanged`, `SpecialDateSaved`, `SpecialDateRemoved`, `PackageSaved`, `MenuItemSaved`, `MenuItemAvailabilityChanged` |
+| Setup | `TableTypeSaved`, `TableTypeArchived`, `TableSaved`, `TableArchived`, `TablesReordered`, `RateRulesChanged`, `SpecialDateSaved`, `SpecialDateRemoved`, `PackageSaved`, `PackageArchived`, `MenuItemSaved`, `MenuItemAvailabilityChanged` |
 | Floor | `TableReserved`, `TableReservationCleared`, `SessionStarted`, `SessionMoved`, `SessionStopped`, `SessionTimesOverridden` |
 | Orders | `OrderAdded`, `OrderVoided`, `OrderOverridden` |
 | Checkout | `DiscountApplied`, `LineOverridden`, `PaymentRecorded`, `BillPaid`, `BalanceOwedRecorded`, `WriteOffRecorded`, `BalanceOwedPaid` |
@@ -142,7 +142,8 @@ Every query on venue data in D1 is scoped by a `venue_id` that comes from a chec
 | `settings` | every **Venue setting**, one row each with a JSON value: see [the list in the product doc](./product.md#venue-settings) |
 | `roles`, `members`, `invites` | custom **Roles** and their **Permissions**, **Members** and pending **Invites** |
 | `table_types` | name, and when it was archived |
-| `rate_rules`, `special_dates`, `packages` | pricing setup |
+| `rate_rules`, `special_dates` | pricing setup |
+| `packages` | name, **Table type**, minutes, price, the hourly rate after the **Package**, and when it was archived |
 | `tables` | name, **Table type**, its place in the **Board**'s order, and when it was archived. A reserved note comes with Reserve a **Table**. |
 | `menu_categories`, `menu_items` | the menu, with prices and the available flag |
 | `sessions` | kind (open or package), package, started at, stopped at |
@@ -161,6 +162,8 @@ Every timestamp in D1 and in the `VenueObject` is stored in UTC. Local time, fro
 Schema migrations live in `apps/api/venue-migrations` and run when a `VenueObject` starts, before it handles its first **Command**. Alchemy's `SqlMigrations` reads them when the Worker is built, carries them in its bundle, and records each one in the `migrations` table. Like events, merged migrations are append-only.
 
 Removing a **Table** or a **Table type** archives it: its row stays, with `archived_at` set, so past **Sessions** still name it, and the **Board** and the pickers skip it. A **Table type** that an active **Table** uses can't be archived. A **Table** with a running **Session** can't be archived or moved to another **Table type**. Names are unique among the active **Tables**, and among the active **Table types**, compared without case after trimming, so an archived one's name is free again. **Tables** have one order in the **Venue**: a new one goes last, and Reorder Tables sends every active **Table** in its new place, so a list read before someone else's change is refused instead of guessed at. Only the `VenueObject` reads **Table types** and **Tables**, so they have no D1 copy and their **Events** never wait in `d1_behind`.
+
+A **Package session** copies its **Package**'s terms (`PackageTerms`: **Table type**, minutes, price and hourly rate) when it starts, so editing or archiving a **Package** never changes a running or past **Session**. Archiving a **Package** sets `archived_at`, and the start-**Session** picker skips it. A **Package**'s name is unique among the active **Packages** of its **Table type**, compared without case after trimming. A **Package** of an archived **Table type** is hidden with it. Only the `VenueObject` reads **Packages**, so they have no D1 copy, and their **Events** never wait in `d1_behind`. Changing them needs the `manage-rates` **Permission**.
 
 The **Owner** is built in, so it has no row in either `roles` table. A **Member** whose Role id is `owner` is the **Owner**. Handing over the **Owner** **Role** changes two `members` rows and the `venue` row in one transaction, so a **Venue** always has exactly one **Owner**. A **Member** who leaves or is removed loses their `members` row, so the `VenueObject` refuses their next **Command**, and the D1 copy hides the **Venue** from them as soon as it catches up. `MemberRemoved` covers both: when its actor is the **Member**, they left. A **Role**'s name is unique in its **Venue**, compared without case after trimming, and no **Role** may take the name Owner. A change to a **Role**'s **Permissions** applies to its **Members** from their next request, because the `VenueObject` reads the actor's **Role** from its own tables for every **Command**.
 

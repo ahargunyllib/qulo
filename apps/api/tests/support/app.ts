@@ -28,6 +28,12 @@ import {
   MembersOutcome,
 } from "../../src/venue/member-commands.ts";
 import {
+  ArchivedPackageOutcome,
+  PackagesOutcome,
+  SavedPackageOutcome,
+} from "../../src/venue/package-commands.ts";
+import * as Packages from "../../src/venue/package-http.ts";
+import {
   DeletedRoleOutcome,
   RolesOutcome,
   SavedRoleOutcome,
@@ -99,6 +105,24 @@ export const makeApp = (options: AppOptions = {}) => {
     Layer.provide(SystemStub),
     Layer.provide(Venues.layer({ appUrl })),
     Layer.provide(Account.layer),
+    Layer.provide(Packages.layer),
+    Layer.provide(
+      Layer.succeed(Packages.PackageCommands)({
+        listPackages: (request) =>
+          Effect.promise(
+            async () => await venueObject(request.venueId).listPackages(request)
+          ).pipe(Effect.flatMap(PackagesOutcome.from)),
+        savePackage: (command) =>
+          Effect.promise(
+            async () => await venueObject(command.venueId).savePackage(command)
+          ).pipe(Effect.flatMap(SavedPackageOutcome.from)),
+        archivePackage: (command) =>
+          Effect.promise(
+            async () =>
+              await venueObject(command.venueId).archivePackage(command)
+          ).pipe(Effect.flatMap(ArchivedPackageOutcome.from)),
+      })
+    ),
     Layer.provide(Tables.layer),
     Layer.provide(
       Layer.succeed(Tables.TableCommands)({

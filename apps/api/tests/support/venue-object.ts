@@ -29,6 +29,12 @@ import type {
 } from "../../src/venue/member-commands.ts";
 import * as Members from "../../src/venue/member-commands.ts";
 import type {
+  ArchivePackage,
+  ListPackages,
+  SavePackage,
+} from "../../src/venue/package-commands.ts";
+import * as Packages from "../../src/venue/package-commands.ts";
+import type {
   DeleteRole,
   ListRoles,
   SaveRole,
@@ -211,6 +217,19 @@ export const makeVenueObject = (d1: ReturnType<typeof makeDatabase>) => {
     reorderTables: async (command: ReorderTables) =>
       await runtime.runPromise(
         Tables.OrderedTablesOutcome.to(Tables.reorderTables(command))
+      ),
+    /** Each Package call answers its encoded outcome, as the real object does. */
+    listPackages: async (request: ListPackages) =>
+      await runtime.runPromise(
+        Packages.PackagesOutcome.to(Packages.listPackages(request))
+      ),
+    savePackage: async (command: SavePackage) =>
+      await runtime.runPromise(
+        Packages.SavedPackageOutcome.to(Packages.savePackage(command))
+      ),
+    archivePackage: async (command: ArchivePackage) =>
+      await runtime.runPromise(
+        Packages.ArchivedPackageOutcome.to(Packages.archivePackage(command))
       ),
     /** What the real object's alarm runs. */
     alarm: async () => {

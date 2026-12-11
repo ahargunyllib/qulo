@@ -44,7 +44,7 @@ Use these words in code, events, the UI and docs. When a word under _Avoid_ show
 
 **Special date**: One calendar date, such as a public holiday, with its own **Time windows** for a **Table type**. On that date they replace the weekly **Time windows**. _Avoid_: Holiday (it may not be one), exception
 
-**Package**: A prepaid amount of play time for a **Table type**, with a fixed price, such as "2 hours for Rp50,000". _Avoid_: Paket (in code), bundle, voucher
+**Package**: A prepaid amount of play time for a **Table type**, with a fixed price, such as "2 hours for Rp50,000". A **Package session** copies its **Package** when it starts, so editing or archiving a **Package** never changes a **Session** that already started. Archiving hides it for new **Sessions**. _Avoid_: Paket (in code), bundle, voucher, retire (say archive)
 
 **Rounding step**: The number of minutes that billable time rounds to. It is a **Venue setting**. _Avoid_: Increment, granularity
 
