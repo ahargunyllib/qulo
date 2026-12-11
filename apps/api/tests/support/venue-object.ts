@@ -18,6 +18,12 @@ import type {
   RevokeInvite,
 } from "../../src/venue/invite-commands.ts";
 import * as Invites from "../../src/venue/invite-commands.ts";
+import type {
+  DeleteRole,
+  ListRoles,
+  SaveRole,
+} from "../../src/venue/role-commands.ts";
+import * as Roles from "../../src/venue/role-commands.ts";
 import type { makeDatabase } from "./sqlite-d1.ts";
 import { makeVenueStorage } from "./sqlite-do.ts";
 
@@ -91,6 +97,17 @@ export const makeVenueObject = (d1: ReturnType<typeof makeDatabase>) => {
     acceptInvite: async (command: AcceptInvite) =>
       await runtime.runPromise(
         Invites.JoinedOutcome.to(Invites.acceptInvite(command))
+      ),
+    /** Each Role call answers its encoded outcome, as the real object does. */
+    listRoles: async (request: ListRoles) =>
+      await runtime.runPromise(Roles.RolesOutcome.to(Roles.listRoles(request))),
+    saveRole: async (command: SaveRole) =>
+      await runtime.runPromise(
+        Roles.SavedRoleOutcome.to(Roles.saveRole(command))
+      ),
+    deleteRole: async (command: DeleteRole) =>
+      await runtime.runPromise(
+        Roles.DeletedRoleOutcome.to(Roles.deleteRole(command))
       ),
     /** What the real object's alarm runs. */
     alarm: async () => {

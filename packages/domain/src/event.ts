@@ -2,9 +2,10 @@ import { Schema } from "effect";
 
 import { BusinessDayCutoff } from "./business-day.ts";
 import { InviteId } from "./invite.ts";
+import { Permission } from "./permission.ts";
 import { Email, Timestamp, UserId } from "./user.ts";
 import { SomeVenueSettings, VenueSettings } from "./venue-settings.ts";
-import { Role, RoleId, VenueId, VenueName } from "./venue.ts";
+import { Role, RoleId, RoleName, VenueId, VenueName } from "./venue.ts";
 
 /** A UUIDv7, so Events sort by the time they were written. */
 export const EventId = Schema.String.check(Schema.isUUID(7)).pipe(
@@ -124,6 +125,33 @@ export const MemberJoined = makeEvent("MemberJoined.v1", {
 
 export type MemberJoined = typeof MemberJoined.Type;
 
+/**
+ * A Member made a Role or edited one. `name` and `permissions` are the Role
+ * as saved. `previous` is the Role before an edit, and empty when the Role is
+ * new. The change applies to every holder from their next request.
+ */
+export const RoleSaved = makeEvent("RoleSaved.v1", {
+  roleId: RoleId,
+  name: RoleName,
+  permissions: Schema.Array(Permission),
+  previous: Schema.OptionFromNullOr(
+    Schema.Struct({ name: RoleName, permissions: Schema.Array(Permission) })
+  ),
+});
+
+export type RoleSaved = typeof RoleSaved.Type;
+
+/**
+ * A Member deleted a Role that no Member or pending Invite held. `name` is
+ * the Role's name when it was deleted.
+ */
+export const RoleDeleted = makeEvent("RoleDeleted.v1", {
+  roleId: RoleId,
+  name: RoleName,
+});
+
+export type RoleDeleted = typeof RoleDeleted.Type;
+
 /** Every Event a Venue writes. */
 export const VenueEvent = Schema.Union([
   VenueCreatedV1,
@@ -132,6 +160,8 @@ export const VenueEvent = Schema.Union([
   MemberInvited,
   InviteRevoked,
   MemberJoined,
+  RoleSaved,
+  RoleDeleted,
 ]);
 
 export type VenueEvent = typeof VenueEvent.Type;

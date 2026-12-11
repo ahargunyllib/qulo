@@ -1,4 +1,10 @@
-import { actorOfMembership, can, ownerRoleId, VenueId } from "@qulo/domain";
+import {
+  actorOfMembership,
+  can,
+  canManageRoles,
+  ownerRoleId,
+  VenueId,
+} from "@qulo/domain";
 import { Option, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Component, UiSchema } from "effect/ui";
@@ -72,6 +78,12 @@ export const VenuePageNoDeps = Html.component({
                       .class("button button-quiet")
                       .attr("href", `/venues/${value.venue.id}/invites`)
                       .children("Invites")
+                  : null,
+                canManageRoles(value)
+                  ? h.a
+                      .class("button button-quiet")
+                      .attr("href", `/venues/${value.venue.id}/roles`)
+                      .children("Roles")
                   : null,
                 can(
                   actorOfMembership(value),

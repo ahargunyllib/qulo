@@ -45,10 +45,16 @@ interface Actions {
   readonly DeleteVenue: object;
   readonly HandOverOwner: { readonly to: TargetMember };
   readonly EditSettings: object;
+  /**
+   * Make or edit a Role. `isOwnRole`: the actor holds the Role being edited,
+   * and nobody changes their own Role.
+   */
   readonly SaveRole: {
     readonly role: TargetRole;
     readonly isOwnerRole: boolean;
+    readonly isOwnRole: boolean;
   };
+  /** `holders`: the Members and pending Invites that hold the Role. */
   readonly DeleteRole: {
     readonly isOwnerRole: boolean;
     readonly holders: number;
@@ -101,7 +107,7 @@ export type Action = { readonly [Tag in ActionTag]: ActionOf<Tag> }[ActionTag];
  *
  * - `missing-permission`: the actor's Role doesn't hold `permission`.
  * - `owner-only`: only the Owner can do this.
- * - `not-own-role`: nobody changes their own Role.
+ * - `not-own-role`: nobody changes their own Role, or the Permissions of the Role they hold.
  * - `owner-is-fixed`: the Owner can't be removed or given another Role; hand over the Owner Role instead.
  * - `owner-role-is-fixed`: the Owner Role can't be edited or deleted.
  * - `grants-more-than-held`: the Role would hold a Permission the actor doesn't.
@@ -186,6 +192,7 @@ const rules: Rules = {
   SaveRole: (actor, action) => [
     needs(actor, "manage-roles"),
     when(action.isOwnerRole, { reason: "owner-role-is-fixed" }),
+    when(action.isOwnRole, { reason: "not-own-role" }),
     grantsOnlyHeld(actor, action.role),
   ],
   DeleteRole: (actor, action) => [

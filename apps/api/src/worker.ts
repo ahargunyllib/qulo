@@ -40,6 +40,14 @@ import {
   RevokedOutcome,
   RevokeInvite,
 } from "./venue/invite-commands.ts";
+import {
+  DeletedRoleOutcome,
+  DeleteRole,
+  ListRoles,
+  RolesOutcome,
+  SavedRoleOutcome,
+  SaveRole,
+} from "./venue/role-commands.ts";
 import { VenueObject } from "./venue/venue-object.ts";
 
 /** Every Venue's Events, sent in batches by each VenueObject's alarm (ADR 0003). */
@@ -168,6 +176,21 @@ export default Cloudflare.Worker(
                   .getByName(command.venueId)
                   .acceptInvite(Schema.encodeSync(AcceptInvite)(command))
                   .pipe(Effect.orDie, Effect.flatMap(JoinedOutcome.from)),
+              listRoles: (request) =>
+                venues
+                  .getByName(request.venueId)
+                  .listRoles(Schema.encodeSync(ListRoles)(request))
+                  .pipe(Effect.orDie, Effect.flatMap(RolesOutcome.from)),
+              saveRole: (command) =>
+                venues
+                  .getByName(command.venueId)
+                  .saveRole(Schema.encodeSync(SaveRole)(command))
+                  .pipe(Effect.orDie, Effect.flatMap(SavedRoleOutcome.from)),
+              deleteRole: (command) =>
+                venues
+                  .getByName(command.venueId)
+                  .deleteRole(Schema.encodeSync(DeleteRole)(command))
+                  .pipe(Effect.orDie, Effect.flatMap(DeletedRoleOutcome.from)),
             })
           ),
           Layer.provide(Auth.layer(authOptions)),

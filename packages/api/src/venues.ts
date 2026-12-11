@@ -6,7 +6,10 @@ import {
   InviteRole,
   Membership,
   Permission,
+  Role,
   RoleId,
+  RoleNameInput,
+  RoleSummary,
   VenueId,
   VenueNameInput,
   VenueSettings,
@@ -56,6 +59,29 @@ export class RoleNotFound extends Schema.TaggedError<RoleNotFound>()(
   {},
   { httpApiStatus: HttpStatus.fromLiteral("NotFound") }
 ) {}
+
+/** Another of the Venue's Roles, or the Owner, already has this name. */
+export class RoleNameTaken extends Schema.TaggedError<RoleNameTaken>()(
+  "RoleNameTaken",
+  {},
+  { httpApiStatus: HttpStatus.fromLiteral("Conflict") }
+) {}
+
+/**
+ * Members or pending Invites still hold the Role, so it can't be deleted
+ * until they move to another Role. Says how many of each.
+ */
+export class RoleInUse extends Schema.TaggedError<RoleInUse>()(
+  "RoleInUse",
+  { members: Schema.Int, invites: Schema.Int },
+  { httpApiStatus: HttpStatus.fromLiteral("Conflict") }
+) {}
+
+/** A Role as a Member saves it: its name and every Permission it holds. */
+export const RoleInput = Schema.Struct({
+  name: RoleNameInput,
+  permissions: Schema.Array(Permission),
+});
 
 /**
  * The email can't be invited: it already has a pending Invite, or it belongs
@@ -198,6 +224,40 @@ export class VenuesApiGroup extends HttpApiGroup.make("venues")
       params: { venueId: VenueId, inviteId: InviteId },
       success: HttpApiSchema.NoContent,
       error: [VenueNotFound, NotAllowed, InviteInvalid],
+    })
+  )
+  .add(
+    // Every Role, the Owner first, for a Member who can make Roles.
+    HttpApiEndpoint.get("listRoles", "/:venueId/roles", {
+      params: { venueId: VenueId },
+      success: Schema.Array(RoleSummary),
+      error: [VenueNotFound, NotAllowed],
+    })
+  )
+  .add(
+    // Makes a Role.
+    HttpApiEndpoint.post("makeRole", "/:venueId/roles", {
+      params: { venueId: VenueId },
+      payload: RoleInput,
+      success: Role,
+      error: [VenueNotFound, NotAllowed, RoleNameTaken],
+    })
+  )
+  .add(
+    // Edits a Role: send its name and every Permission it holds.
+    HttpApiEndpoint.put("editRole", "/:venueId/roles/:roleId", {
+      params: { venueId: VenueId, roleId: RoleId },
+      payload: RoleInput,
+      success: Role,
+      error: [VenueNotFound, NotAllowed, RoleNotFound, RoleNameTaken],
+    })
+  )
+  .add(
+    // Deletes a Role that no Member or pending Invite holds.
+    HttpApiEndpoint.delete("deleteRole", "/:venueId/roles/:roleId", {
+      params: { venueId: VenueId, roleId: RoleId },
+      success: HttpApiSchema.NoContent,
+      error: [VenueNotFound, NotAllowed, RoleNotFound, RoleInUse],
     })
   )
   // Report every invalid value, not only the first.

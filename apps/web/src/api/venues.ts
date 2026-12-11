@@ -104,3 +104,54 @@ export class RevokeInvite extends UiHttpApi.CommandService<RevokeInvite>()(
     invalidates: () => [ListInvites],
   }
 ) {}
+
+/**
+ * Every Role, the Owner first, with how many Members and pending Invites hold
+ * each. Fails with `VenueNotFound` or `NotAllowed`.
+ */
+export class ListRoles extends UiHttpApi.QueryService<ListRoles>()(
+  "web/api/ListRoles",
+  {
+    api: Api,
+    client: ApiClient,
+    group: "venues",
+    endpoint: "listRoles",
+    staleTime: "1 minute",
+  }
+) {}
+
+/** Makes a Role. Invites offer it from then on. */
+export class MakeRole extends UiHttpApi.CommandService<MakeRole>()(
+  "web/api/MakeRole",
+  {
+    api: Api,
+    client: ApiClient,
+    group: "venues",
+    endpoint: "makeRole",
+    invalidates: () => [ListRoles, ListInvites],
+  }
+) {}
+
+/** Edits a Role's name and Permissions. */
+export class EditRole extends UiHttpApi.CommandService<EditRole>()(
+  "web/api/EditRole",
+  {
+    api: Api,
+    client: ApiClient,
+    group: "venues",
+    endpoint: "editRole",
+    invalidates: () => [ListRoles, ListInvites],
+  }
+) {}
+
+/** Deletes a Role that no Member or pending Invite holds. */
+export class DeleteRole extends UiHttpApi.CommandService<DeleteRole>()(
+  "web/api/DeleteRole",
+  {
+    api: Api,
+    client: ApiClient,
+    group: "venues",
+    endpoint: "deleteRole",
+    invalidates: () => [ListRoles, ListInvites],
+  }
+) {}

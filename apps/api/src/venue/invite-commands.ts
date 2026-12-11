@@ -1,5 +1,5 @@
 import { PendingInvites } from "@qulo/api";
-import type { Actor, InviteProblem, Permission } from "@qulo/domain";
+import type { Actor, InviteProblem, Permission, Role } from "@qulo/domain";
 import {
   can,
   CorrelationId,
@@ -25,7 +25,7 @@ import { DateTime, Effect, Option, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { SqlClient, SqlSchema } from "effect/sql";
 
-import { actorOf, permissionsFromJson } from "./actors.ts";
+import { actorOf } from "./actors.ts";
 import {
   appendEvents,
   catchUpD1,
@@ -37,6 +37,7 @@ import {
   refuseUnless,
   VenueAlarm,
 } from "./commands.ts";
+import { loadRoles } from "./role-commands.ts";
 
 /**
  * The Invite can't do what was asked. `expired`, `revoked`, `accepted` and
@@ -121,12 +122,6 @@ const InviteRow = Schema.Struct({
 
 type InviteRow = typeof InviteRow.Type;
 
-const RoleRow = Schema.Struct({
-  id: RoleId,
-  name: RoleName,
-  permissions: Schema.String,
-});
-
 /** Shown for an Invite whose Role is gone. Deleting a held Role is refused. */
 const deletedRoleName = RoleName.make("Deleted Role");
 
@@ -209,20 +204,7 @@ const pendingByToken = Effect.fn("VenueObject.pendingInviteByToken")(function* (
   return found.value;
 });
 
-/** Every Role this Venue made, oldest first. The Owner has no row. */
-const loadRoles = Effect.fn("VenueObject.loadRoles")(function* () {
-  const sql = yield* SqlClient.SqlClient;
-
-  return yield* SqlSchema.findAll({
-    Request: Schema.Void,
-    Result: RoleRow,
-    execute: () =>
-      sql`SELECT id, name, permissions FROM roles ORDER BY created_at, name`,
-  })(undefined);
-});
-
-const permissionsOf = (row: { readonly permissions: string }) =>
-  new Set<Permission>(permissionsFromJson(row.permissions));
+const permissionsOf = (role: Role) => new Set<Permission>(role.permissions);
 
 /** The Venue this object holds. */
 const loadVenue = Effect.fn("VenueObject.loadVenue")(function* () {
@@ -588,8 +570,7 @@ export const acceptInvite = Effect.fn("VenueObject.acceptInvite")(function* (
   return new Membership({
     venue: yield* loadVenue(),
     role: { id: invite.roleId, name: role?.name ?? deletedRoleName },
-    permissions:
-      role === undefined ? [] : permissionsFromJson(role.permissions),
+    permissions: role === undefined ? [] : role.permissions,
   });
 }, Effect.scoped);
 

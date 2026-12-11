@@ -7,6 +7,7 @@ import { SignOut } from "../api/auth.ts";
 import { HomePage } from "../pages/home.ts";
 import { InvitePage } from "../pages/invite.ts";
 import { VenueInvitesPage } from "../pages/venue-invites.ts";
+import { VenueRolesPage } from "../pages/venue-roles.ts";
 import { VenueSettingsPage } from "../pages/venue-settings.ts";
 import { VenuePage } from "../pages/venue.ts";
 import { AppRoute } from "../routes.ts";
@@ -39,6 +40,11 @@ const pageFor = (
         }),
       VenueInvites: ({ params }) =>
         VenueInvitesPage(h, {
+          key: params.venueId,
+          props: { venueId: params.venueId },
+        }),
+      VenueRoles: ({ params }) =>
+        VenueRolesPage(h, {
           key: params.venueId,
           props: { venueId: params.venueId },
         }),
