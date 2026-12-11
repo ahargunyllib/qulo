@@ -224,6 +224,26 @@ const playedSpans = (input: BillInput): readonly Span[] =>
       }))
     );
 
+/**
+ * The spans a Package can cover, and the spans after a move to another Table
+ * type when the Package ends at that move.
+ */
+const splitAtPackageEnd = (
+  spans: readonly Span[],
+  settings: PricingSettings
+) => {
+  const firstType = spans[0]?.tableTypeId;
+
+  const moved =
+    settings.packageOnMove === "ends-at-move"
+      ? spans.findIndex((span) => span.tableTypeId !== firstType)
+      : -1;
+
+  return moved === -1
+    ? { withPackage: spans, afterMove: [] }
+    : { withPackage: spans.slice(0, moved), afterMove: spans.slice(moved) };
+};
+
 /** Step 2: the minutes a Package covers, from the start of play. */
 const packageCovers = (
   spans: readonly Span[],
@@ -232,11 +252,7 @@ const packageCovers = (
 ) =>
   Math.min(
     terms.minutes,
-    minutesOf(
-      settings.packageOnMove === "ends-at-move"
-        ? spans.filter((span) => span.segment === 0)
-        : spans
-    )
+    minutesOf(splitAtPackageEnd(spans, settings).withPackage)
   );
 
 /** The spans left after the first `minutes` of play. */
@@ -294,7 +310,11 @@ const atPackageRate = (
     hourlyRate,
   }));
 
-/** The time that the Bill prices by the minute. */
+/**
+ * The time that the Bill prices by the minute. Overtime on the Package's Table
+ * type follows the Package overtime setting. Time after the Package ends at a
+ * move to another Table type is priced by that Table type's Rate rules.
+ */
 const billableSpans = (
   input: BillInput,
   spans: readonly Span[]
@@ -304,15 +324,19 @@ const billableSpans = (
   }
 
   const terms = input.session.package;
+  const { withPackage, afterMove } = splitAtPackageEnd(spans, input.settings);
 
   const overtime = afterFirst(
-    spans,
+    withPackage,
     packageCovers(spans, terms, input.settings)
   );
 
-  return input.settings.packageOvertime === "package-rate"
-    ? atPackageRate(overtime, terms.hourlyRate)
-    : overtime;
+  return [
+    ...(input.settings.packageOvertime === "package-rate"
+      ? atPackageRate(overtime, terms.hourlyRate)
+      : overtime),
+    ...afterMove,
+  ];
 };
 
 /**

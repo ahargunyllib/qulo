@@ -20,7 +20,9 @@ export type MinimumChargeScope = typeof MinimumChargeScope.Type;
 
 /**
  * How time after a Package is priced: by the Rate rules, split by Time window,
- * or at the Package's own hourly rate with no split.
+ * or at the Package's own hourly rate with no split. When the Package ends at
+ * a move to another Table type, the time after the move is always priced by
+ * that Table type's Rate rules.
  */
 export const PackageOvertime = Schema.Literals(["rate-rules", "package-rate"]);
 
@@ -33,7 +35,8 @@ export type PackageOvertime = typeof PackageOvertime.Type;
  *   order, whatever the Table type.
  * - `same-type-only`: the move Command refuses another Table type, so pricing
  *   behaves like `keeps-counting`.
- * - `ends-at-move`: the Package covers time only until the first move.
+ * - `ends-at-move`: the Package covers time only until the first move to
+ *   another Table type. A move within the Table type keeps counting.
  */
 export const PackageOnMove = Schema.Literals([
   "keeps-counting",

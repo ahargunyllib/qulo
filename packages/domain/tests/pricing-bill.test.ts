@@ -378,6 +378,11 @@ const movedAt18 = [
   play(vip, "2026-12-11 18:00", "2026-12-11 19:30"),
 ];
 
+const movedWithinRegular = [
+  play(regular, "2026-12-11 17:00", "2026-12-11 18:00"),
+  play(regular, "2026-12-11 18:00", "2026-12-11 19:00"),
+];
+
 const movedAt1930 = [
   play(regular, "2026-12-11 17:00", "2026-12-11 19:30"),
   play(vip, "2026-12-11 19:30", "2026-12-11 20:00"),
@@ -470,7 +475,18 @@ describe("Package sessions", () => {
       total: 140_000,
     },
     {
-      name: "ends at the move, overtime at the Package rate",
+      name: "ends at the move: a move within the Table type keeps counting",
+      input: {
+        settings: settingsWith({ packageOnMove: "ends-at-move" }),
+        session: withPackage,
+        segments: movedWithinRegular,
+      },
+      lines: ["package 50000"],
+      total: 50_000,
+    },
+    {
+      // The 90 VIP minutes after the move are priced by VIP Rate rules.
+      name: "ends at the move, Package rate overtime: VIP time by Rate rules",
       input: {
         settings: settingsWith({
           packageOnMove: "ends-at-move",
@@ -479,8 +495,22 @@ describe("Package sessions", () => {
         session: withPackage,
         segments: movedAt18,
       },
-      lines: ["package 50000", "table-time 37500"],
-      total: 87_500,
+      lines: ["package 50000", "table-time 90000"],
+      total: 140_000,
+    },
+    {
+      // 19:00 to 19:30 at the Package rate, then 30 VIP minutes by Rate rules.
+      name: "ends at the move after it ran out, Package rate overtime",
+      input: {
+        settings: settingsWith({
+          packageOnMove: "ends-at-move",
+          packageOvertime: "package-rate",
+        }),
+        session: withPackage,
+        segments: movedAt1930,
+      },
+      lines: ["package 50000", "table-time 12500", "table-time 30000"],
+      total: 92_500,
     },
     {
       name: "ends at the move, after the Package already ran out",

@@ -21,6 +21,7 @@ export type PackageTerms = typeof PackageTerms.Type;
 
 /** A Segment as the Board sees it: the last one may still be running. */
 export interface PlayedSegment {
+  readonly tableTypeId: TableTypeId;
   readonly startedAt: DateTime.Utc;
   readonly endedAt: Option.Option<DateTime.Utc>;
 }
@@ -28,17 +29,28 @@ export interface PlayedSegment {
 /**
  * When a Package session's Package runs out, so the Board can show "Time's
  * up". Package minutes count played time across Segments in time order. With
- * `ends-at-move`, the Package runs out at the first move if its minutes have
- * not already. None when the Session stopped before the Package ran out.
+ * `ends-at-move`, the Package runs out at the first move to another Table type
+ * if its minutes have not already. None when the Session stopped before the
+ * Package ran out.
  */
 export const packageRunsOutAt = (
   segments: readonly PlayedSegment[],
   terms: Pick<PackageTerms, "minutes">,
   packageOnMove: PackageOnMove
 ): Option.Option<DateTime.Utc> => {
-  let remaining = terms.minutes;
+  const ordered = segments.toSorted(
+    (a, b) => toEpochMinute(a.startedAt) - toEpochMinute(b.startedAt)
+  );
 
-  for (const segment of segments) {
+  const firstType = ordered[0]?.tableTypeId;
+  let remaining = terms.minutes;
+  let lastEnd = 0;
+
+  for (const segment of ordered) {
+    if (packageOnMove === "ends-at-move" && segment.tableTypeId !== firstType) {
+      return Option.some(fromEpochMinute(lastEnd));
+    }
+
     const start = toEpochMinute(segment.startedAt);
 
     if (Option.isNone(segment.endedAt)) {
@@ -51,13 +63,8 @@ export const packageRunsOutAt = (
       return Option.some(fromEpochMinute(start + remaining));
     }
 
-    const moved = segment !== segments.at(-1);
-
-    if (moved && packageOnMove === "ends-at-move") {
-      return Option.some(fromEpochMinute(end));
-    }
-
     remaining -= end - start;
+    lastEnd = end;
   }
 
   return Option.none();

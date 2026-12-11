@@ -7,7 +7,7 @@ import {
   packageRunsOutAt,
   suggestedPricingSettings,
 } from "../src/index.ts";
-import { local } from "./pricing-fixtures.ts";
+import { local, regular, vip } from "./pricing-fixtures.ts";
 
 const encoded = Schema.encodeSync(PricingSettings)(suggestedPricingSettings);
 
@@ -37,12 +37,18 @@ describe("the PricingSettings schema", () => {
   });
 });
 
-const running = (from: string): PlayedSegment => ({
+const running = (from: string, tableTypeId = regular): PlayedSegment => ({
+  tableTypeId,
   startedAt: local(from),
   endedAt: Option.none(),
 });
 
-const ended = (from: string, to: string): PlayedSegment => ({
+const ended = (
+  from: string,
+  to: string,
+  tableTypeId = regular
+): PlayedSegment => ({
+  tableTypeId,
   startedAt: local(from),
   endedAt: Option.some(local(to)),
 });
@@ -92,22 +98,40 @@ describe(packageRunsOutAt, () => {
       "2026-12-11 19:30",
     ],
     [
-      "ends at the move",
+      "ends at a move to another Table type",
       [
         ended("2026-12-11 17:00", "2026-12-11 18:00"),
-        running("2026-12-11 18:00"),
+        running("2026-12-11 18:00", vip),
       ],
       "ends-at-move",
       "2026-12-11 18:00",
     ],
     [
-      "ends at the move, after it already ran out",
+      "keeps counting after a move within the Table type",
       [
-        ended("2026-12-11 17:00", "2026-12-11 19:30"),
-        running("2026-12-11 19:30"),
+        ended("2026-12-11 17:00", "2026-12-11 18:00"),
+        running("2026-12-11 18:00"),
       ],
       "ends-at-move",
       "2026-12-11 19:00",
+    ],
+    [
+      "ends at the move, after it already ran out",
+      [
+        ended("2026-12-11 17:00", "2026-12-11 19:30"),
+        running("2026-12-11 19:30", vip),
+      ],
+      "ends-at-move",
+      "2026-12-11 19:00",
+    ],
+    [
+      "puts Segments in time order first",
+      [
+        running("2026-12-11 18:00", vip),
+        ended("2026-12-11 17:00", "2026-12-11 18:00"),
+      ],
+      "ends-at-move",
+      "2026-12-11 18:00",
     ],
     [
       "none when the Session stopped first",
@@ -126,6 +150,7 @@ describe(packageRunsOutAt, () => {
       packageRunsOutAt(
         [
           {
+            tableTypeId: regular,
             startedAt: DateTime.makeUnsafe("2026-12-11T10:00:42Z"),
             endedAt: Option.none(),
           },
