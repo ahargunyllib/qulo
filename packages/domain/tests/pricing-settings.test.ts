@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import type { PackageOnMove, PlayedSegment } from "../src/index.ts";
 import {
+  Order,
   PricingSettings,
   packageRunsOutAt,
   suggestedPricingSettings,
@@ -159,5 +160,28 @@ describe(packageRunsOutAt, () => {
         "keeps-counting"
       )
     ).toStrictEqual(Option.some(DateTime.makeUnsafe("2026-12-11T12:00:00Z")));
+  });
+});
+
+describe("the Order schema", () => {
+  const tea = {
+    label: "Iced tea",
+    quantity: 2,
+    unitPrice: 5000,
+    voided: false,
+  };
+
+  it.each([
+    ["an Order", {}, true],
+    ["a quantity of 0", { quantity: 0 }, false],
+    ["a fractional quantity", { quantity: 1.5 }, false],
+    ["a negative unit price", { unitPrice: -5000 }, false],
+    ["a fractional unit price", { unitPrice: 5000.5 }, false],
+  ])("%s", (_, overrides, accepted) => {
+    expect(
+      Result.isSuccess(
+        Schema.decodeUnknownResult(Order)({ ...tea, ...overrides })
+      )
+    ).toBe(accepted);
   });
 });

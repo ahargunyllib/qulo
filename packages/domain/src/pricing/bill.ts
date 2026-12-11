@@ -34,12 +34,14 @@ export type SessionTerms =
   | { readonly kind: "package"; readonly package: PackageTerms };
 
 /** An Order with the price copied when it was added. */
-export interface Order {
-  readonly label: string;
-  readonly quantity: number;
-  readonly unitPrice: Rupiah;
-  readonly voided: boolean;
-}
+export const Order = Schema.Struct({
+  label: Schema.String,
+  quantity: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+  unitPrice: Rupiah,
+  voided: Schema.Boolean,
+});
+
+export type Order = typeof Order.Type;
 
 /** A discount on the subtotal, as a percentage or an amount. */
 export const Discount = Schema.Union([
@@ -552,7 +554,8 @@ const chargeLines = (
     ...Option.toArray(discount).map((found): DiscountLine => ({
       kind: "discount",
       label: discountLabel(found.given),
-      amount: -found.amount,
+      // 0 - 0 is 0, where -0 would be -0.
+      amount: 0 - found.amount,
       onTableTime: found.onTableTime,
       onOrders: found.onOrders,
     })),

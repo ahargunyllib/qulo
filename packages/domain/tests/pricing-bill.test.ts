@@ -869,6 +869,14 @@ describe("Orders, discount, service charge and tax", () => {
     expect(discount).toMatchObject({ onTableTime: 1, onOrders: 0 });
   });
 
+  it("gives a zero discount a Line of 0, not -0", () => {
+    const discount = price({ discount: Option.some({ amount: 0 }) }).lines.find(
+      (line) => line.kind === "discount"
+    );
+
+    expect(discount?.amount).toBe(0);
+  });
+
   it("labels included tax and does not add it", () => {
     const bill = price({
       settings: settingsWith({ tax: 1100, pricesIncludeTax: true }),
