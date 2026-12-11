@@ -10,9 +10,9 @@ From M2 onward, every **Command** writes its **Events** to the outbox, even befo
 - ~~`AGENTS.md`, Changesets, and the release workflow. Add the changeset item back to the pull request template.~~ Done.
 - ~~CI `Ready` job: format, lint, types, unused code and tests.~~ Done. Add `Ready` to the required checks in the "All In One" ruleset once it has run on `main`.
 - ~~`apps/api/alchemy.run.ts`: one Worker, Static Assets, D1, the `VenueObject` class, the `qulo-events` queue and its dead-letter queue.~~ Done. The queue consumer only logs until M4.
-- ~~Deploy workflow: deploy after CI passes on `main`, check `/api/health`, and roll back with `workflow_dispatch`.~~ Done.
+- ~~Deploy workflow: deploy after CI passes on `main`, and roll back with `workflow_dispatch`.~~ Done. It can't call `/api/health` afterwards, because Bot Fight Mode blocks GitHub's runners (see [Releases](./engineering/releases.md#check-a-deploy)).
 - ~~Check and record the Free plan limits for Durable Objects with SQLite and for the Rate Limiting binding.~~ Done: see the [Free budget](./architecture.md#cloudflare-free-budget). The docs don't say whether the Rate Limiting binding works on Free, so M1 finds out.
-- **Exit:** `qulo.ahargunyllib.dev` serves a placeholder page and `/api/health`, deployed by CI.
+- ~~**Exit:** `qulo.ahargunyllib.dev` serves a placeholder page and `/api/health`, deployed by CI.~~ Done on 11 December 2026.
 
 ## M1: Venue and sign-in
 
