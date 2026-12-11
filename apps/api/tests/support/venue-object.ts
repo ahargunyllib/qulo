@@ -1,7 +1,23 @@
-import { Clock, DateTime, Option, Effect, Layer, ManagedRuntime } from "effect";
+import type { UserId } from "@qulo/domain";
+import {
+  Clock,
+  DateTime,
+  Option,
+  Effect,
+  Layer,
+  ManagedRuntime,
+  Ref,
+} from "effect";
 import { SecureRandom } from "effect/crypto";
 import { afterEach } from "vite-plus/test";
 
+import { BoardCache } from "../../src/venue/board-cache.ts";
+import type { WatchBoard } from "../../src/venue/board-feed.ts";
+import {
+  BoardWatchers,
+  flushBoard,
+  watchBoard,
+} from "../../src/venue/board-feed.ts";
 import type {
   ChangeSettings,
   CreateVenue,
@@ -123,6 +139,10 @@ export const makeVenueObject = (d1: ReturnType<typeof makeDatabase>) => {
     state.erased = true;
   };
 
+  // The tablets' Board sockets, as the object's hibernatable WebSockets.
+  // Hibernation keeps them; only `close` ends one.
+  const sockets: BoardSocketStandIn[] = [];
+
   const runtime = ManagedRuntime.make(
     Layer.mergeAll(
       storage.layer,
@@ -138,11 +158,42 @@ export const makeVenueObject = (d1: ReturnType<typeof makeDatabase>) => {
         erased: Effect.sync(() => state.erased),
       }),
       Layer.succeed(Clock.Clock)(clock),
-      SecureRandom.layerWebCrypto
+      SecureRandom.layerWebCrypto,
+      BoardCache.layer,
+      Layer.succeed(BoardWatchers)({
+        all: Effect.sync(() =>
+          sockets.flatMap((socket) =>
+            socket.closed === null
+              ? [
+                  {
+                    userId: Option.some(socket.userId),
+                    send: (text: string) =>
+                      Effect.sync(() => {
+                        socket.received.push(text);
+                      }),
+                    close: (code: number, reason: string) =>
+                      Effect.sync(() => {
+                        socket.closed = { code, reason };
+                      }),
+                  },
+                ]
+              : []
+          )
+        ),
+      })
     )
   );
 
   disposers.push(runtime.dispose);
+
+  /** Runs a call as the real object does: then pays what it owes the Board. */
+  const run = async <A, E>(
+    effect: Effect.Effect<
+      A,
+      E,
+      ManagedRuntime.ManagedRuntime.Services<typeof runtime>
+    >
+  ) => await runtime.runPromise(Effect.ensuring(effect, flushBoard()));
 
   return {
     sqlite: storage.sqlite,
@@ -150,75 +201,45 @@ export const makeVenueObject = (d1: ReturnType<typeof makeDatabase>) => {
     /** Whether the object erased its storage. */
     erased: () => state.erased,
     createVenue: async (command: CreateVenue) =>
-      await runtime.runPromise(Commands.createVenue(command)),
+      await run(Commands.createVenue(command)),
     /** The encoded outcome, as the real object answers over RPC. */
     getSettings: async (request: ReadSettings) =>
-      await runtime.runPromise(
-        Commands.toSettingsOutcome(Commands.readSettings(request))
-      ),
+      await run(Commands.toSettingsOutcome(Commands.readSettings(request))),
     /** The encoded outcome, as the real object answers over RPC. */
     changeSettings: async (command: ChangeSettings) =>
-      await runtime.runPromise(
-        Commands.toSettingsOutcome(Commands.changeSettings(command))
-      ),
+      await run(Commands.toSettingsOutcome(Commands.changeSettings(command))),
     /** Each invite call answers its encoded outcome, as the real object does. */
     inviteMember: async (command: InviteMember) =>
-      await runtime.runPromise(
-        Invites.InvitedOutcome.to(Invites.inviteMember(command))
-      ),
+      await run(Invites.InvitedOutcome.to(Invites.inviteMember(command))),
     listInvites: async (request: ListInvites) =>
-      await runtime.runPromise(
-        Invites.PendingInvitesOutcome.to(Invites.listInvites(request))
-      ),
+      await run(Invites.PendingInvitesOutcome.to(Invites.listInvites(request))),
     revokeInvite: async (command: RevokeInvite) =>
-      await runtime.runPromise(
-        Invites.RevokedOutcome.to(Invites.revokeInvite(command))
-      ),
+      await run(Invites.RevokedOutcome.to(Invites.revokeInvite(command))),
     previewInvite: async (request: PreviewInvite) =>
-      await runtime.runPromise(
-        Invites.PreviewOutcome.to(Invites.previewInvite(request))
-      ),
+      await run(Invites.PreviewOutcome.to(Invites.previewInvite(request))),
     acceptInvite: async (command: AcceptInvite) =>
-      await runtime.runPromise(
-        Invites.JoinedOutcome.to(Invites.acceptInvite(command))
-      ),
+      await run(Invites.JoinedOutcome.to(Invites.acceptInvite(command))),
     /** Each Role call answers its encoded outcome, as the real object does. */
     listRoles: async (request: ListRoles) =>
-      await runtime.runPromise(Roles.RolesOutcome.to(Roles.listRoles(request))),
+      await run(Roles.RolesOutcome.to(Roles.listRoles(request))),
     saveRole: async (command: SaveRole) =>
-      await runtime.runPromise(
-        Roles.SavedRoleOutcome.to(Roles.saveRole(command))
-      ),
+      await run(Roles.SavedRoleOutcome.to(Roles.saveRole(command))),
     deleteRole: async (command: DeleteRole) =>
-      await runtime.runPromise(
-        Roles.DeletedRoleOutcome.to(Roles.deleteRole(command))
-      ),
+      await run(Roles.DeletedRoleOutcome.to(Roles.deleteRole(command))),
     /** Each Member call answers its encoded outcome, as the real object does. */
     listMembers: async (request: ListMembers) =>
-      await runtime.runPromise(
-        Members.MembersOutcome.to(Members.listMembers(request))
-      ),
+      await run(Members.MembersOutcome.to(Members.listMembers(request))),
     changeMemberRole: async (command: ChangeMemberRole) =>
-      await runtime.runPromise(
-        Members.MemberOutcome.to(Members.changeMemberRole(command))
-      ),
+      await run(Members.MemberOutcome.to(Members.changeMemberRole(command))),
     removeMember: async (command: RemoveMember) =>
-      await runtime.runPromise(
-        Members.MemberOutcome.to(Members.removeMember(command))
-      ),
+      await run(Members.MemberOutcome.to(Members.removeMember(command))),
     leaveVenue: async (command: LeaveVenue) =>
-      await runtime.runPromise(
-        Members.MemberOutcome.to(Members.leaveVenue(command))
-      ),
+      await run(Members.MemberOutcome.to(Members.leaveVenue(command))),
     handOverOwner: async (command: HandOverOwner) =>
-      await runtime.runPromise(
-        Members.MemberOutcome.to(Members.handOverOwner(command))
-      ),
+      await run(Members.MemberOutcome.to(Members.handOverOwner(command))),
     /** The encoded outcome, as the real object answers over RPC. */
     deleteVenue: async (command: DeleteVenue) =>
-      await runtime.runPromise(
-        Deletion.DeletedVenueOutcome.to(Deletion.deleteVenue(command))
-      ),
+      await run(Deletion.DeletedVenueOutcome.to(Deletion.deleteVenue(command))),
     /**
      * The server clock: `set` fixes it at an instant, `advance` moves it on
      * by minutes, and `real` gives it back to the real time.
@@ -238,86 +259,112 @@ export const makeVenueObject = (d1: ReturnType<typeof makeDatabase>) => {
     },
     /** Each Board call answers its encoded outcome, as the real object does. */
     readBoard: async (request: ReadBoard) =>
-      await runtime.runPromise(
-        Sessions.BoardOutcome.to(Sessions.readBoard(request))
-      ),
+      await run(Sessions.BoardOutcome.to(Sessions.readBoard(request))),
     startSession: async (command: StartSession) =>
-      await runtime.runPromise(
+      await run(
         Sessions.StartedSessionOutcome.to(Sessions.startSession(command))
       ),
     stopSession: async (command: StopSession) =>
-      await runtime.runPromise(
+      await run(
         Sessions.StoppedSessionOutcome.to(Sessions.stopSession(command))
       ),
     /** Each Reserved flag call answers its encoded outcome, as the real object does. */
     reserveTable: async (command: ReserveTable) =>
-      await runtime.runPromise(
+      await run(
         Reservations.ReservedTableOutcome.to(Reservations.reserveTable(command))
       ),
     clearReservation: async (command: ClearReservation) =>
-      await runtime.runPromise(
+      await run(
         Reservations.ClearedReservationOutcome.to(
           Reservations.clearTableReservation(command)
         )
       ),
     /** Each Table call answers its encoded outcome, as the real object does. */
     listTables: async (request: ListTables) =>
-      await runtime.runPromise(
-        Tables.TablesOutcome.to(Tables.listTables(request))
-      ),
+      await run(Tables.TablesOutcome.to(Tables.listTables(request))),
     saveTableType: async (command: SaveTableType) =>
-      await runtime.runPromise(
-        Tables.SavedTableTypeOutcome.to(Tables.saveTableType(command))
-      ),
+      await run(Tables.SavedTableTypeOutcome.to(Tables.saveTableType(command))),
     archiveTableType: async (command: ArchiveTableType) =>
-      await runtime.runPromise(
+      await run(
         Tables.ArchivedTableTypeOutcome.to(Tables.archiveTableType(command))
       ),
     saveTable: async (command: SaveTable) =>
-      await runtime.runPromise(
-        Tables.SavedTableOutcome.to(Tables.saveTable(command))
-      ),
+      await run(Tables.SavedTableOutcome.to(Tables.saveTable(command))),
     archiveTable: async (command: ArchiveTable) =>
-      await runtime.runPromise(
-        Tables.ArchivedTableOutcome.to(Tables.archiveTable(command))
-      ),
+      await run(Tables.ArchivedTableOutcome.to(Tables.archiveTable(command))),
     reorderTables: async (command: ReorderTables) =>
-      await runtime.runPromise(
-        Tables.OrderedTablesOutcome.to(Tables.reorderTables(command))
-      ),
+      await run(Tables.OrderedTablesOutcome.to(Tables.reorderTables(command))),
     /** Each Package call answers its encoded outcome, as the real object does. */
     listPackages: async (request: ListPackages) =>
-      await runtime.runPromise(
-        Packages.PackagesOutcome.to(Packages.listPackages(request))
-      ),
+      await run(Packages.PackagesOutcome.to(Packages.listPackages(request))),
     savePackage: async (command: SavePackage) =>
-      await runtime.runPromise(
-        Packages.SavedPackageOutcome.to(Packages.savePackage(command))
-      ),
+      await run(Packages.SavedPackageOutcome.to(Packages.savePackage(command))),
     archivePackage: async (command: ArchivePackage) =>
-      await runtime.runPromise(
+      await run(
         Packages.ArchivedPackageOutcome.to(Packages.archivePackage(command))
       ),
     /** Each Rate call answers its encoded outcome, as the real object does. */
     listRates: async (request: ListRates) =>
-      await runtime.runPromise(Rates.RatesOutcome.to(Rates.listRates(request))),
+      await run(Rates.RatesOutcome.to(Rates.listRates(request))),
     saveRateRules: async (command: SaveRateRules) =>
-      await runtime.runPromise(
-        Rates.SavedRatesOutcome.to(Rates.saveRateRules(command))
-      ),
+      await run(Rates.SavedRatesOutcome.to(Rates.saveRateRules(command))),
     saveSpecialDate: async (command: SaveSpecialDate) =>
-      await runtime.runPromise(
-        Rates.SavedRatesOutcome.to(Rates.saveSpecialDate(command))
-      ),
+      await run(Rates.SavedRatesOutcome.to(Rates.saveSpecialDate(command))),
     removeSpecialDate: async (command: RemoveSpecialDate) =>
+      await run(Rates.SavedRatesOutcome.to(Rates.removeSpecialDate(command))),
+    /** The Board sockets the object accepted, open or closed. */
+    sockets,
+    /**
+     * Opens a Board socket as the object's `fetch` does: the socket is
+     * accepted, with the whole Board as its first message, only if the
+     * object's own tables let the User see the Board. Otherwise it answers
+     * the refusal's tag.
+     */
+    watch: async (request: WatchBoard) => {
+      const first = await run(Effect.result(watchBoard(request)));
+
+      if (first._tag === "Failure") {
+        return { refused: first.failure._tag } as const;
+      }
+
+      const socket: BoardSocketStandIn = {
+        userId: request.actorId,
+        received: [first.success],
+        closed: null,
+      };
+
+      sockets.push(socket);
+
+      return { socket } as const;
+    },
+    /**
+     * Drops the object's memory, as hibernation or eviction does. The sockets
+     * stay open, and the next read builds the Board again from SQLite.
+     */
+    hibernate: async () => {
       await runtime.runPromise(
-        Rates.SavedRatesOutcome.to(Rates.removeSpecialDate(command))
-      ),
+        Effect.gen(function* () {
+          const cache = yield* BoardCache;
+
+          yield* Ref.set(cache.snapshot, Option.none());
+        })
+      );
+    },
+    /** Every SQL statement the object ran, in order. */
+    statements: storage.statements,
     /** What the real object's alarm runs. */
     alarm: async () => {
-      await runtime.runPromise(Commands.catchUpD1());
+      await run(Commands.catchUpD1());
     },
   };
 };
 
 export type VenueObjectStandIn = ReturnType<typeof makeVenueObject>;
+
+/** A tablet's Board socket in the stand-in object. */
+export interface BoardSocketStandIn {
+  readonly userId: UserId;
+  /** Each message the object sent, as text. */
+  readonly received: string[];
+  closed: { readonly code: number; readonly reason: string } | null;
+}

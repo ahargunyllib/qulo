@@ -37,7 +37,12 @@ export const makeVenueStorage = () => {
     sqlite.exec(readFileSync(path.join(MIGRATIONS, file), "utf-8"));
   }
 
+  // Every statement the VenueObject ran, in order, for tests that check what
+  // a call read.
+  const statements: string[] = [];
+
   const exec = (query: string, ...bindings: SQLInputValue[]) => {
+    statements.push(query);
     const statement = sqlite.prepare(query);
     const columnNames = statement.columns().map((column) => column.name);
     const rows = statement.all(...bindings);
@@ -96,6 +101,7 @@ export const makeVenueStorage = () => {
 
   return {
     sqlite,
+    statements,
     layer: SqliteClient.layer({
       storage,
       transformQueryNames: Str.camelToSnake,

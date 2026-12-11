@@ -40,6 +40,7 @@ import { SecureRandom } from "effect/crypto";
 import { SqlClient, SqlSchema } from "effect/sql";
 
 import { actorOf } from "./actors.ts";
+import { noteEvents } from "./board-cache.ts";
 import { D1Rows, hasD1Rows } from "./d1-rows.ts";
 import { firstRates, insertRates } from "./rate-rows.ts";
 import { insertTable, insertTableType } from "./table-rows.ts";
@@ -198,7 +199,8 @@ const encodeEvent = Schema.encodeSync(VenueEvent);
  * Appends Events to the log and marks their D1 rows as behind. Call it inside
  * the Command's transaction, so the Events commit with the state they
  * describe. Fails with `VenueGone`, so the transaction writes nothing, if the
- * Venue was deleted after the Command began.
+ * Venue was deleted after the Command began. Notes what the Events do to
+ * the live Board, which the VenueObject pushes after the Command.
  */
 export const appendEvents = Effect.fn("VenueObject.appendEvents")(function* (
   events: readonly VenueEvent[]
@@ -219,6 +221,9 @@ export const appendEvents = Effect.fn("VenueObject.appendEvents")(function* (
       yield* sql`INSERT INTO d1_behind ${sql.insert({ eventId: envelope.id })}`;
     }
   }
+
+  // The live Board's one hook: what these Events do to the Board.
+  yield* noteEvents(events);
 });
 
 const encodeSettings = Schema.encodeSync(VenueSettings);

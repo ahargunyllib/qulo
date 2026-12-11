@@ -999,6 +999,19 @@ select.input {
   padding: 0 0.5rem;
 }
 
+/* The live Board's connection dropped: it keeps the last Board and says so. */
+.board-reconnecting {
+  position: sticky;
+  top: 0.5rem;
+  z-index: 1;
+  padding: 0.5rem 0.875rem;
+  border-radius: calc(var(--radius) - 0.25rem);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  color: var(--text-muted);
+  font-size: 0.9375rem;
+}
+
 .money {
   font-variant-numeric: tabular-nums;
   font-weight: 600;
