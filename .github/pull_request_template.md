@@ -26,5 +26,6 @@
 ## Checklist
 
 - [ ] The title follows Conventional Commits.
+- [ ] The pull request has a changeset, or the change needs none.
 - [ ] The documents that the change affects are updated.
 - [ ] The change contains no secrets.

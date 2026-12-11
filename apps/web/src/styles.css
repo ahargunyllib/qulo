@@ -1,0 +1,83 @@
+/*
+ * Qulo's one stylesheet. Tokens first, then base elements, then one section
+ * per part of the app. Colors are OKLCH. The hue leans toward billiard-cloth
+ * green, and dark mode is a first-class theme for dim halls.
+ */
+
+:root {
+  color-scheme: light dark;
+
+  --font-sans:
+    ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+
+  --bg: oklch(98.8% 0.004 160);
+  --text: oklch(24% 0.012 160);
+  --text-muted: oklch(47% 0.012 160);
+  --accent: oklch(52% 0.11 158);
+  --line: oklch(24% 0.012 160 / 0.12);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: oklch(18% 0.012 160);
+    --text: oklch(94% 0.006 160);
+    --text-muted: oklch(72% 0.012 160);
+    --accent: oklch(74% 0.12 158);
+    --line: oklch(94% 0.006 160 / 0.14);
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 1rem;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* Placeholder page */
+
+.placeholder {
+  display: grid;
+  align-content: center;
+  gap: 1rem;
+  min-height: 100dvh;
+  max-width: 34rem;
+  margin: 0 auto;
+  padding: 2rem 1rem;
+}
+
+.wordmark {
+  margin: 0;
+  font-size: 2.5rem;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+
+.lede {
+  margin: 0;
+  font-size: 1.25rem;
+  text-wrap: pretty;
+}
+
+.status {
+  margin: 0;
+  padding-top: 1rem;
+  border-top: 1px solid var(--line);
+  color: var(--text-muted);
+}
+
+.link {
+  color: var(--accent);
+  font-weight: 550;
+  text-underline-offset: 0.2em;
+}

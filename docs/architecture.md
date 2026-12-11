@@ -17,7 +17,7 @@ Qulo is one Cloudflare Worker written in Effect 4. Each **Venue** has a Durable 
 | Email | Resend, behind a `Mailer` service | free tier |
 | Bot protection | Cloudflare Turnstile | free |
 | Infrastructure | `alchemy`, `@alchemy.run/cloudflare` | 2.0.0 beta, pinned |
-| Testing | `@effect/vitest`, `@cloudflare/vitest-pool-workers` | pinned in M0 |
+| Testing | `vite-plus/test` (Vitest) for domain and unit tests. The harness for Workers integration tests is chosen in M1, with the first VenueObject Command. | in `vite-plus` |
 | Tooling | Vite+ (`vp`): Oxlint and Oxfmt with Ultracite, tsgo, knip, Changesets | same as `padukan` |
 
 ## Runtime topology
@@ -167,7 +167,7 @@ Seeded history is written straight into the read models instead of through the q
 ## Abuse protection
 
 - Turnstile protects "send magic link", "create demo venue" and sign-up.
-- Rate limits by IP address and by email on the same endpoints. They use the Workers Rate Limiting binding if the Free plan supports it (checked in M0). Otherwise they use a small counter in a Durable Object.
+- Rate limits by IP address and by email on the same endpoints. Cloudflare's docs don't say whether the Workers Rate Limiting binding works on the Free plan (checked 11 December 2026). M1 deploys one and finds out. If it doesn't work, the limits use a small counter in a Durable Object.
 
 ## Observability
 
@@ -178,7 +178,7 @@ Each HTTP request, **Command** and queue message writes one structured log line 
 | Layer | What | Tool | In the required `Ready` check |
 | --- | --- | --- | --- |
 | Domain | Pricing, rounding, time window splits, packages, moves, policy, business day | `@effect/vitest`, tables of cases | Yes |
-| Integration | `VenueObject` commands, the outbox, the consumer, handlers, the HTTP API | `@cloudflare/vitest-pool-workers` with real D1, Durable Objects and Queues in Miniflare | Yes |
+| Integration | `VenueObject` commands, the outbox, the consumer, handlers, the HTTP API | Real D1, Durable Objects and Queues in local workerd. The harness is chosen in M1. | Yes |
 | End to end | Demo, start a table, add an order, check out, open the receipt | A real browser | No, a separate job until the UI settles |
 
 ## Cloudflare Free budget
@@ -189,7 +189,9 @@ Each HTTP request, **Command** and queue message writes one structured log line 
 | 10 ms CPU per request | Pricing and policy are small, pure functions | Measure in M2, as `padukan` did. |
 | Queues: 10,000 operations a day, which is about 3,300 delivered messages | One message per alarm flush, not per event | Messages are kept for 24 hours on Free. |
 | D1: 5 million rows read and 100,000 rows written a day, 500 MB per database | Read models and receipts only | Venue data lives in Durable Objects, not D1. |
-| Durable Objects with SQLite storage | One per venue, asleep when idle | Free plan limits are checked in M0 and recorded here. |
+| Durable Objects: 100,000 requests a day, counting RPC calls, incoming WebSocket messages and alarms | One RPC per **Command**, one alarm per event flush | Tablets send **Commands** over HTTP and only receive on the **Board** WebSocket, so the **Board** adds few requests. |
+| Durable Objects: 13,000 GB-s of duration a day | Objects sleep between **Commands**, and **Board** sockets hibernate | Never keep an object awake with timers. |
+| Durable Objects SQLite: 5 million rows read and 100,000 rows written a day, 5 GB stored per account | A night of play writes a few hundred rows per venue | Free plan objects must use SQLite storage, which suits us. |
 | Resend: 3,000 emails a month, 100 a day | Magic links and invites | **Demo venues** send nothing. |
 | Static Assets | Free, unlimited |  |
 

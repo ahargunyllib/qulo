@@ -4,7 +4,7 @@ Qulo runs a billiard hall from a tablet. Cashiers start and stop tables, add foo
 
 Qulo is a real, free SaaS. Anyone can sign up and run their venue on it. It is also a portfolio project: an event-driven system written in Effect end to end, running on the Cloudflare Workers Free plan.
 
-> Status: planning. Nothing is deployed yet. See the [roadmap](./docs/roadmap.md).
+> Status: M0, foundation. See the [roadmap](./docs/roadmap.md).
 
 ## Docs
 

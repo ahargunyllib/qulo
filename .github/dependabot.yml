@@ -13,3 +13,52 @@ updates:
       actions:
         patterns:
           - "*"
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 3
+    commit-message:
+      prefix: "chore"
+      include: scope
+    groups:
+      effect:
+        patterns:
+          - "effect"
+          - "@effect/*"
+        exclude-patterns:
+          # Versioned on its own 0.x line; it moves with the lint toolchain.
+          - "@effect/tsgo"
+      alchemy:
+        patterns:
+          - "alchemy"
+          - "@alchemy.run/*"
+      lint-toolchain:
+        # vite-plus pins oxlint and oxfmt, oxlint needs a matching oxlint-tsgolint,
+        # and @effect/tsgo patches exact oxlint versions; they only work bumped together.
+        # Dependabot does not bump the `vite` alias in the pnpm catalog: when vite-plus
+        # moves, set it by hand to the vite-plus-core version that vite-plus pins.
+        patterns:
+          - "vite-plus"
+          - "oxlint"
+          - "oxlint-tsgolint"
+          - "oxfmt"
+          - "ultracite"
+          - "@effect/tsgo"
+      non-major:
+        update-types:
+          - minor
+          - patch
+        exclude-patterns:
+          # These move only with their own group, never one by one here.
+          - "effect"
+          - "@effect/*"
+          - "alchemy"
+          - "@alchemy.run/*"
+          - "vite-plus"
+          - "oxlint"
+          - "oxlint-tsgolint"
+          - "oxfmt"
+          - "ultracite"
+          - "@effect/tsgo"
