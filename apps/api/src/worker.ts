@@ -52,6 +52,15 @@ import {
   RemoveMember,
 } from "./venue/member-commands.ts";
 import {
+  ArchivedPackageOutcome,
+  ArchivePackage,
+  ListPackages,
+  PackagesOutcome,
+  SavedPackageOutcome,
+  SavePackage,
+} from "./venue/package-commands.ts";
+import * as Packages from "./venue/package-http.ts";
+import {
   DeletedRoleOutcome,
   DeleteRole,
   ListRoles,
@@ -154,6 +163,29 @@ export default Cloudflare.Worker(
             Venues.layer({ appUrl: authOptions.magicLinks.appUrl })
           ),
           Layer.provide(Account.layer),
+          Layer.provide(Packages.layer),
+          Layer.provide(
+            Layer.succeed(Packages.PackageCommands)({
+              listPackages: (request) =>
+                venues
+                  .getByName(request.venueId)
+                  .listPackages(Schema.encodeSync(ListPackages)(request))
+                  .pipe(Effect.orDie, Effect.flatMap(PackagesOutcome.from)),
+              savePackage: (command) =>
+                venues
+                  .getByName(command.venueId)
+                  .savePackage(Schema.encodeSync(SavePackage)(command))
+                  .pipe(Effect.orDie, Effect.flatMap(SavedPackageOutcome.from)),
+              archivePackage: (command) =>
+                venues
+                  .getByName(command.venueId)
+                  .archivePackage(Schema.encodeSync(ArchivePackage)(command))
+                  .pipe(
+                    Effect.orDie,
+                    Effect.flatMap(ArchivedPackageOutcome.from)
+                  ),
+            })
+          ),
           Layer.provide(Tables.layer),
           Layer.provide(
             Layer.succeed(Tables.TableCommands)({

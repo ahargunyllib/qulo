@@ -35,6 +35,7 @@ Defaults fit Indonesian venues: prices in rupiah, the Asia/Jakarta time zone, an
 - Invite staff by email with a **Role**. They accept by signing in.
 - See every **Member** with their **Role**, change a **Member**'s **Role**, or remove a **Member**. The **Owner** can't be removed or given another **Role**.
 - Set up **Table types**, **Tables**, **Rate rules**, **Special dates** and **Packages**. Setup suggests one **Table type**, Regular, with four **Tables** named 1 to 4, which the **Venue** can change. Removing a **Table** or **Table type** archives it, so past **Sessions** still name it.
+- A **Package** has a name, one **Table type**, a play time from 1 minute to 24 hours, a price, and an hourly rate for time played past it, used when the **Venue** prices that time at the **Package**'s own hourly rate. Left blank, that rate is the **Package**'s price per hour. A **Venue** starts with no **Packages**: setup doesn't ask for them. Archiving a **Package** hides it for new **Sessions**, and **Sessions** that already started keep the terms they copied. (Proposed, waiting for the owner: the limits, the blank rate and no **Packages** in setup.)
 - Set up **Menu items** in categories, and the **Payment methods** the **Venue** accepts.
 
 ### Run the floor

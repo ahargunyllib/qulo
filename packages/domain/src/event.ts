@@ -2,7 +2,9 @@ import { Schema } from "effect";
 
 import { BusinessDayCutoff } from "./business-day.ts";
 import { InviteId } from "./invite.ts";
+import { PackageId, PackageName } from "./package.ts";
 import { Permission } from "./permission.ts";
+import { PackageTerms } from "./pricing/package.ts";
 import { TableTypeId } from "./pricing/rate-rules.ts";
 import { TableId, TableName, TableTypeName } from "./table.ts";
 import { Email, Timestamp, UserId } from "./user.ts";
@@ -268,6 +270,35 @@ export const TablesReordered = makeEvent("TablesReordered.v1", {
 
 export type TablesReordered = typeof TablesReordered.Type;
 
+/**
+ * A Member added a Package or edited one. `terms` are what a Package session
+ * copies when it starts, so an edit never changes a Session that already
+ * started. `previous` is the Package before an edit, and empty when it is new.
+ */
+export const PackageSaved = makeEvent("PackageSaved.v1", {
+  packageId: PackageId,
+  name: PackageName,
+  terms: PackageTerms,
+  previous: Schema.OptionFromNullOr(
+    Schema.Struct({ name: PackageName, terms: PackageTerms })
+  ),
+});
+
+export type PackageSaved = typeof PackageSaved.Type;
+
+/**
+ * A Member archived a Package. New Sessions can't start with it, and running
+ * and past Sessions keep the terms they copied. `name` and `tableTypeId` are
+ * the Package's then.
+ */
+export const PackageArchived = makeEvent("PackageArchived.v1", {
+  packageId: PackageId,
+  name: PackageName,
+  tableTypeId: TableTypeId,
+});
+
+export type PackageArchived = typeof PackageArchived.Type;
+
 /** Every Event a Venue writes. */
 export const VenueEvent = Schema.Union([
   VenueCreatedV1,
@@ -287,6 +318,8 @@ export const VenueEvent = Schema.Union([
   TableSaved,
   TableArchived,
   TablesReordered,
+  PackageSaved,
+  PackageArchived,
 ]);
 
 export type VenueEvent = typeof VenueEvent.Type;

@@ -68,6 +68,9 @@ export const hasD1Rows = Match.type<VenueEvent>().pipe(
     "TableSaved.v1": () => false,
     "TableArchived.v1": () => false,
     "TablesReordered.v1": () => false,
+    // Packages too: only the VenueObject reads them.
+    "PackageSaved.v1": () => false,
+    "PackageArchived.v1": () => false,
   })
 );
 
@@ -245,6 +248,8 @@ export const layer = Layer.effect(
         "TableSaved.v1": () => [],
         "TableArchived.v1": () => [],
         "TablesReordered.v1": () => [],
+        "PackageSaved.v1": () => [],
+        "PackageArchived.v1": () => [],
       })
     );
 
