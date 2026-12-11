@@ -41,6 +41,20 @@ How the parts talk is in [docs/architecture.md](docs/architecture.md). The order
 - Commits and pull requests carry the owner's authorship only: no `Co-Authored-By` trailer for an AI tool and no "Generated with" line. Put this rule in the brief of any session or subagent you start.
 - Write pull request descriptions with [.github/pull_request_template.md](.github/pull_request_template.md).
 
+## Agent skills
+
+### Issue tracker
+
+Issues live in GitHub Issues on `ahargunyllib/qulo`, used through the `gh` CLI. See [docs/agents/issue-tracker.md](docs/agents/issue-tracker.md).
+
+### Triage labels
+
+The five default triage labels: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human` and `wontfix`. See [docs/agents/triage-labels.md](docs/agents/triage-labels.md).
+
+### Domain docs
+
+Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See [docs/agents/domain.md](docs/agents/domain.md).
+
 ## Writing
 
 Write docs in plain English: short sentences, active voice, one term per concept, and the glossary's terms. Link with relative Markdown links.
