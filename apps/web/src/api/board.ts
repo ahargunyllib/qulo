@@ -308,3 +308,33 @@ export class MoveSession extends UiHttpApi.CommandService<MoveSession>()(
     endpoint: "moveSession",
   }
 ) {}
+
+/**
+ * A Session's recorded and effective times, and every Override of them, for
+ * any Member. Fails with `VenueNotFound`, `NotAllowed` or `SessionNotFound`.
+ */
+export class GetSessionTimes extends UiHttpApi.QueryService<GetSessionTimes>()(
+  "web/api/GetSessionTimes",
+  {
+    api: Api,
+    client: ApiClient,
+    group: "board",
+    endpoint: "sessionTimes",
+    staleTime: "10 seconds",
+  }
+) {}
+
+/**
+ * Fixes a Session's start, a move or its stop, with a reason. The live Board
+ * pushes the effective times to every tablet; the times shown here reload.
+ */
+export class OverrideSessionTimes extends UiHttpApi.CommandService<OverrideSessionTimes>()(
+  "web/api/OverrideSessionTimes",
+  {
+    api: Api,
+    client: ApiClient,
+    group: "board",
+    endpoint: "overrideSessionTimes",
+    invalidates: () => [GetSessionTimes],
+  }
+) {}

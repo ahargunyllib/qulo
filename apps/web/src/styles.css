@@ -1123,3 +1123,80 @@ select.input {
   font-size: 0.8125rem;
   font-weight: 600;
 }
+
+/* A Session's times: the "Fix times" form and its history. It opens inside
+   the Table's card, which then takes the whole row, or under an Awaiting
+   payment row. */
+
+.board-fixed {
+  justify-self: start;
+  width: fit-content;
+  padding: 0.125rem 0.5rem;
+  border-radius: 999px;
+  background: var(--warning-bg);
+  color: var(--warning-text);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.board-awaiting-row .board-fixed {
+  margin-left: 0.5rem;
+}
+
+.board-awaiting-row .board-action {
+  min-height: var(--tap);
+}
+
+.board-times-panel {
+  grid-column: 1 / -1;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--line);
+}
+
+.board-times-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.board-times-points,
+.board-times-history {
+  display: grid;
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.board-times-point {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.board-times-label,
+.board-times-who,
+.board-times-title {
+  font-weight: 600;
+}
+
+.board-times-title {
+  font-size: 1rem;
+}
+
+.board-times-input {
+  min-height: var(--tap);
+  font-size: 1.0625rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.board-times-recorded,
+.board-times-hint {
+  font-size: 0.9375rem;
+}
+
+.board-times-reason {
+  min-height: calc(var(--tap) * 1.5);
+  font-size: 1rem;
+  resize: vertical;
+}

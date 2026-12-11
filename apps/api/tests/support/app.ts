@@ -59,6 +59,7 @@ import {
 import {
   BoardOutcome,
   MovedSessionOutcome,
+  SessionTimesOutcome,
   StartedSessionOutcome,
   StoppedSessionOutcome,
 } from "../../src/venue/session-commands.ts";
@@ -224,6 +225,18 @@ export const makeApp = (options: AppOptions = {}) => {
                 async () =>
                   await venueObject(command.venueId).stopSession(command)
               ).pipe(Effect.flatMap(StoppedSessionOutcome.from)),
+            readSessionTimes: (request) =>
+              Effect.promise(
+                async () =>
+                  await venueObject(request.venueId).readSessionTimes(request)
+              ).pipe(Effect.flatMap(SessionTimesOutcome.from)),
+            overrideSessionTimes: (command) =>
+              Effect.promise(
+                async () =>
+                  await venueObject(command.venueId).overrideSessionTimes(
+                    command
+                  )
+              ).pipe(Effect.flatMap(SessionTimesOutcome.from)),
           })
         )
       ),

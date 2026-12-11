@@ -83,6 +83,8 @@ export const hasD1Rows = Match.type<VenueEvent>().pipe(
     "TableReserved.v1": () => false,
     "TableReservationCleared.v1": () => false,
     "SessionMoved.v1": () => false,
+    // Overrides live only in the VenueObject, beside their Sessions.
+    "SessionTimesOverridden.v1": () => false,
   })
 );
 
@@ -270,6 +272,7 @@ export const layer = Layer.effect(
         "TableReserved.v1": () => [],
         "TableReservationCleared.v1": () => [],
         "SessionMoved.v1": () => [],
+        "SessionTimesOverridden.v1": () => [],
       })
     );
 

@@ -24,6 +24,8 @@ export * from "./role.ts";
 
 export * from "./session.ts";
 
+export * from "./session-times.ts";
+
 export * from "./table.ts";
 
 export * from "./venue.ts";

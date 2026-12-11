@@ -139,7 +139,9 @@ const loadBoardSnapshot = Effect.fn("VenueObject.loadBoardSnapshot")(
                   return {
                     sessionId: found.id,
                     kind: found.kind.kind,
-                    startedAt: found.startedAt,
+                    // The effective start, after any Override.
+                    startedAt: own[0]?.startedAt ?? found.startedAt,
+                    timesOverridden: own.some((one) => one.overridden),
                     pricedAs: found.kind,
                     segments: own.map((one) => ({
                       tableTypeId: one.tableTypeId,
