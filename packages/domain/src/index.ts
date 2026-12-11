@@ -8,4 +8,6 @@ export * from "./policy.ts";
 
 export * from "./user.ts";
 
+export * from "./pricing/index.ts";
+
 export * from "./venue.ts";

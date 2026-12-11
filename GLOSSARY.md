@@ -56,7 +56,7 @@ Use these words in code, events, the UI and docs. When a word under _Avoid_ show
 
 **Open session**: A **Session** that starts now and is priced when it stops. _Avoid_: Pay-as-you-go, regular session
 
-**Package session**: A **Session** that starts with a **Package**. Time played past the **Package** is priced by **Rate rules**. _Avoid_: Prepaid session, timed session
+**Package session**: A **Session** that starts with a **Package**. Time played past the **Package** is priced as its **Venue setting** says: by **Rate rules**, or at the **Package**'s own hourly rate. _Avoid_: Prepaid session, timed session
 
 **Segment**: The part of a **Session** played on one **Table**. Moving a **Session** to another **Table** ends one **Segment** and starts the next. _Avoid_: Leg, part, period
 
