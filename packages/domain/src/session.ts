@@ -191,8 +191,8 @@ export const lineView = (line: TableTimePart): TableTimeLineView => {
 /**
  * A Table's status on the Board, derived from its Segments and never stored:
  * Free, Playing while a Session's Segment runs on it, or Time's up once a
- * Package session's Package has run out. The Reserved flag sits beside it
- * (#62).
+ * Package session's Package has run out. The Reserved flag sits beside it, on
+ * a Free, Playing or Time's up Table.
  */
 export const TableStatus = Schema.Literals(["free", "playing", "times-up"]);
 

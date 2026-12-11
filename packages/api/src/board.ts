@@ -23,6 +23,7 @@ import * as HttpApiGroup from "effect/http-api/HttpApiGroup";
 
 import { RequireAuth } from "./auth.ts";
 import { PackageNotFound } from "./packages.ts";
+import { Reservation } from "./reservations.ts";
 import { TableNotFound } from "./tables.ts";
 import { ExplainInvalidRequest, NotAllowed, VenueNotFound } from "./venues.ts";
 
@@ -116,13 +117,17 @@ export const RunningSession = Schema.Struct({
 
 export type RunningSession = typeof RunningSession.Type;
 
-/** An active Table on the Board, with its Table status and running Session. */
+/**
+ * An active Table on the Board, with its Table status, its running Session,
+ * and its Reserved flag, which a Free or a Playing Table may carry.
+ */
 export const BoardTable = Schema.Struct({
   id: TableId,
   name: TableName,
   tableTypeId: TableTypeId,
   status: TableStatus,
   session: Schema.OptionFromNullOr(RunningSession),
+  reservation: Schema.OptionFromNullOr(Reservation),
 });
 
 export type BoardTable = typeof BoardTable.Type;

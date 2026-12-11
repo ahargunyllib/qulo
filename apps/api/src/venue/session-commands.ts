@@ -3,7 +3,6 @@ import { Board, StartedSession, StoppedSession } from "@qulo/api";
 import type {
   SessionKind,
   SessionSegment,
-  VenueEvent,
   VenueSettings,
   TableTypeId,
 } from "@qulo/domain";
@@ -46,6 +45,7 @@ import {
 } from "./commands.ts";
 import { loadPackages } from "./package-rows.ts";
 import { loadRatesOf } from "./rate-rows.ts";
+import { clearReservation, loadReservations } from "./reservation-commands.ts";
 import type { StoredSegment } from "./session-rows.ts";
 import {
   insertSession,
@@ -186,6 +186,7 @@ const pricedSegments = (
   });
 
 /**
+/**
  * A running Package session's Package as the Board shows it: when it runs
  * out and warns, by the Venue's settings now, and its phase at `now`. None
  * for an Open session.
@@ -214,12 +215,12 @@ const runningPackageOf = (
 };
 
 /**
- * The Board: every active Table in order with its Table status, and the
- * running Session's time and estimate, priced at the server's `now` by the
- * pricing engine with the Venue's settings as they are now. A Package
- * session's Table is Time's up once its Package runs out. With the active
- * Packages, for the start picker. Read in one transaction, so a Command
- * can't land halfway through.
+ * The Board: every active Table in order with its Table status, its
+ * Reserved flag, and the running Session's time and estimate, priced at the
+ * server's `now` by the pricing engine with the Venue's settings as they are
+ * now. A Package session's Table is Time's up once its Package runs out.
+ * With the active Packages, for the start picker. Read in one transaction,
+ * so a Command can't land halfway through.
  */
 export const readBoard = Effect.fn("VenueObject.readBoard")(function* (
   request: ReadBoard
@@ -242,6 +243,7 @@ export const readBoard = Effect.fn("VenueObject.readBoard")(function* (
       const versions = yield* loadVersionsOf(segments);
       const awaiting = yield* loadAwaitingPayment(awaitingPaymentShown + 1);
       const packages = yield* loadPackages();
+      const reservations = yield* loadReservations();
 
       const running = new Map(
         segments.flatMap((segment) =>
@@ -251,6 +253,7 @@ export const readBoard = Effect.fn("VenueObject.readBoard")(function* (
 
       const boardTable = (table: (typeof tables)[number]): BoardTable => {
         const segment = running.get(table.id);
+        const reservation = Option.fromNullishOr(reservations.get(table.id));
 
         const session =
           segment === undefined ? undefined : sessions.get(segment.sessionId);
@@ -262,6 +265,7 @@ export const readBoard = Effect.fn("VenueObject.readBoard")(function* (
             tableTypeId: table.tableTypeId,
             status: "free",
             session: Option.none(),
+            reservation,
           };
         }
 
@@ -299,6 +303,7 @@ export const readBoard = Effect.fn("VenueObject.readBoard")(function* (
             estimate: estimate.amount,
             package: packageNow,
           }),
+          reservation,
         };
       };
 
@@ -363,7 +368,8 @@ const sessionKindFor = Effect.fn("VenueObject.sessionKindFor")(function* (
  * Table type must have Rate rules, and a Package must be active and of that
  * Table type. Writes the Session, with the Package's terms copied for a
  * Package session, its first Segment with the Rate rules version in force
- * now, and `SessionStarted.v1`. The VenueObject handles Commands one at a
+ * now, and `SessionStarted.v1`. A Reserved Table's flag is cleared, with
+ * `TableReservationCleared.v1`. The VenueObject handles Commands one at a
  * time, so of two starts on one Table the second finds it playing.
  */
 export const startSession = Effect.fn("VenueObject.startSession")(function* (
@@ -444,7 +450,13 @@ export const startSession = Effect.fn("VenueObject.startSession")(function* (
             session: kind,
           },
         }),
-        ...(yield* clearReservation(table.id)),
+        // Starting clears the Table's Reserved flag, as its own Event.
+        ...(yield* clearReservation({
+          tableId: table.id,
+          sessionId: Option.some(sessionId),
+          command,
+          now,
+        })),
       ]);
 
       yield* Effect.annotateLogsScoped({
@@ -462,15 +474,6 @@ export const startSession = Effect.fn("VenueObject.startSession")(function* (
     })
   );
 }, Effect.scoped);
-
-/**
- * Starting a Session clears the Table's Reserved flag. Reserve a Table (#62)
- * adds the flag: it clears it here, in the start's transaction, and answers
- * its `TableReservationCleared.v1`. Until then no Table is reserved.
- */
-const clearReservation = (
-  _tableId: TableId
-): Effect.Effect<readonly VenueEvent[]> => Effect.succeed([]);
 
 /**
  * Stop Session. In one transaction: ends the running Segment at the server's

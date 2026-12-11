@@ -18,6 +18,8 @@ export * from "./pricing/index.ts";
 
 export * from "./rates.ts";
 
+export * from "./reservation.ts";
+
 export * from "./role.ts";
 
 export * from "./session.ts";

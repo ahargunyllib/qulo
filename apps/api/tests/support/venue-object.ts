@@ -41,6 +41,11 @@ import type {
 } from "../../src/venue/rate-commands.ts";
 import * as Rates from "../../src/venue/rate-commands.ts";
 import type {
+  ClearReservation,
+  ReserveTable,
+} from "../../src/venue/reservation-commands.ts";
+import * as Reservations from "../../src/venue/reservation-commands.ts";
+import type {
   DeleteRole,
   ListRoles,
   SaveRole,
@@ -243,6 +248,17 @@ export const makeVenueObject = (d1: ReturnType<typeof makeDatabase>) => {
     stopSession: async (command: StopSession) =>
       await runtime.runPromise(
         Sessions.StoppedSessionOutcome.to(Sessions.stopSession(command))
+      ),
+    /** Each Reserved flag call answers its encoded outcome, as the real object does. */
+    reserveTable: async (command: ReserveTable) =>
+      await runtime.runPromise(
+        Reservations.ReservedTableOutcome.to(Reservations.reserveTable(command))
+      ),
+    clearReservation: async (command: ClearReservation) =>
+      await runtime.runPromise(
+        Reservations.ClearedReservationOutcome.to(
+          Reservations.clearTableReservation(command)
+        )
       ),
     /** Each Table call answers its encoded outcome, as the real object does. */
     listTables: async (request: ListTables) =>

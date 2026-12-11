@@ -70,6 +70,13 @@ import {
 } from "./venue/rate-commands.ts";
 import * as Rates from "./venue/rate-http.ts";
 import {
+  ClearedReservationOutcome,
+  ClearReservation,
+  ReservedTableOutcome,
+  ReserveTable,
+} from "./venue/reservation-commands.ts";
+import * as Reservations from "./venue/reservation-http.ts";
+import {
   DeletedRoleOutcome,
   DeleteRole,
   ListRoles,
@@ -231,32 +238,60 @@ export default Cloudflare.Worker(
                   .pipe(Effect.orDie, Effect.flatMap(SavedRatesOutcome.from)),
             })
           ),
-          Layer.provide(Sessions.layer),
-          Layer.provide(
-            Layer.succeed(Sessions.SessionCommands)({
-              readBoard: (request) =>
-                venues
-                  .getByName(request.venueId)
-                  .readBoard(Schema.encodeSync(ReadBoard)(request))
-                  .pipe(Effect.orDie, Effect.flatMap(BoardOutcome.from)),
-              startSession: (command) =>
-                venues
-                  .getByName(command.venueId)
-                  .startSession(Schema.encodeSync(StartSession)(command))
-                  .pipe(
-                    Effect.orDie,
-                    Effect.flatMap(StartedSessionOutcome.from)
-                  ),
-              stopSession: (command) =>
-                venues
-                  .getByName(command.venueId)
-                  .stopSession(Schema.encodeSync(StopSession)(command))
-                  .pipe(
-                    Effect.orDie,
-                    Effect.flatMap(StoppedSessionOutcome.from)
-                  ),
-            })
-          ),
+          // The Board and its Reserved flags.
+          Layer.provide([
+            Sessions.layer.pipe(
+              Layer.provide(
+                Layer.succeed(Sessions.SessionCommands)({
+                  readBoard: (request) =>
+                    venues
+                      .getByName(request.venueId)
+                      .readBoard(Schema.encodeSync(ReadBoard)(request))
+                      .pipe(Effect.orDie, Effect.flatMap(BoardOutcome.from)),
+                  startSession: (command) =>
+                    venues
+                      .getByName(command.venueId)
+                      .startSession(Schema.encodeSync(StartSession)(command))
+                      .pipe(
+                        Effect.orDie,
+                        Effect.flatMap(StartedSessionOutcome.from)
+                      ),
+                  stopSession: (command) =>
+                    venues
+                      .getByName(command.venueId)
+                      .stopSession(Schema.encodeSync(StopSession)(command))
+                      .pipe(
+                        Effect.orDie,
+                        Effect.flatMap(StoppedSessionOutcome.from)
+                      ),
+                })
+              )
+            ),
+            Reservations.layer.pipe(
+              Layer.provide(
+                Layer.succeed(Reservations.ReservationCommands)({
+                  reserveTable: (command) =>
+                    venues
+                      .getByName(command.venueId)
+                      .reserveTable(Schema.encodeSync(ReserveTable)(command))
+                      .pipe(
+                        Effect.orDie,
+                        Effect.flatMap(ReservedTableOutcome.from)
+                      ),
+                  clearReservation: (command) =>
+                    venues
+                      .getByName(command.venueId)
+                      .clearReservation(
+                        Schema.encodeSync(ClearReservation)(command)
+                      )
+                      .pipe(
+                        Effect.orDie,
+                        Effect.flatMap(ClearedReservationOutcome.from)
+                      ),
+                })
+              )
+            ),
+          ]),
           Layer.provide(Tables.layer),
           Layer.provide(
             Layer.succeed(Tables.TableCommands)({

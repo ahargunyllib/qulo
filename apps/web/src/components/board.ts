@@ -2,6 +2,7 @@ import type {
   Board,
   BoardTable,
   BoardTableType,
+  Reservation,
   RunningPackage,
   RunningSession,
 } from "@qulo/api";
@@ -10,6 +11,8 @@ import type { Package, PackagePhase, TableTimeLineView } from "@qulo/domain";
 import {
   PackageId,
   packagePhaseAt,
+  ReservationNote,
+  reservationNoteMaxLength,
   SessionId,
   TableId,
   VenueId,
@@ -20,6 +23,7 @@ import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlSubscription } from "effect/ui/html";
 
 import { GetBoard, StartSession, StopSession } from "../api/board.ts";
+import { ClearReservation, ReserveTable } from "../api/reservations.ts";
 import { rupiahText } from "./rate-windows.ts";
 
 /** A refusal in plain words, next to the Table or Session it is about. */
@@ -39,16 +43,21 @@ export const BoardMessage = UiSchema.TaggedEnum({
   /** Opens the choice between an Open session and the Table type's Packages. */
   PressedChoose: { tableId: Schema.String },
   PressedCancelChoose: {},
-  /** Starts an Open session, or a Package session with `packageId`. */
+  /**
+   * Starts an Open session, or a Package session with `packageId`, and says
+   * whether the Table was Reserved, since starting clears the flag.
+   */
   PressedStart: {
     tableId: Schema.String,
     tableName: Schema.String,
     packageId: Schema.NullOr(Schema.String),
     packageName: Schema.NullOr(Schema.String),
+    reserved: Schema.Boolean,
   },
   Started: {
     tableName: Schema.String,
     packageName: Schema.NullOr(Schema.String),
+    reserved: Schema.Boolean,
   },
   NotStarted: { tableId: Schema.String, text: Schema.String },
   PressedStop: { sessionId: Schema.String },
@@ -57,6 +66,18 @@ export const BoardMessage = UiSchema.TaggedEnum({
   Stopped: { stopped: StoppedSession },
   NotStopped: { sessionId: Schema.String, text: Schema.String },
   PressedDismiss: {},
+  /** Opens the note form on a Table, with its note so far. */
+  PressedReserve: { tableId: Schema.String, note: Schema.String },
+  ChangedNote: { value: Schema.String },
+  PressedCancelReserve: {},
+  SubmittedReserve: { tableId: Schema.String, tableName: Schema.String },
+  Reserved: { tableName: Schema.String },
+  PressedClearReservation: {
+    tableId: Schema.String,
+    tableName: Schema.String,
+  },
+  ClearedReservation: { tableName: Schema.String },
+  ReservationRefused: { tableId: Schema.String, text: Schema.String },
 });
 
 const Message = BoardMessage;
@@ -176,6 +197,62 @@ const stopProblem = (failure: { readonly _tag: string }) => {
   }
 };
 
+/** The plain words for a refused reserve or clear, by the error's tag. */
+const reservationProblem = (
+  failure: { readonly _tag: string },
+  tableName: string
+) => {
+  switch (failure._tag) {
+    case "TableNotFound": {
+      return `Table ${tableName} was archived. The Board now leaves it out.`;
+    }
+
+    case "NotAllowed": {
+      return "Your Role can’t reserve Tables. Ask your Venue’s Owner.";
+    }
+
+    default: {
+      return failedText;
+    }
+  }
+};
+
+/** The note a person typed, trimmed: none when it is blank. */
+const noteOf = (draft: string) => {
+  const note = draft.trim();
+
+  return note === "" ? Option.none() : Option.some(ReservationNote.make(note));
+};
+
+/** The id of a Table's note field. */
+const noteFormId = (table: BoardTable) => `reserve-note-${table.id}`;
+
+/** The note form's button: what it does, or that it is saving. */
+const reserveButtonText = (saving: boolean, reserved: boolean) => {
+  if (saving) {
+    return "Saving…";
+  }
+
+  return reserved ? "Save note" : "Reserve";
+};
+
+/**
+ * The notice after a start: the Table, its Package for a Package session, and
+ * that starting cleared the Table's reservation when it was Reserved.
+ */
+const startedNotice = (
+  tableName: string,
+  packageName: string | null,
+  reserved: boolean
+) => {
+  const started =
+    packageName === null
+      ? `Started Table ${tableName}`
+      : `Started Table ${tableName} with ${packageName}`;
+
+  return reserved ? `${started} and cleared its reservation.` : `${started}.`;
+};
+
 /** Whether any Table on the Board is playing, so the clock needs to tick. */
 const anyPlaying = (board: AsyncResult.AsyncResult<Board, unknown>) =>
   Option.exists(AsyncResult.value(board), (read) =>
@@ -207,9 +284,12 @@ const statusOfPhase = {
  * The Board: every active Table in the Venue's order, grouped by Table type,
  * with its Table status. A Playing Table counts its running time, from the
  * server's clock, and shows its table time so far, which the server prices
- * with the pricing engine. A Member who may starts a Session on a Free Table
- * and stops a running one, and sees its table time priced. Stopped Sessions
- * wait in "Awaiting payment" until checkout comes.
+ * with the pricing engine. A Package session counts down its Package, then
+ * shows Time's up. A Member who may starts an Open or a Package session on a
+ * Free Table and stops a running one, and sees its table time priced.
+ * Stopped Sessions wait in "Awaiting payment" until checkout comes. A Member
+ * who may marks any Table as Reserved, with a short note, and clears it.
+ * Starting a Session on a Reserved Table clears it.
  *
  * It reads the Board again after this tablet's own starts and stops, when
  * the tablet comes back to it, and every minute (`GetBoard`). Every tablet
@@ -221,6 +301,7 @@ export const BoardViewNoDeps = Html.component({
     venueId: Schema.String,
     canStart: Schema.Boolean,
     canStop: Schema.Boolean,
+    canReserve: Schema.Boolean,
     canManageRates: Schema.Boolean,
     canManageTables: Schema.Boolean,
   }),
@@ -234,6 +315,11 @@ export const BoardViewNoDeps = Html.component({
     stopped: Schema.NullOr(StoppedSession),
     problem: Schema.NullOr(Problem),
     notice: Schema.NullOr(Schema.String),
+    /** The Table whose note form is open. */
+    reservingFor: Schema.NullOr(Schema.String),
+    noteDraft: Schema.String,
+    /** The Table being reserved or cleared, until the server answers. */
+    savingReservation: Schema.NullOr(Schema.String),
   }),
   message: BoardMessage,
   queries: {
@@ -261,6 +347,9 @@ export const BoardViewNoDeps = Html.component({
     stopped: null,
     problem: null,
     notice: null,
+    reservingFor: null,
+    noteDraft: "",
+    savingReservation: null,
   }),
   update: {
     BoardArrived: ($, { serverNow }) =>
@@ -273,12 +362,16 @@ export const BoardViewNoDeps = Html.component({
     PressedChoose: ($, { tableId }) =>
       $.evolve({
         choosing: tableId,
+        reservingFor: null,
         problem: null,
         notice: null,
         confirmingStop: null,
       }),
     PressedCancelChoose: ($) => $.evolve({ choosing: null }),
-    PressedStart: ($, { tableId, tableName, packageId, packageName }) =>
+    PressedStart: (
+      $,
+      { tableId, tableName, packageId, packageName, reserved }
+    ) =>
       $.model.starting === null
         ? $.evolve({
             choosing: null,
@@ -297,7 +390,8 @@ export const BoardViewNoDeps = Html.component({
               },
             }).pipe(
               Command.match({
-                onSuccess: () => Message.Started({ tableName, packageName }),
+                onSuccess: () =>
+                  Message.Started({ tableName, packageName, reserved }),
                 onFailure: (failure) =>
                   Message.NotStarted({
                     tableId,
@@ -307,13 +401,10 @@ export const BoardViewNoDeps = Html.component({
             )
           )
         : $.model,
-    Started: ($, { tableName, packageName }) =>
+    Started: ($, { tableName, packageName, reserved }) =>
       $.evolve({
         starting: null,
-        notice:
-          packageName === null
-            ? `Started Table ${tableName}.`
-            : `Started Table ${tableName} with ${packageName}.`,
+        notice: startedNotice(tableName, packageName, reserved),
       }),
     NotStarted: ($, { tableId, text }) =>
       $.evolve({ starting: null, problem: { about: tableId, text } }).run(
@@ -356,6 +447,79 @@ export const BoardViewNoDeps = Html.component({
         problem: { about: sessionId, text },
       }).run(RefreshBoard.make({ venueId: $.props.venueId })),
     PressedDismiss: ($) => $.evolve({ stopped: null }),
+    PressedReserve: ($, { tableId, note }) =>
+      $.evolve({
+        reservingFor: tableId,
+        choosing: null,
+        noteDraft: note,
+        problem: null,
+        notice: null,
+        confirmingStop: null,
+      }),
+    ChangedNote: ($, { value }) => $.evolve({ noteDraft: value }),
+    PressedCancelReserve: ($) => $.evolve({ reservingFor: null }),
+    SubmittedReserve: ($, { tableId, tableName }) =>
+      $.model.savingReservation === null
+        ? $.evolve({ savingReservation: tableId, problem: null }).run(
+            ReserveTable.make({
+              params: {
+                venueId: VenueId.make($.props.venueId),
+                tableId: TableId.make(tableId),
+              },
+              payload: { note: noteOf($.model.noteDraft) },
+            }).pipe(
+              Command.match({
+                onSuccess: () => Message.Reserved({ tableName }),
+                onFailure: (failure) =>
+                  Message.ReservationRefused({
+                    tableId,
+                    text: reservationProblem(failure, tableName),
+                  }),
+              })
+            )
+          )
+        : $.model,
+    Reserved: ($, { tableName }) =>
+      $.evolve({
+        savingReservation: null,
+        reservingFor: null,
+        notice: `Reserved Table ${tableName}.`,
+      }),
+    PressedClearReservation: ($, { tableId, tableName }) =>
+      $.model.savingReservation === null
+        ? $.evolve({
+            savingReservation: tableId,
+            reservingFor: null,
+            problem: null,
+            notice: null,
+          }).run(
+            ClearReservation.make({
+              params: {
+                venueId: VenueId.make($.props.venueId),
+                tableId: TableId.make(tableId),
+              },
+            }).pipe(
+              Command.match({
+                onSuccess: () => Message.ClearedReservation({ tableName }),
+                onFailure: (failure) =>
+                  Message.ReservationRefused({
+                    tableId,
+                    text: reservationProblem(failure, tableName),
+                  }),
+              })
+            )
+          )
+        : $.model,
+    ClearedReservation: ($, { tableName }) =>
+      $.evolve({
+        savingReservation: null,
+        notice: `Cleared the reservation on Table ${tableName}.`,
+      }),
+    ReservationRefused: ($, { tableId, text }) =>
+      $.evolve({
+        savingReservation: null,
+        problem: { about: tableId, text },
+      }).run(RefreshBoard.make({ venueId: $.props.venueId })),
   },
   subscriptions: ($) => [
     // The clock ticks only while a Table is playing.
@@ -463,6 +627,147 @@ export const BoardViewNoDeps = Html.component({
         ? DateTime.toEpochMillis(read.now)
         : model.now + model.offset;
 
+    /** The note form: a new Reserved flag, or a new note for one. */
+    const reserveForm = (table: BoardTable) => {
+      const saving = model.savingReservation === table.id;
+      const reserved = Option.isSome(table.reservation);
+
+      return h.form
+        .class("board-reserve-form")
+        .attrs({
+          novalidate: "",
+          "aria-label": `Reserve Table ${table.name}`,
+        })
+        .on(
+          "submit",
+          Message.SubmittedReserve({
+            tableId: table.id,
+            tableName: table.name,
+          }),
+          { preventDefault: true }
+        )
+        .children(
+          h.label
+            .class("field-label")
+            .attr("for", noteFormId(table))
+            .children("Note (optional)"),
+          h.input
+            .class("input")
+            .attrs({
+              id: noteFormId(table),
+              type: "text",
+              autocomplete: "off",
+              enterkeyhint: "done",
+              maxlength: String(reservationNoteMaxLength),
+              placeholder: "Budi, 20:00",
+            })
+            .value(model.noteDraft)
+            .on("input", ({ value }) => Message.ChangedNote({ value })),
+          h.div.class("board-reserve-actions").children(
+            h.button
+              .class("button button-primary")
+              .attrs({ type: "submit", disabled: saving ? "" : undefined })
+              .children(reserveButtonText(saving, reserved)),
+            h.button
+              .class("button button-quiet")
+              .attr("type", "button")
+              .on("click", Message.PressedCancelReserve())
+              .children("Cancel")
+          )
+        );
+    };
+
+    /** The Reserved flag and its note, on a Free or a running Table. */
+    const reservationView = (table: BoardTable, reservation: Reservation) =>
+      h.p.class("board-reservation").children(
+        table.status === "free"
+          ? Option.getOrElse(reservation.note, () => "Reserved, no note")
+          : Option.match(reservation.note, {
+              onNone: () => "Reserved for after this Session",
+              onSome: (note) => `Next: ${note}`,
+            })
+      );
+
+    /** The Reserved flag on a card, when the Table is Reserved. */
+    type ReservationLine = ReturnType<typeof reservationView> | null;
+
+    /** Reserve, or edit the note and clear, for a Member who may. */
+    const reservationActions = (table: BoardTable) => {
+      if (!h.props.canReserve || model.reservingFor === table.id) {
+        return null;
+      }
+
+      const saving = model.savingReservation === table.id;
+
+      return Option.match(table.reservation, {
+        onNone: () =>
+          h.button
+            .class("button button-quiet board-action")
+            .attrs({
+              type: "button",
+              disabled: model.savingReservation === null ? undefined : "",
+            })
+            .on(
+              "click",
+              Message.PressedReserve({ tableId: table.id, note: "" })
+            )
+            .children("Reserve"),
+        onSome: (reservation) =>
+          h.div
+            .class("board-reserve-actions")
+            .attr("role", "group")
+            .attr("aria-label", `Reservation on Table ${table.name}`)
+            .children(
+              h.button
+                .class("button button-quiet")
+                .attrs({
+                  type: "button",
+                  disabled: model.savingReservation === null ? undefined : "",
+                })
+                .on(
+                  "click",
+                  Message.PressedReserve({
+                    tableId: table.id,
+                    note: Option.getOrElse(reservation.note, () => ""),
+                  })
+                )
+                .children("Edit note"),
+              h.button
+                .class("button button-quiet")
+                .attrs({
+                  type: "button",
+                  disabled: model.savingReservation === null ? undefined : "",
+                })
+                .on(
+                  "click",
+                  Message.PressedClearReservation({
+                    tableId: table.id,
+                    tableName: table.name,
+                  })
+                )
+                .children(saving ? "Clearing…" : "Clear")
+            ),
+      });
+    };
+
+    /**
+     * The Table's name, its Table status, and Reserved when it is. A running
+     * Table's status changes as its Package runs out, so it is announced.
+     */
+    const cardHead = (table: BoardTable, status: string, live: boolean) =>
+      h.div.class("board-table-head").children(
+        h.span.class("board-table-name").children(table.name),
+        h.span.class("board-badges").children(
+          Option.isSome(table.reservation)
+            ? h.span.class("board-reserved").children("Reserved")
+            : null,
+          h.span
+            .class("board-status")
+            .attr("role", live ? "status" : undefined)
+            .children(status)
+        )
+      );
+
     /**
      * Start on a Free Table. With no Packages for its Table type, Start
      * starts an Open session at once. With Packages, it first offers Open or
@@ -485,6 +790,7 @@ export const BoardViewNoDeps = Html.component({
           tableName: table.name,
           packageId: chosen === null ? null : chosen.id,
           packageName: chosen === null ? null : chosen.name,
+          reserved: Option.isSome(table.reservation),
         });
 
       if (packages.length > 0 && model.choosing === table.id) {
@@ -534,7 +840,8 @@ export const BoardViewNoDeps = Html.component({
     const openBody = (
       session: RunningSession,
       now: number,
-      time: ReturnType<typeof timeIn>
+      time: ReturnType<typeof timeIn>,
+      reservation: ReservationLine
     ) => {
       const running = clockText(
         now - DateTime.toEpochMillis(session.startedAt)
@@ -553,7 +860,8 @@ export const BoardViewNoDeps = Html.component({
               `Since ${time(session.startedAt)} · about ${rupiahText(
                 session.estimate
               )} so far`
-            )
+            ),
+          reservation
         );
     };
 
@@ -565,7 +873,8 @@ export const BoardViewNoDeps = Html.component({
       session: RunningSession,
       running: RunningPackage,
       now: number,
-      time: ReturnType<typeof timeIn>
+      time: ReturnType<typeof timeIn>,
+      reservation: ReservationLine
     ) => {
       const runsOut = DateTime.toEpochMillis(running.runsOutAt);
       const sofar = `about ${rupiahText(session.estimate)} so far`;
@@ -588,7 +897,8 @@ export const BoardViewNoDeps = Html.component({
                   .class("board-package-name")
                   .children(running.packageName),
                 ` ended ${time(running.runsOutAt)} · ${sofar}`
-              )
+              ),
+            reservation
           );
       }
 
@@ -609,7 +919,8 @@ export const BoardViewNoDeps = Html.component({
             ),
           h.p
             .class("muted")
-            .children(`Since ${time(session.startedAt)} · ${sofar}`)
+            .children(`Since ${time(session.startedAt)} · ${sofar}`),
+          reservation
         );
     };
 
@@ -619,21 +930,31 @@ export const BoardViewNoDeps = Html.component({
       tableType: BoardTableType
     ) => {
       const time = timeIn(read.timeZone);
+      const editingNote = model.reservingFor === table.id;
+
+      const reservation = Option.match(table.reservation, {
+        onNone: () => null,
+        onSome: (flag) => reservationView(table, flag),
+      });
 
       return Option.match(table.session, {
         onNone: () =>
           h.li
             .class("board-table")
-            .attr("data-status", "free")
+            .attrs({
+              "data-status": "free",
+              "data-reserved": Option.isSome(table.reservation)
+                ? "true"
+                : undefined,
+            })
             .children(
-              h.div
-                .class("board-table-head")
-                .children(
-                  h.span.class("board-table-name").children(table.name),
-                  h.span.class("board-status").children("Free")
-                ),
-              h.div.class("board-table-body"),
-              startView(table, tableType, packagesOf(read, tableType)),
+              cardHead(table, "Free", false),
+              h.div.class("board-table-body").children(reservation),
+              editingNote ? reserveForm(table) : null,
+              editingNote
+                ? null
+                : startView(table, tableType, packagesOf(read, tableType)),
+              model.choosing === table.id ? null : reservationActions(table),
               problemFor(table.id)
             ),
         onSome: (session) => {
@@ -651,22 +972,21 @@ export const BoardViewNoDeps = Html.component({
 
           return h.li
             .class("board-table")
-            .attr("data-status", marked.status)
+            .attrs({
+              "data-status": marked.status,
+              "data-reserved": Option.isSome(table.reservation)
+                ? "true"
+                : undefined,
+            })
             .children(
-              h.div
-                .class("board-table-head")
-                .children(
-                  h.span.class("board-table-name").children(table.name),
-                  h.span
-                    .class("board-status")
-                    .attr("role", "status")
-                    .children(marked.label)
-                ),
+              cardHead(table, marked.label, true),
               Option.match(session.package, {
-                onNone: () => openBody(session, now, time),
-                onSome: (running) => packageBody(session, running, now, time),
+                onNone: () => openBody(session, now, time, reservation),
+                onSome: (running) =>
+                  packageBody(session, running, now, time, reservation),
               }),
-              h.props.canStop && !confirming
+              editingNote ? reserveForm(table) : null,
+              h.props.canStop && !confirming && !editingNote
                 ? h.button
                     .class("button button-quiet board-action")
                     .attr("type", "button")
@@ -702,6 +1022,7 @@ export const BoardViewNoDeps = Html.component({
                         .children("Keep playing")
                     )
                 : null,
+              confirming ? null : reservationActions(table),
               // A refused start stays on its Table after the Board shows it
               // playing.
               problemFor(table.id),
@@ -843,5 +1164,7 @@ export const BoardViewNoDeps = Html.component({
 export const BoardView = BoardViewNoDeps.pipe(
   Component.provide(GetBoard.layer),
   Component.provide(StartSession.layer),
-  Component.provide(StopSession.layer)
+  Component.provide(StopSession.layer),
+  Component.provide(ReserveTable.layer),
+  Component.provide(ClearReservation.layer)
 );
