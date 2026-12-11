@@ -55,6 +55,11 @@ interface Actions {
   };
   readonly InviteMember: { readonly role: TargetRole };
   readonly RevokeInvite: object;
+  /**
+   * A signed-in User accepts a pending Invite. `emailMatches`: the Invite is
+   * for the User's own email.
+   */
+  readonly AcceptInvite: { readonly emailMatches: boolean };
   readonly ChangeMemberRole: {
     readonly member: TargetMember;
     readonly role: TargetRole;
@@ -106,6 +111,8 @@ export type Action = { readonly [Tag in ActionTag]: ActionOf<Tag> }[ActionTag];
  * - `demo-venue`: a Demo venue can't send Invites or any email.
  * - `already-owner`: the Member is already the Owner.
  * - `owns-a-venue`: the User already owns a Venue, and an account has one.
+ * - `wrong-email`: the Invite is for another email than the User's.
+ * - `already-member`: the User is already a Member of the Venue.
  */
 export type Denial =
   | { readonly reason: "missing-permission"; readonly permission: Permission }
@@ -121,7 +128,9 @@ export type Denial =
         | "bill-not-paid"
         | "demo-venue"
         | "already-owner"
-        | "owns-a-venue";
+        | "owns-a-venue"
+        | "wrong-email"
+        | "already-member";
     };
 
 export type Decision =
@@ -190,6 +199,11 @@ const rules: Rules = {
     grantsOnlyHeld(actor, action.role),
   ],
   RevokeInvite: (actor) => [needs(actor, "invite-members")],
+  // Only the invited email joins, and only once.
+  AcceptInvite: (actor, action) => [
+    when(!action.emailMatches, { reason: "wrong-email" }),
+    when(actor.role !== "user", { reason: "already-member" }),
+  ],
   ChangeMemberRole: (actor, action) => [
     needs(actor, "manage-members"),
     when(action.member.isSelf, { reason: "not-own-role" }),

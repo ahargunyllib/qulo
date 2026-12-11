@@ -14,6 +14,13 @@ import type { GoogleClient } from "../../src/auth/google-sign-in.ts";
 import * as Mailer from "../../src/mail/mailer.ts";
 import { fromSettingsOutcome } from "../../src/venue/commands.ts";
 import * as Venues from "../../src/venue/http.ts";
+import {
+  InvitedOutcome,
+  JoinedOutcome,
+  PendingInvitesOutcome,
+  PreviewOutcome,
+  RevokedOutcome,
+} from "../../src/venue/invite-commands.ts";
 import { makeDatabase } from "./sqlite-d1.ts";
 import type { VenueObjectStandIn } from "./venue-object.ts";
 import { makeVenueObject } from "./venue-object.ts";
@@ -66,7 +73,7 @@ export const makeApp = (options: AppOptions = {}) => {
 
   const app = HttpApiBuilder.layer(Api).pipe(
     Layer.provide(SystemStub),
-    Layer.provide(Venues.layer),
+    Layer.provide(Venues.layer({ appUrl })),
     Layer.provide(
       Layer.succeed(Venues.VenueCommands)({
         createVenue: (command) =>
@@ -82,6 +89,27 @@ export const makeApp = (options: AppOptions = {}) => {
             async () =>
               await venueObject(command.venueId).changeSettings(command)
           ).pipe(Effect.flatMap(fromSettingsOutcome)),
+        inviteMember: (command) =>
+          Effect.promise(
+            async () => await venueObject(command.venueId).inviteMember(command)
+          ).pipe(Effect.flatMap(InvitedOutcome.from)),
+        listInvites: (request) =>
+          Effect.promise(
+            async () => await venueObject(request.venueId).listInvites(request)
+          ).pipe(Effect.flatMap(PendingInvitesOutcome.from)),
+        revokeInvite: (command) =>
+          Effect.promise(
+            async () => await venueObject(command.venueId).revokeInvite(command)
+          ).pipe(Effect.flatMap(RevokedOutcome.from)),
+        previewInvite: (request) =>
+          Effect.promise(
+            async () =>
+              await venueObject(request.venueId).previewInvite(request)
+          ).pipe(Effect.flatMap(PreviewOutcome.from)),
+        acceptInvite: (command) =>
+          Effect.promise(
+            async () => await venueObject(command.venueId).acceptInvite(command)
+          ).pipe(Effect.flatMap(JoinedOutcome.from)),
       })
     ),
     Layer.provide(
@@ -118,7 +146,7 @@ export const makeApp = (options: AppOptions = {}) => {
       readonly cookie?: string;
       readonly ip?: string;
       /** POST when there is a body, else GET. */
-      readonly method?: "GET" | "POST" | "PUT";
+      readonly method?: "GET" | "POST" | "PUT" | "DELETE";
     } = {}
   ) => {
     const headers = new Headers({ "content-type": "application/json" });

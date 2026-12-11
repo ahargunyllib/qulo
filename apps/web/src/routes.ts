@@ -7,12 +7,26 @@ export const AppRoute = Route.union({
   Home: Route.make("/", {
     search: { signInError: Schema.optional(Schema.String) },
   }),
-  /** Where a Magic link email points. The token is used only when the person presses Continue. */
+  /**
+   * Where a Magic link email points. The token is used only when the person
+   * presses Continue. `returnTo` is the page to open after, such as an Invite.
+   */
   MagicLink: Route.make("/sign-in/link", {
+    search: {
+      token: Schema.optional(Schema.String),
+      returnTo: Schema.optional(Schema.String),
+    },
+  }),
+  /** Where an Invite link points. The person joins only when they press Join. */
+  Invite: Route.make("/invite", {
     search: { token: Schema.optional(Schema.String) },
   }),
   /** A Venue's settings, for a Member who can change them. */
   VenueSettings: Route.make("/venues/:venueId/settings", {
+    params: { venueId: Schema.String },
+  }),
+  /** The pending Invites of a Venue, for a Member who can invite. */
+  VenueInvites: Route.make("/venues/:venueId/invites", {
     params: { venueId: Schema.String },
   }),
   /** One Venue the signed-in User is a Member of. */

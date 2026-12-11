@@ -28,6 +28,18 @@ import {
   ReadSettings,
 } from "./venue/commands.ts";
 import * as Venues from "./venue/http.ts";
+import {
+  AcceptInvite,
+  InvitedOutcome,
+  InviteMember,
+  JoinedOutcome,
+  ListInvites,
+  PendingInvitesOutcome,
+  PreviewInvite,
+  PreviewOutcome,
+  RevokedOutcome,
+  RevokeInvite,
+} from "./venue/invite-commands.ts";
 import { VenueObject } from "./venue/venue-object.ts";
 
 /** Every Venue's Events, sent in batches by each VenueObject's alarm (ADR 0003). */
@@ -104,7 +116,9 @@ export default Cloudflare.Worker(
               venues.getByName(healthVenue).ping()
             )
           ),
-          Layer.provide(Venues.layer),
+          Layer.provide(
+            Venues.layer({ appUrl: authOptions.magicLinks.appUrl })
+          ),
           Layer.provide(
             Layer.succeed(Venues.VenueCommands)({
               createVenue: (command) =>
@@ -126,6 +140,34 @@ export default Cloudflare.Worker(
                   .getByName(command.venueId)
                   .changeSettings(Schema.encodeSync(ChangeSettings)(command))
                   .pipe(Effect.orDie, Effect.flatMap(fromSettingsOutcome)),
+              inviteMember: (command) =>
+                venues
+                  .getByName(command.venueId)
+                  .inviteMember(Schema.encodeSync(InviteMember)(command))
+                  .pipe(Effect.orDie, Effect.flatMap(InvitedOutcome.from)),
+              listInvites: (request) =>
+                venues
+                  .getByName(request.venueId)
+                  .listInvites(Schema.encodeSync(ListInvites)(request))
+                  .pipe(
+                    Effect.orDie,
+                    Effect.flatMap(PendingInvitesOutcome.from)
+                  ),
+              revokeInvite: (command) =>
+                venues
+                  .getByName(command.venueId)
+                  .revokeInvite(Schema.encodeSync(RevokeInvite)(command))
+                  .pipe(Effect.orDie, Effect.flatMap(RevokedOutcome.from)),
+              previewInvite: (request) =>
+                venues
+                  .getByName(request.venueId)
+                  .previewInvite(Schema.encodeSync(PreviewInvite)(request))
+                  .pipe(Effect.orDie, Effect.flatMap(PreviewOutcome.from)),
+              acceptInvite: (command) =>
+                venues
+                  .getByName(command.venueId)
+                  .acceptInvite(Schema.encodeSync(AcceptInvite)(command))
+                  .pipe(Effect.orDie, Effect.flatMap(JoinedOutcome.from)),
             })
           ),
           Layer.provide(Auth.layer(authOptions)),

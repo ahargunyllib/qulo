@@ -92,7 +92,12 @@ export class AuthApiGroup extends HttpApiGroup.make("auth")
       payload: Schema.Struct({
         email: EmailInput,
         /** From the Turnstile widget. Needed when the sign-in options give a site key. */
-        turnstileToken: Schema.String.pipe(Schema.optionalKey),
+        turnstileToken: Schema.String.pipe(Schema.optional),
+        /**
+         * A path in the app to open after sign-in, such as an Invite link.
+         * Anything but a path on Qulo's own origin opens the home page.
+         */
+        returnTo: Schema.String.pipe(Schema.optional),
       }),
       success: HttpApiSchema.NoContent,
       error: [EmailSignInUnavailable, TooManySignInRequests, HumanCheckFailed],

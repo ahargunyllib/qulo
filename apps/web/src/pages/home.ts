@@ -1,3 +1,4 @@
+import { ownerRoleId } from "@qulo/domain";
 import { Option, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, Router, UiSchema } from "effect/ui";
@@ -18,7 +19,8 @@ const Message = HomeMessage;
 
 /**
  * Where a signed-in User lands. A User with no Venue is asked to create one.
- * A User with Venues goes to the first one they joined.
+ * A Member of one Venue goes straight to it. A Member of several, such as an
+ * Owner who joined another Venue through an Invite, picks one.
  */
 export const HomePageNoDeps = Html.component({
   name: "HomePage",
@@ -28,11 +30,16 @@ export const HomePageNoDeps = Html.component({
     venues: {
       query: ListVenues,
       args: () => ({}),
+      // Only one Venue: open it. More than one: the page lists them.
       onChange: (result) =>
         Option.getOrUndefined(
           Option.flatMap(AsyncResult.value(result), (memberships) =>
-            Option.map(Option.fromNullishOr(memberships[0]), (membership) =>
-              Message.FoundVenue({ venueId: membership.venue.id })
+            Option.map(
+              Option.fromNullishOr(
+                memberships.length === 1 ? memberships[0] : undefined
+              ),
+              (membership) =>
+                Message.FoundVenue({ venueId: membership.venue.id })
             )
           )
         ),
@@ -59,10 +66,40 @@ export const HomePageNoDeps = Html.component({
           .children(
             "Qulo couldn’t load your Venues. Check your internet connection and reload the page."
           ),
-      onSuccess: ({ value }) =>
-        value.length === 0
-          ? CreateVenuePage(h, {})
-          : h.p.class("loading").children("Opening your Venue…"),
+      onSuccess: ({ value }) => {
+        if (value.length === 0) {
+          return CreateVenuePage(h, {});
+        }
+
+        if (value.length === 1) {
+          return h.p.class("loading").children("Opening your Venue…");
+        }
+
+        return h.section.class("stack").children(
+          h.h1.children("Your Venues"),
+          h.ul.class("venue-list").children(
+            ...value.map((membership) =>
+              h.li.children(
+                h.a
+                  .class("card venue-link")
+                  .attr("href", `/venues/${membership.venue.id}`)
+                  .children(
+                    h.span
+                      .class("venue-link-name")
+                      .children(membership.venue.name),
+                    h.span
+                      .class("muted")
+                      .children(
+                        membership.role.id === ownerRoleId
+                          ? "Owner"
+                          : membership.role.name
+                      )
+                  )
+              )
+            )
+          )
+        );
+      },
     }),
 });
 

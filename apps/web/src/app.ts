@@ -48,7 +48,12 @@ export const AppNoDeps = Html.component({
   ],
   view: (h, { route }) =>
     route._tag === "MagicLink"
-      ? MagicLinkPage(h, { props: { token: route.search.token } })
+      ? MagicLinkPage(h, {
+          props: {
+            token: route.search.token,
+            returnTo: route.search.returnTo,
+          },
+        })
       : AsyncResult.match(h.queries.me, {
           onInitial: () => h.p.class("loading").children("Loading…"),
           onFailure: (failure) =>
@@ -58,6 +63,11 @@ export const AppNoDeps = Html.component({
                     signInError:
                       route._tag === "Home"
                         ? route.search.signInError
+                        : undefined,
+                    // An Invite link opens again after sign-in.
+                    returnTo:
+                      route._tag === "Invite"
+                        ? AppRoute.print(route)
                         : undefined,
                   },
                 })

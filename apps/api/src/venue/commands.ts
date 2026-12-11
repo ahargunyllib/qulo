@@ -85,7 +85,7 @@ export class VenueAlarm extends Context.Service<
  * right away, so the alarm usually finds nothing to do. It is there for when
  * the D1 write fails or the object stops before it.
  */
-const firstCheck = Duration.seconds(30);
+export const firstCheck = Duration.seconds(30);
 
 /** Retries wait twice as long each time, up to an hour. */
 const retryDelay = (attempts: number) =>
@@ -94,9 +94,9 @@ const retryDelay = (attempts: number) =>
     Duration.hours(1)
   );
 
-const iso = (instant: DateTime.Utc) => DateTime.formatIso(instant);
+export const iso = (instant: DateTime.Utc) => DateTime.formatIso(instant);
 
-const refuseUnless = (decision: Decision) =>
+export const refuseUnless = (decision: Decision) =>
   decision.allowed
     ? Effect.void
     : Effect.fail(
@@ -109,8 +109,23 @@ const refuseUnless = (decision: Decision) =>
         })
       );
 
-/** Demo venues come in M5. Until then, every Venue is real. */
-const venueFacts: VenueFacts = { demo: false };
+/** The facts about this Venue that `can()` checks, from its `venue` row. */
+export const loadVenueFacts = Effect.fn("VenueObject.loadVenueFacts")(
+  function* () {
+    const sql = yield* SqlClient.SqlClient;
+
+    const venue = yield* SqlSchema.findOneOption({
+      Request: Schema.Void,
+      Result: Schema.Struct({ demo: Schema.Number }),
+      execute: () => sql`SELECT demo FROM venue`,
+    })(undefined);
+
+    return Option.match(venue, {
+      onNone: (): VenueFacts => ({ demo: false }),
+      onSome: (row): VenueFacts => ({ demo: row.demo === 1 }),
+    });
+  }
+);
 
 const encodeEvent = Schema.encodeSync(VenueEvent);
 
@@ -118,7 +133,7 @@ const encodeEvent = Schema.encodeSync(VenueEvent);
  * Appends Events to the log and marks their D1 rows as behind. Call it inside
  * the Command's transaction, so the Events commit with the state they describe.
  */
-const appendEvents = Effect.fn("VenueObject.appendEvents")(function* (
+export const appendEvents = Effect.fn("VenueObject.appendEvents")(function* (
   events: readonly VenueEvent[]
 ) {
   const sql = yield* SqlClient.SqlClient;
@@ -164,7 +179,7 @@ const SettingRow = Schema.Struct({
 const decodeSettings = Schema.decodeUnknownEffect(VenueSettings);
 
 /** The Venue's settings, as its `settings` rows hold them. */
-const loadSettings = Effect.fn("VenueObject.loadSettings")(function* () {
+export const loadSettings = Effect.fn("VenueObject.loadSettings")(function* () {
   const sql = yield* SqlClient.SqlClient;
 
   const rows = yield* SqlSchema.findAll({
@@ -359,7 +374,9 @@ export const readSettings = Effect.fn("VenueObject.readSettings")(function* (
 
   const actor = yield* actorOf(request.actorId);
 
-  yield* refuseUnless(can(actor, { _tag: "EditSettings" }, venueFacts));
+  yield* refuseUnless(
+    can(actor, { _tag: "EditSettings" }, yield* loadVenueFacts())
+  );
 
   return yield* loadSettings();
 }, Effect.scoped);
@@ -383,7 +400,9 @@ export const changeSettings = Effect.fn("VenueObject.changeSettings")(
 
     const actor = yield* actorOf(command.actorId);
 
-    yield* refuseUnless(can(actor, { _tag: "EditSettings" }, venueFacts));
+    yield* refuseUnless(
+      can(actor, { _tag: "EditSettings" }, yield* loadVenueFacts())
+    );
 
     const current = yield* loadSettings();
     const change = changedSettings(current, command.settings);

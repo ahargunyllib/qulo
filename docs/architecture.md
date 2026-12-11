@@ -110,7 +110,7 @@ Every type ends in `.v1`. A merged event version never changes. A breaking chang
 | --- | --- | --- |
 | `reports` | `SessionStopped`, `OrderAdded`, `OrderVoided`, `BillPaid` | Daily revenue, table usage and item sales per **Business day** in D1 |
 | `receipts` | `BillPaid` | A frozen **Receipt** snapshot in D1, under a token that is hard to guess |
-| `email` | `MemberInvited` | The invite email, through the `Mailer`. Skipped for **Demo venues**. |
+| `email` | `MemberInvited` | The invite email, through the `Mailer`, from M4. Skipped for **Demo venues**. Until then the Worker sends it, because the **Event** holds only the token's hash and the link can't be rebuilt from it. |
 | `cleanup` | `VenueDeleted` | Deletes the venue's memberships, invites, receipts and read models in D1 |
 
 The **Board** does not go through the queue. The `VenueObject` pushes to WebSockets directly, because queue batching adds seconds.
@@ -127,7 +127,7 @@ The **Board** does not go through the queue. The `VenueObject` pushes to WebSock
 | `venues` | id, name, owner, demo flag, expires at (demo only), created at |
 | `roles` | venue, id, name, **Permissions**. A copy of the `VenueObject`'s `roles`. |
 | `memberships` | venue, user, role id |
-| `invites` | venue, email, role, hashed token, expires at |
+| `invites` | venue, id, email, role id, hashed token, expires at, revoked at, accepted at. A copy of the `VenueObject`'s `invites`, used to find the **Venue** of an **Invite** link and to count invite emails. The `VenueObject` decides if an **Invite** can be used. |
 | `receipts` | token, venue, snapshot (JSON), paid at |
 | `report_daily_revenue`, `report_table_usage`, `report_item_sales` | read models per venue and **Business day** |
 | `handled_events` | handler, event id. Makes handlers safe to repeat. |
@@ -138,7 +138,7 @@ Every query on venue data in D1 is scoped by a `venue_id` that comes from a chec
 
 | Table | Holds |
 | --- | --- |
-| `venue` | one row: the **Venue**'s id, name, **Owner** and created at |
+| `venue` | one row: the **Venue**'s id, name, **Owner**, demo flag and created at |
 | `settings` | every **Venue setting**, one row each with a JSON value: see [the list in the product doc](./product.md#venue-settings) |
 | `roles`, `members`, `invites` | custom **Roles** and their **Permissions**, **Members** and pending **Invites** |
 | `table_types`, `rate_rules`, `special_dates`, `packages` | pricing setup |
@@ -164,7 +164,8 @@ The **Owner** is built in, so it has no row in either `roles` table. A **Member*
 ## Sign-in and authorization
 
 - **Google**: OpenID Connect with PKCE, a nonce, and a `state` kept in a signed cookie for 10 minutes. A Google account joins the User with the same verified email. After that, the account finds its User even if its email changes.
-- **Magic link**: a random token, stored only as a hash, single use, and expired after 15 minutes. Sent through Resend.
+- **Magic link**: a random token, stored only as a hash, single use, and expired after 15 minutes. Sent through Resend. A `returnTo` path in the link, such as an **Invite** link, opens after sign-in. Only a path of the app is kept.
+- **Invite**: a random token, stored only as a hash, that works once and expires after 7 days. The Worker sends the email through the `Mailer` right after the `VenueObject` saves the **Invite**, and the inviter can always copy the link. Accepting needs an **Auth session** with the invited email. The token hash is in `MemberInvited.v1`, so the link can't be rebuilt from the **Event**.
 - **Auth session**: a random token in an `HttpOnly`, `Secure`, `SameSite=Lax` cookie, stored as a hash in D1.
 - **Policy**: one pure function, `can(actor, action, resource)`, in `packages/domain`. The `VenueObject` finds the actor for a **Command** in its own `members` and `roles` tables, not in the D1 copy. Before that, the Worker checks the membership in D1, so a **User** who isn't a **Member** gets 404. A **Member** without the **Permission** gets 403 with the reason from `can()`. Each **Venue** makes its own **Roles** from a fixed list of **Permissions**. The built-in **Owner** holds every **Permission**. Rules on top: only the **Owner** deletes the **Venue** or hands over the **Owner** **Role**, nobody grants a **Permission** they don't hold, a paid **Bill** changes only through a **Correction**, and **Demo venues** can't send email or **Invites**. See [ADR 0006](./adr/0006-custom-roles-with-a-built-in-owner.md) and [ADR 0009](./adr/0009-overrides-and-corrections.md).
 
@@ -192,6 +193,8 @@ A public request that costs us something goes through one guard (`apps/api/src/a
 - **Per day:** at most 80 links a UTC day. Resend Free sends 100 emails a day, and the rest are kept for **Invites**. Past the cap, email sign-in says it is unavailable and offers Google.
 
 Every answer is the same whether or not the email has an account.
+
+Invite emails are capped at 20 a UTC day for all **Venues**, counted from the `invites` table in D1. Past the cap the **Invite** is still saved, and the inviter copies the link. With the magic link cap of 80, that keeps Qulo inside Resend's 100 emails a day.
 
 The Rate Limiting binding works on the Free plan. Cloudflare's docs didn't say. On 11 December 2026 the production deploy created the binding on the Free account, and the 7th request from one browser in a minute got a 429. It let 6 through, not 5, because Cloudflare counts per location and the count is eventually consistent. That is fine for a per-address limit. If the binding fails at runtime, the guard lets the request through and logs a warning.
 

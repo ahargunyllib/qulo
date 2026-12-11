@@ -1,9 +1,10 @@
 import { Schema } from "effect";
 
 import { BusinessDayCutoff } from "./business-day.ts";
-import { Timestamp, UserId } from "./user.ts";
+import { InviteId } from "./invite.ts";
+import { Email, Timestamp, UserId } from "./user.ts";
 import { SomeVenueSettings, VenueSettings } from "./venue-settings.ts";
-import { Role, VenueId, VenueName } from "./venue.ts";
+import { Role, RoleId, VenueId, VenueName } from "./venue.ts";
 
 /** A UUIDv7, so Events sort by the time they were written. */
 export const EventId = Schema.String.check(Schema.isUUID(7)).pipe(
@@ -89,11 +90,48 @@ export const VenueSettingsChanged = makeEvent("VenueSettingsChanged.v1", {
 
 export type VenueSettingsChanged = typeof VenueSettingsChanged.Type;
 
+/**
+ * A Member invited an email address to join the Venue with one of its Roles.
+ * `tokenHash` is the SHA-256 of the Invite link's token, as hex: the token
+ * itself is never stored. The Invite works until `expiresAt`.
+ */
+export const MemberInvited = makeEvent("MemberInvited.v1", {
+  inviteId: InviteId,
+  email: Email,
+  roleId: RoleId,
+  tokenHash: Schema.String,
+  expiresAt: Timestamp,
+});
+
+export type MemberInvited = typeof MemberInvited.Type;
+
+/** A Member revoked a pending Invite, so its link no longer works. */
+export const InviteRevoked = makeEvent("InviteRevoked.v1", {
+  inviteId: InviteId,
+});
+
+export type InviteRevoked = typeof InviteRevoked.Type;
+
+/**
+ * A User accepted an Invite and became a Member with its Role. The actor is
+ * the User who joined.
+ */
+export const MemberJoined = makeEvent("MemberJoined.v1", {
+  inviteId: InviteId,
+  userId: UserId,
+  roleId: RoleId,
+});
+
+export type MemberJoined = typeof MemberJoined.Type;
+
 /** Every Event a Venue writes. */
 export const VenueEvent = Schema.Union([
   VenueCreatedV1,
   VenueCreated,
   VenueSettingsChanged,
+  MemberInvited,
+  InviteRevoked,
+  MemberJoined,
 ]);
 
 export type VenueEvent = typeof VenueEvent.Type;

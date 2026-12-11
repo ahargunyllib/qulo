@@ -31,6 +31,27 @@ const signIn = async (
 };
 
 describe("Magic link sign-in", () => {
+  it.each([
+    ["/invite?token=abc", "/invite?token=abc"],
+    ["https://evil.example/", null],
+    ["//evil.example/", null],
+    ["/", null],
+  ])("puts returnTo %j in the link as %j", async (returnTo, expected) => {
+    const mail = Mailer.memory();
+    const app = makeApp({ mailer: mail.layer });
+
+    await app.call("/api/auth/magic-link", {
+      body: { email: "ana@example.com", returnTo },
+    });
+
+    const link = new URL(
+      /https:\/\/\S+/u.exec(mail.sent.at(-1)?.text ?? "")?.[0] ?? ""
+    );
+
+    expect(link.searchParams.get("returnTo")).toBe(expected);
+    expect(tokenFrom(mail.sent)).not.toBe("");
+  });
+
   it("emails a link to the address as typed, trimmed and lowercased", async () => {
     const mail = Mailer.memory();
     const app = makeApp({ mailer: mail.layer });
