@@ -1,5 +1,6 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as SQL from "@alchemy.run/cloudflare/D1/SQL";
+import { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -10,6 +11,9 @@ import * as HttpRouter from "effect/http/HttpRouter";
 import * as Layer from "effect/Layer";
 import * as Str from "effect/String";
 
+import * as Guard from "./abuse/guard.ts";
+import { RateLimiter } from "./abuse/rate-limiter.ts";
+import * as Turnstile from "./abuse/turnstile.ts";
 import * as Api from "./api.ts";
 import * as Auth from "./auth/auth.ts";
 import * as Consumer from "./events/consumer.ts";
@@ -79,6 +83,14 @@ export default Cloudflare.Worker(
     const deadEvents = yield* DeadEvents;
     const authOptions = yield* Auth.config;
     const mailerOptions = yield* Mailer.config;
+    const turnstileKeys = yield* Turnstile.config;
+
+    // Requests per address per minute, for each guarded action (send magic
+    // link, create demo venue). Cloudflare counts per location, so it's a soft limit.
+    const perAddress = yield* Cloudflare.RateLimit("PER_ADDRESS", {
+      namespaceId: 1001,
+      simple: { limit: 5, period: 60 },
+    });
 
     yield* Consumer.consume(events, deadEvents);
 
@@ -92,6 +104,25 @@ export default Cloudflare.Worker(
           ),
           Layer.provide(Auth.layer(authOptions)),
           Layer.provide(Mailer.resend(mailerOptions)),
+          Layer.provide(Guard.layer),
+          Layer.provide(Turnstile.layer(turnstileKeys)),
+          Layer.provide(
+            Layer.succeed(RateLimiter)({
+              allow: (key) =>
+                perAddress.limit({ key }).pipe(
+                  // The binding reads the Worker's env, so the context is only a type.
+                  Effect.provide(RuntimeContext.phantom),
+                  Effect.map((outcome) => outcome.success),
+                  // A broken limiter shouldn't stop sign-in. Turnstile and the
+                  // per-email and daily limits still apply.
+                  Effect.catchTag("RateLimitError", (failure) =>
+                    Effect.logWarning("The rate limiter failed", failure).pipe(
+                      Effect.as(true)
+                    )
+                  )
+                ),
+            })
+          ),
           Layer.provide([
             HttpPlatform.layer,
             Etag.layer,
@@ -117,6 +148,7 @@ export default Cloudflare.Worker(
       }),
       Cloudflare.D1.QueryDatabaseBinding,
       Cloudflare.Queues.EventSourceLive,
+      Cloudflare.Workers.RateLimitBinding,
     ])
   )
 );

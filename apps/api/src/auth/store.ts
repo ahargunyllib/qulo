@@ -14,6 +14,11 @@ export interface StoreShape {
     readonly now: DateTime.Utc;
     readonly expiresAt: DateTime.Utc;
   }) => Effect.Effect<void>;
+  /** How many Magic links were made since `since`, for one email or for everyone. */
+  readonly countMagicLinks: (input: {
+    readonly email: Option.Option<Email>;
+    readonly since: DateTime.Utc;
+  }) => Effect.Effect<number>;
   /** Marks the link used if it is unused and unexpired, and returns its email. */
   readonly useMagicLink: (input: {
     readonly tokenHash: string;
@@ -120,6 +125,26 @@ export const make = Effect.gen(function* () {
         sql`INSERT INTO magic_links (token_hash, email, expires_at, created_at)
             VALUES (${input.tokenHash}, ${input.email}, ${iso(input.expiresAt)}, ${iso(input.now)})`.pipe(
           Effect.asVoid
+        )
+      ),
+    countMagicLinks: (input) =>
+      orDie(
+        SqlSchema.findOneOption({
+          Request: Schema.Void,
+          Result: Schema.Struct({ count: Schema.Number }),
+          execute: () =>
+            Option.match(input.email, {
+              onNone: () =>
+                sql`SELECT count(*) AS count FROM magic_links
+                    WHERE created_at >= ${iso(input.since)}`,
+              onSome: (email) =>
+                sql`SELECT count(*) AS count FROM magic_links
+                    WHERE email = ${email} AND created_at >= ${iso(input.since)}`,
+            }),
+        })(undefined).pipe(
+          Effect.map(
+            Option.match({ onNone: () => 0, onSome: (row) => row.count })
+          )
         )
       ),
     useMagicLink: (input) =>

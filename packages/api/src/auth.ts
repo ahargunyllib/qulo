@@ -60,6 +60,20 @@ export class EmailSignInUnavailable extends Schema.TaggedError<EmailSignInUnavai
   { httpApiStatus: HttpStatus.fromLiteral("ServiceUnavailable") }
 ) {}
 
+/** Too many sign-in emails were asked for, from this address or for this email. */
+export class TooManySignInRequests extends Schema.TaggedError<TooManySignInRequests>()(
+  "TooManySignInRequests",
+  {},
+  { httpApiStatus: HttpStatus.fromLiteral("TooManyRequests") }
+) {}
+
+/** The Turnstile check didn't pass, so nothing was sent. */
+export class HumanCheckFailed extends Schema.TaggedError<HumanCheckFailed>()(
+  "HumanCheckFailed",
+  {},
+  { httpApiStatus: HttpStatus.fromLiteral("BadRequest") }
+) {}
+
 /** Why a Magic link didn't sign anyone in. */
 export const MagicLinkProblem = Schema.Literals(["expired", "used", "unknown"]);
 
@@ -75,9 +89,21 @@ export class AuthApiGroup extends HttpApiGroup.make("auth")
   .add(
     // Answers the same whether or not the email has an account.
     HttpApiEndpoint.post("sendMagicLink", "/magic-link", {
-      payload: Schema.Struct({ email: EmailInput }),
+      payload: Schema.Struct({
+        email: EmailInput,
+        /** From the Turnstile widget. Needed when the sign-in options give a site key. */
+        turnstileToken: Schema.String.pipe(Schema.optionalKey),
+      }),
       success: HttpApiSchema.NoContent,
-      error: EmailSignInUnavailable,
+      error: [EmailSignInUnavailable, TooManySignInRequests, HumanCheckFailed],
+    })
+  )
+  .add(
+    // What the sign-in page needs before it renders, such as the Turnstile site key.
+    HttpApiEndpoint.get("signInOptions", "/sign-in-options", {
+      success: Schema.Struct({
+        turnstileSiteKey: Schema.OptionFromNullOr(Schema.String),
+      }),
     })
   )
   .add(

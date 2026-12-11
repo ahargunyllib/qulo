@@ -12,6 +12,18 @@ export class GetMe extends UiHttpApi.QueryService<GetMe>()("web/api/GetMe", {
   staleTime: "5 minutes",
 }) {}
 
+/** What the sign-in page needs, such as the Turnstile site key. */
+export class GetSignInOptions extends UiHttpApi.QueryService<GetSignInOptions>()(
+  "web/api/GetSignInOptions",
+  {
+    api: Api,
+    client: ApiClient,
+    group: "auth",
+    endpoint: "signInOptions",
+    staleTime: "1 hour",
+  }
+) {}
+
 /** Emails a Magic link. */
 export class SendMagicLink extends UiHttpApi.CommandService<SendMagicLink>()(
   "web/api/SendMagicLink",

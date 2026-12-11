@@ -2,14 +2,18 @@ import {
   Api,
   CurrentUser,
   EmailSignInUnavailable,
+  HumanCheckFailed,
   MagicLinkInvalid,
   oauthStateCookie,
+  TooManySignInRequests,
 } from "@qulo/api";
 import type { SignInErrorCode } from "@qulo/api";
 import { Effect, Redacted } from "effect";
 import { HttpServerResponse } from "effect/http";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
+import { Guard } from "../../abuse/guard.ts";
+import { Turnstile } from "../../abuse/turnstile.ts";
 import { AuthSessions } from "../auth-sessions.ts";
 import { GoogleSignIn } from "../google-sign-in.ts";
 import { MagicLinks } from "../magic-links.ts";
@@ -31,17 +35,35 @@ export const layer = HttpApiBuilder.group(
     const magicLinks = yield* MagicLinks;
     const authSessions = yield* AuthSessions;
     const googleSignIn = yield* GoogleSignIn;
+    const turnstile = yield* Turnstile;
+    const guard = yield* Guard;
 
     return handlers.handleAll({
       sendMagicLink: Effect.fn("api.auth.sendMagicLink")(
-        function* ({ payload }) {
+        function* ({ payload, request }) {
+          yield* guard.check({
+            action: "send-magic-link",
+            turnstileToken: payload.turnstileToken,
+            headers: request.headers,
+          });
           yield* magicLinks.send(payload.email);
         },
+        // Every answer is the same whether or not the email has an account.
         (effect) =>
           effect.pipe(
-            Effect.catchTag("MailNotSent", () => new EmailSignInUnavailable())
+            Effect.catchTags({
+              MailNotSent: () => new EmailSignInUnavailable(),
+              MagicLinkLimited: (limited) =>
+                limited.reason === "daily"
+                  ? new EmailSignInUnavailable()
+                  : new TooManySignInRequests(),
+              RequestLimited: () => new TooManySignInRequests(),
+              HumanCheckRejected: () => new HumanCheckFailed(),
+            })
           )
       ),
+      signInOptions: () =>
+        Effect.succeed({ turnstileSiteKey: turnstile.siteKey }),
       redeemMagicLink: Effect.fn("api.auth.redeemMagicLink")(
         function* ({ payload }) {
           const user = yield* magicLinks.redeem(Redacted.make(payload.token));
