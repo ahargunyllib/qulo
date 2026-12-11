@@ -1,0 +1,38 @@
+{
+  "name": "qulo",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "ready": "vp check && vp run knip && vp test",
+    "dev": "vp run -r dev",
+    "knip": "knip",
+    "typecheck": "vp run -r typecheck",
+    "changeset": "changeset",
+    "version-packages": "changeset version && vp fmt",
+    "prepare": "vp config --no-agent && effect-tsgo patch --typescript --oxlint"
+  },
+  "devDependencies": {
+    "@changesets/changelog-github": "catalog:",
+    "@changesets/cli": "catalog:",
+    "@effect/tsgo": "catalog:",
+    "effect-solutions": "catalog:",
+    "knip": "catalog:",
+    "oxfmt": "catalog:",
+    "oxlint": "catalog:",
+    "oxlint-tsgolint": "catalog:",
+    "typescript": "catalog:",
+    "ultracite": "catalog:",
+    "vite-plus": "catalog:"
+  },
+  "devEngines": {
+    "packageManager": {
+      "name": "pnpm",
+      "version": "12.9.0",
+      "onFail": "download"
+    }
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

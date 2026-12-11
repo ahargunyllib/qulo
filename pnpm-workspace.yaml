@@ -1,0 +1,38 @@
+packages:
+  - apps/*
+  - packages/*
+
+catalogMode: prefer
+
+catalog:
+  "@alchemy.run/cloudflare": 2.0.0-beta.88
+  "@changesets/changelog-github": ^2.0.1
+  "@changesets/cli": ^3.1.0
+  # Alchemy peers. Without platform-bun here, Alchemy resolves the old copy hoisted by effect-solutions.
+  "@effect/platform-bun": 4.2.1
+  "@effect/platform-node": 4.2.1
+  "@effect/tsgo": ^0.74.1
+  "@qulo/api": workspace:*
+  alchemy: 2.0.0-beta.88
+  effect: 4.2.1
+  effect-solutions: ^0.5.3
+  knip: ^6.50.0
+  oxfmt: 0.81.0
+  # Exact: @effect/tsgo patches only the oxlint versions it lists. Bump with the lint-toolchain group.
+  oxlint: 1.96.0
+  oxlint-tsgolint: ^7.0.2009
+  typescript: ^7.0.2
+  ultracite: 8.3.2
+  # Must match the vite-plus-core version that vite-plus pins (Dependabot leaves it alone).
+  vite: npm:@voidzero-dev/vite-plus-core@8.4.0
+  vite-plus: 1.9.0
+overrides:
+  vite@*: "catalog:"
+peerDependencyRules:
+  allowAny:
+    - vite
+  allowedVersions:
+    vite: "*"
+allowBuilds:
+  msgpackr-extract: false
+  workerd: true

@@ -1,0 +1,21 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  // @effect/tsgo is referenced only from tsconfig $schema and the `prepare` patch.
+  "ignoreDependencies": ["@effect/tsgo"],
+  // Modules export `make` beside the layer that uses it, so tests can build the service directly.
+  "ignoreExportsUsedInFile": true,
+  "workspaces": {
+    ".": {
+      // effect-solutions is invoked by AGENTS.md; the language service is virtual.
+      "ignoreDependencies": ["effect-solutions", "@effect/language-service"],
+    },
+    // Alchemy deploys the Worker from its stack file.
+    "apps/api": {
+      "entry": ["alchemy.run.ts", "src/worker.ts"],
+    },
+    // Vite builds the web app from index.html, which loads src/main.ts.
+    "apps/web": {
+      "entry": ["src/main.ts"],
+    },
+  },
+}

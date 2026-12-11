@@ -6,12 +6,12 @@ From M2 onward, every **Command** writes its **Events** to the outbox, even befo
 
 ## M0: Foundation
 
-- pnpm monorepo on Vite+ with the same toolchain as `padukan`: `apps/api`, `apps/web`, `packages/domain`, `packages/api`.
-- `AGENTS.md`, Changesets, and the release workflow. Add the changeset item back to the pull request template.
-- CI `Ready` job: format, lint, types, unused code and tests. Add `Ready` to the required checks in the "All In One" ruleset.
-- `apps/api/alchemy.run.ts`: one Worker, Static Assets, D1, the `VenueObject` class, the `qulo-events` queue and its dead-letter queue.
-- Deploy workflow: deploy after CI passes on `main`, and roll back with `workflow_dispatch`.
-- Check and record the Free plan limits for Durable Objects with SQLite and for the Rate Limiting binding.
+- ~~pnpm monorepo on Vite+ with the same toolchain as `padukan`: `apps/api`, `apps/web`, `packages/domain`, `packages/api`.~~ Done. `packages/domain` starts with the **Business day** rule.
+- ~~`AGENTS.md`, Changesets, and the release workflow. Add the changeset item back to the pull request template.~~ Done.
+- ~~CI `Ready` job: format, lint, types, unused code and tests.~~ Done. Add `Ready` to the required checks in the "All In One" ruleset once it has run on `main`.
+- ~~`apps/api/alchemy.run.ts`: one Worker, Static Assets, D1, the `VenueObject` class, the `qulo-events` queue and its dead-letter queue.~~ Done. The queue consumer only logs until M4.
+- ~~Deploy workflow: deploy after CI passes on `main`, check `/api/health`, and roll back with `workflow_dispatch`.~~ Done.
+- ~~Check and record the Free plan limits for Durable Objects with SQLite and for the Rate Limiting binding.~~ Done: see the [Free budget](./architecture.md#cloudflare-free-budget). The docs don't say whether the Rate Limiting binding works on Free, so M1 finds out.
 - **Exit:** `qulo.ahargunyllib.dev` serves a placeholder page and `/api/health`, deployed by CI.
 
 ## M1: Venue and sign-in
@@ -44,7 +44,7 @@ From M2 onward, every **Command** writes its **Events** to the outbox, even befo
 ## M4: Events and reports
 
 - The alarm sends events to `qulo-events`. Cron resends any that were missed.
-- The consumer, the `handled_events` table and the dead-letter queue.
+- The consumer, the `handled_events` table and the dead-letter queue. Cloudflare never drains a dead-letter queue, so its consumer stores each failed message in D1 for a person to inspect and replay.
 - Handlers: `reports`, `receipts`, `email` and `cleanup`.
 - **Receipt** page with print styles and a QR code.
 - Report pages for revenue, table usage and best sellers, per **Business day**.

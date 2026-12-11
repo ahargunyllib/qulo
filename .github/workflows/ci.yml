@@ -13,7 +13,32 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # The "Ready" job (format, lint, types, unused code, tests) lands with the app toolchain.
+  ready:
+    name: Ready
+    runs-on: ${{ vars.RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: voidzero-dev/setup-vp@v1.22.0
+        with:
+          node-version-file: .node-version
+          cache: true
+          run-install: false
+      - run: vp install --frozen-lockfile
+      - name: Format, lint, types, unused code, and tests
+        run: vp run ready
+      - name: Merged migrations are append-only
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ "$BASE" = "0000000000000000000000000000000000000000" ]; then exit 0; fi
+          changed=$(git diff --name-only --diff-filter=MDR "$BASE" HEAD -- apps/api/migrations apps/api/venue-migrations)
+          if [ -n "$changed" ]; then
+            echo "::error::Migrations are append-only. Add a new migration instead of changing: $changed"
+            exit 1
+          fi
 
   secret-scan:
     name: Secret scan
