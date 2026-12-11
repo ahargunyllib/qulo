@@ -72,7 +72,7 @@ export const CreateVenueMessage = UiSchema.TaggedEnum({
   UpdatedCutoff: { value: Schema.String },
   PressedCreate: {},
   Created: { venueId: Schema.String },
-  Failed: {},
+  Failed: { alreadyOwnsAVenue: Schema.Boolean },
   Navigated: {},
 });
 
@@ -91,7 +91,7 @@ export const CreateVenuePageNoDeps = Html.component({
     name: Schema.String,
     timeZone: Schema.String,
     cutoff: Schema.String,
-    status: Schema.Literals(["editing", "creating", "failed"]),
+    status: Schema.Literals(["editing", "creating", "failed", "already-owns"]),
     invalid: Schema.Array(Field),
   }),
   message: CreateVenueMessage,
@@ -129,7 +129,10 @@ export const CreateVenuePageNoDeps = Html.component({
               Command.match({
                 onSuccess: (membership) =>
                   Message.Created({ venueId: membership.venue.id }),
-                onFailure: () => Message.Failed(),
+                onFailure: (error) =>
+                  Message.Failed({
+                    alreadyOwnsAVenue: error._tag === "AlreadyOwnsAVenue",
+                  }),
               })
             )
           ),
@@ -141,7 +144,8 @@ export const CreateVenuePageNoDeps = Html.component({
           Command.map(() => Message.Navigated())
         )
       ),
-    Failed: ($) => $.evolve({ status: "failed" }),
+    Failed: ($, { alreadyOwnsAVenue }) =>
+      $.evolve({ status: alreadyOwnsAVenue ? "already-owns" : "failed" }),
     Navigated: ($) => $.model,
   },
   view: (h, model) => {
@@ -251,6 +255,18 @@ export const CreateVenuePageNoDeps = Html.component({
                 .attr("role", "alert")
                 .children(
                   "We couldn’t create your Venue. Check your internet connection and try again."
+                )
+            : null,
+          model.status === "already-owns"
+            ? h.p
+                .class("alert")
+                .attr("role", "alert")
+                .children(
+                  "You already have a Venue, and an account has one. ",
+                  // A full load, so the app reads your Venues again.
+                  h.a
+                    .attrs({ href: "/", rel: "external" })
+                    .children("Open your Venue")
                 )
             : null,
           h.button

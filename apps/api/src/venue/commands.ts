@@ -27,6 +27,8 @@ export class CreateVenue extends Schema.Class<CreateVenue>("CreateVenue")({
   venueId: VenueId,
   actorId: UserId,
   correlationId: CorrelationId,
+  /** Read by the Worker from D1 before it forwards the Command. */
+  ownsAVenue: Schema.Boolean,
   name: VenueName,
   settings: VenueSettings,
 }) {}
@@ -170,7 +172,11 @@ export const createVenue = Effect.fn("VenueObject.createVenue")(function* (
 
   // Nobody is a Member of a Venue that doesn't exist yet.
   yield* refuseUnless(
-    can({ role: "user" }, { _tag: "CreateVenue" }, { demo: false })
+    can(
+      { role: "user" },
+      { _tag: "CreateVenue", ownsAVenue: command.ownsAVenue },
+      { demo: false }
+    )
   );
 
   const existing = yield* sql`SELECT id FROM venue`;

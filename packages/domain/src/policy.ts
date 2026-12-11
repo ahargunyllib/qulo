@@ -40,7 +40,8 @@ interface BillState {
  * each one needs. Each action is a Command, or a page the UI may show.
  */
 interface Actions {
-  readonly CreateVenue: object;
+  /** `ownsAVenue`: the User already owns a Venue. One account has one Venue. */
+  readonly CreateVenue: { readonly ownsAVenue: boolean };
   readonly DeleteVenue: object;
   readonly HandOverOwner: { readonly to: TargetMember };
   readonly EditSettings: object;
@@ -104,6 +105,7 @@ export type Action = { readonly [Tag in ActionTag]: ActionOf<Tag> }[ActionTag];
  * - `bill-not-paid`: a Correction is only for a paid Bill.
  * - `demo-venue`: a Demo venue can't send Invites or any email.
  * - `already-owner`: the Member is already the Owner.
+ * - `owns-a-venue`: the User already owns a Venue, and an account has one.
  */
 export type Denial =
   | { readonly reason: "missing-permission"; readonly permission: Permission }
@@ -118,7 +120,8 @@ export type Denial =
         | "bill-paid"
         | "bill-not-paid"
         | "demo-venue"
-        | "already-owner";
+        | "already-owner"
+        | "owns-a-venue";
     };
 
 export type Decision =
@@ -162,7 +165,9 @@ type Rules = { readonly [Tag in ActionTag]: Rule<Tag> };
 /** The checks for each action. The first denial wins. */
 const rules: Rules = {
   // Any signed-in User may create a Venue and become its Owner.
-  CreateVenue: () => [],
+  CreateVenue: (_actor, action) => [
+    when(action.ownsAVenue, { reason: "owns-a-venue" }),
+  ],
   DeleteVenue: (actor) => [ownerOnly(actor)],
   HandOverOwner: (actor, action) => [
     ownerOnly(actor),

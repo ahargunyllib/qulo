@@ -1,6 +1,7 @@
-import { Api, CurrentUser, VenueNotFound } from "@qulo/api";
+import { AlreadyOwnsAVenue, Api, CurrentUser, VenueNotFound } from "@qulo/api";
 import type { Venue } from "@qulo/domain";
 import {
+  can,
   CorrelationId,
   Membership,
   ownerRoleId,
@@ -34,6 +35,18 @@ const handlers = HttpApiBuilder.group(
     return group.handleAll({
       create: Effect.fn("api.venues.create")(function* ({ payload }) {
         const { user } = yield* CurrentUser;
+        const ownsAVenue = yield* memberships.ownsAVenue(user.id);
+
+        const decision = can(
+          { role: "user" },
+          { _tag: "CreateVenue", ownsAVenue },
+          { demo: false }
+        );
+
+        if (!decision.allowed) {
+          return yield* new AlreadyOwnsAVenue();
+        }
+
         const venueId = VenueId.make(yield* random.uuidV7());
         const correlationId = CorrelationId.make(yield* random.uuidV4());
 
@@ -47,6 +60,7 @@ const handlers = HttpApiBuilder.group(
             venueId,
             actorId: user.id,
             correlationId,
+            ownsAVenue,
             name: payload.name,
             settings: payload.settings,
           })

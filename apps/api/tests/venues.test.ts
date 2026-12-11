@@ -71,6 +71,17 @@ describe("Venues", () => {
     });
   });
 
+  it("refuses a second Venue for the same User", async () => {
+    const { app, signIn } = makeSignedInApp();
+    const cookie = await signIn("ana@example.com");
+    await createVenue(app, cookie);
+
+    const second = await createVenue(app, cookie, { ...setup, name: "Two" });
+
+    expect(second.status).toBe(409);
+    await expect(listedFor(app, cookie)).resolves.toHaveLength(1);
+  });
+
   it("sends the write to the Venue's own VenueObject", async () => {
     const { app, signIn } = makeSignedInApp();
     const cookie = await signIn("ana@example.com");

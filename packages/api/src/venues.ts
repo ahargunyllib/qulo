@@ -21,6 +21,13 @@ export class VenueNotFound extends Schema.TaggedError<VenueNotFound>()(
   { httpApiStatus: HttpStatus.fromLiteral("NotFound") }
 ) {}
 
+/** The User already owns a Venue. One account has one Venue (docs/product.md). */
+export class AlreadyOwnsAVenue extends Schema.TaggedError<AlreadyOwnsAVenue>()(
+  "AlreadyOwnsAVenue",
+  {},
+  { httpApiStatus: HttpStatus.fromLiteral("Conflict") }
+) {}
+
 /** The answers to setup: the name and every Venue setting known so far (ADR 0008). */
 export const SetupAnswers = Schema.Struct({
   name: VenueNameInput,
@@ -35,6 +42,7 @@ export class VenuesApiGroup extends HttpApiGroup.make("venues")
     HttpApiEndpoint.post("create", "/", {
       payload: SetupAnswers,
       success: Membership,
+      error: AlreadyOwnsAVenue,
     })
   )
   .add(

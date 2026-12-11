@@ -81,7 +81,18 @@ type Table = { readonly [Tag in ActionTag]: readonly Row[] };
 
 const table: Table = {
   CreateVenue: [
-    row("a signed-in User", user, { _tag: "CreateVenue" }, "allowed"),
+    row(
+      "a signed-in User without a Venue",
+      user,
+      { _tag: "CreateVenue", ownsAVenue: false },
+      "allowed"
+    ),
+    row(
+      "a signed-in User who owns a Venue",
+      user,
+      { _tag: "CreateVenue", ownsAVenue: true },
+      "owns-a-venue"
+    ),
   ],
   DeleteVenue: [
     row("the Owner", owner, { _tag: "DeleteVenue" }, "allowed"),

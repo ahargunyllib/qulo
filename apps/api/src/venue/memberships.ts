@@ -26,6 +26,8 @@ export class Memberships extends Context.Service<
       readonly userId: UserId;
       readonly venueId: VenueId;
     }) => Effect.Effect<Option.Option<Membership>>;
+    /** Whether the User is the Owner of any Venue. */
+    readonly ownsAVenue: (userId: UserId) => Effect.Effect<boolean>;
   }
 >()("api/venue/Memberships") {}
 
@@ -75,7 +77,19 @@ export const layer = Layer.effect(
         sql`${select} WHERE m.user_id = ${request.userId} AND m.venue_id = ${request.venueId}`,
     });
 
+    const owned = SqlSchema.findAll({
+      Request: Schema.String,
+      Result: Schema.Struct({ id: Schema.String }),
+      execute: (userId) =>
+        sql`SELECT id FROM venues WHERE owner_id = ${userId} LIMIT 1`,
+    });
+
     return Memberships.of({
+      ownsAVenue: (userId) =>
+        owned(userId).pipe(
+          Effect.map((rows) => rows.length > 0),
+          Effect.orDie
+        ),
       list: (userId) =>
         list(userId).pipe(
           Effect.map((rows) => rows.map(toMembership)),

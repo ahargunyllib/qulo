@@ -23,6 +23,7 @@ const command = new CreateVenue({
   venueId,
   actorId: ana,
   correlationId: CorrelationId.make("correlation-1"),
+  ownsAVenue: false,
   name: VenueName.make("Rack & Roll"),
   settings: suggestedVenueSettings,
 });
