@@ -55,6 +55,7 @@ export const boardEffectOf = Match.type<VenueEvent>().pipe(
     "SpecialDateRemoved.v1": () => "board" as const,
     "SessionStarted.v1": () => "board" as const,
     "SessionStopped.v1": () => "board" as const,
+    "SessionMoved.v1": () => "board" as const,
     "TableReserved.v1": () => "board" as const,
     "TableReservationCleared.v1": () => "board" as const,
   })

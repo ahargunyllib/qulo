@@ -534,4 +534,36 @@ describe("the live Board", () => {
     expect(noteOnTwo()).toBe("none");
     expect(statusesOn(budisTablet)[1]).toBe("2 playing");
   });
+
+  it("pushes a move, with the Reserved flag of the Table it moves to cleared", async () => {
+    const { app, base, watch, ana, budi, start } = await venueOfAna();
+
+    const budisTablet = await watch(budi);
+    const three = tableId("3", budisTablet);
+    const started = await start(tableId("1", budisTablet));
+
+    await app.call(`${base}/tables/${three}/reservation`, {
+      cookie: ana,
+      body: { note: "Budi, 20:00" },
+      method: "PUT",
+    });
+
+    const moved = await app.call(`${base}/sessions/${started.sessionId}/move`, {
+      cookie: ana,
+      body: { tableId: three },
+    });
+
+    expect(moved.status).toBe(200);
+    expect(statusesOn(budisTablet)).toStrictEqual([
+      "1 free",
+      "2 free",
+      "3 playing",
+      "4 free",
+    ]);
+    expect(
+      lastBoard(budisTablet).tables.map((table) =>
+        Option.isSome(table.reservation)
+      )
+    ).toStrictEqual([false, false, false, false]);
+  });
 });

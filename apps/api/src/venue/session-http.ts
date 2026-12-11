@@ -1,10 +1,17 @@
-import type { Board, StartedSession, StoppedSession } from "@qulo/api";
+import type {
+  Board,
+  MovedSession,
+  StartedSession,
+  StoppedSession,
+} from "@qulo/api";
 import {
+  AlreadyOnTable,
   Api,
   CurrentUser,
   NoRateRules,
   PackageNotForTableType,
   PackageNotFound,
+  PackageStaysOnTableType,
   SessionNotFound,
   SessionNotRunning,
   TableAlreadyPlaying,
@@ -16,6 +23,7 @@ import {
   actorOfMembership,
   can,
   CorrelationId,
+  moveSession,
   startSession,
   stopSession,
   viewBoard,
@@ -31,16 +39,23 @@ import * as Memberships from "./memberships.ts";
 import type {
   NoRateRulesYet,
   PackageForOtherTableType,
+  PackageMoveRefused,
   SessionRejected,
 } from "./session-commands.ts";
-import { ReadBoard, StartSession, StopSession } from "./session-commands.ts";
+import {
+  MoveSession,
+  ReadBoard,
+  StartSession,
+  StopSession,
+} from "./session-commands.ts";
 
 type Refusal =
   | CommandRefused
   | VenueGone
   | SessionRejected
   | NoRateRulesYet
-  | PackageForOtherTableType;
+  | PackageForOtherTableType
+  | PackageMoveRefused;
 
 /**
  * Sends Board reads and Session Commands to a Venue's VenueObject. The
@@ -53,6 +68,9 @@ export class SessionCommands extends Context.Service<
     readonly startSession: (
       command: StartSession
     ) => Effect.Effect<StartedSession, Refusal>;
+    readonly moveSession: (
+      command: MoveSession
+    ) => Effect.Effect<MovedSession, Refusal>;
     readonly stopSession: (
       command: StopSession
     ) => Effect.Effect<StoppedSession, Refusal>;
@@ -76,7 +94,42 @@ const startRefused = (rejected: SessionRejected) => {
 
     // Starting never meets a Session's problems, so these are bugs.
     case "session-not-found":
+    case "session-not-running":
+    case "same-table": {
+      return Effect.die(rejected);
+    }
+
+    default: {
+      return rejected.problem satisfies never;
+    }
+  }
+};
+
+/** Why the VenueObject refused to move a Session, as the API answers it. */
+const moveRefused = (rejected: SessionRejected) => {
+  switch (rejected.problem) {
+    case "session-not-found": {
+      return Effect.fail(new SessionNotFound());
+    }
+
     case "session-not-running": {
+      return Effect.fail(new SessionNotRunning());
+    }
+
+    case "same-table": {
+      return Effect.fail(new AlreadyOnTable());
+    }
+
+    case "table-not-found": {
+      return Effect.fail(new TableNotFound());
+    }
+
+    case "table-in-play": {
+      return Effect.fail(new TableAlreadyPlaying());
+    }
+
+    // Moving never picks a Package, so this is a bug.
+    case "package-not-found": {
       return Effect.die(rejected);
     }
 
@@ -100,7 +153,8 @@ const stopRefused = (rejected: SessionRejected) => {
     // Stopping never meets a Table's or a Package's problems, so these are bugs.
     case "table-not-found":
     case "table-in-play":
-    case "package-not-found": {
+    case "package-not-found":
+    case "same-table": {
       return Effect.die(rejected);
     }
 
@@ -125,7 +179,11 @@ const handlers = HttpApiBuilder.group(
      */
     const member = Effect.fn("api.board.member")(function* (
       venueId: VenueId,
-      action: typeof viewBoard | typeof startSession | typeof stopSession
+      action:
+        | typeof viewBoard
+        | typeof startSession
+        | typeof moveSession
+        | typeof stopSession
     ) {
       const { user } = yield* CurrentUser;
       const found = yield* memberships.find({ userId: user.id, venueId });
@@ -148,7 +206,7 @@ const handlers = HttpApiBuilder.group(
     /** The Venue and actor, with a new correlation id for a Command. */
     const command = Effect.fn("api.board.command")(function* (
       venueId: VenueId,
-      action: typeof startSession | typeof stopSession
+      action: typeof startSession | typeof moveSession | typeof stopSession
     ) {
       const who = yield* member(venueId, action);
       const correlationId = CorrelationId.make(yield* random.uuidV4());
@@ -170,6 +228,7 @@ const handlers = HttpApiBuilder.group(
             SessionRejected: Effect.die,
             NoRateRulesYet: Effect.die,
             PackageForOtherTableType: Effect.die,
+            PackageMoveRefused: Effect.die,
           })
         );
       }, Effect.scoped),
@@ -200,6 +259,40 @@ const handlers = HttpApiBuilder.group(
                     tableTypeName: other.tableTypeName,
                   })
                 ),
+              // Starting moves nothing.
+              PackageMoveRefused: Effect.die,
+            })
+          );
+      }, Effect.scoped),
+      moveSession: Effect.fn("api.board.moveSession")(function* ({
+        params,
+        payload,
+      }) {
+        return yield* commands
+          .moveSession(
+            new MoveSession({
+              ...(yield* command(params.venueId, moveSession)),
+              sessionId: params.sessionId,
+              tableId: payload.tableId,
+            })
+          )
+          .pipe(
+            Effect.catchTags({
+              CommandRefused: notAllowed,
+              VenueGone: venueGone,
+              SessionRejected: moveRefused,
+              NoRateRulesYet: (missing) =>
+                Effect.fail(
+                  new NoRateRules({ tableTypeName: missing.tableTypeName })
+                ),
+              PackageMoveRefused: (refused) =>
+                Effect.fail(
+                  new PackageStaysOnTableType({
+                    tableTypeName: refused.tableTypeName,
+                  })
+                ),
+              // Moving never picks a Package.
+              PackageForOtherTableType: Effect.die,
             })
           );
       }, Effect.scoped),
@@ -219,6 +312,7 @@ const handlers = HttpApiBuilder.group(
               // Stopping never needs Rate rules: each Segment kept its version.
               NoRateRulesYet: Effect.die,
               PackageForOtherTableType: Effect.die,
+              PackageMoveRefused: Effect.die,
             })
           );
       }, Effect.scoped),

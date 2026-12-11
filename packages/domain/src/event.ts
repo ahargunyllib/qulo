@@ -435,6 +435,26 @@ export const TableReservationCleared = makeEvent("TableReservationCleared.v1", {
 
 export type TableReservationCleared = typeof TableReservationCleared.Type;
 
+/**
+ * A Member moved a running Session to a Free Table, at `occurredAt` by the
+ * server clock. Its Segment `endedSegmentId` on `fromTableId` ended then, and
+ * its next Segment, `segmentId`, started on `tableId` at the same instant.
+ * The new Segment is priced by `tableTypeId`'s Rate rules version
+ * `rateRulesVersion`, in force when it started. When the new Table was
+ * Reserved, the same transaction writes `TableReservationCleared.v1` next.
+ */
+export const SessionMoved = makeEvent("SessionMoved.v1", {
+  sessionId: SessionId,
+  endedSegmentId: SegmentId,
+  fromTableId: TableId,
+  segmentId: SegmentId,
+  tableId: TableId,
+  tableTypeId: TableTypeId,
+  rateRulesVersion: RateRulesVersion,
+});
+
+export type SessionMoved = typeof SessionMoved.Type;
+
 /** Every Event a Venue writes. */
 export const VenueEvent = Schema.Union([
   VenueCreatedV1,
@@ -463,6 +483,7 @@ export const VenueEvent = Schema.Union([
   SessionStopped,
   TableReserved,
   TableReservationCleared,
+  SessionMoved,
 ]);
 
 export type VenueEvent = typeof VenueEvent.Type;

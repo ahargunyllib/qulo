@@ -58,6 +58,7 @@ import {
 } from "../../src/venue/role-commands.ts";
 import {
   BoardOutcome,
+  MovedSessionOutcome,
   StartedSessionOutcome,
   StoppedSessionOutcome,
 } from "../../src/venue/session-commands.ts";
@@ -213,6 +214,11 @@ export const makeApp = (options: AppOptions = {}) => {
                 async () =>
                   await venueObject(command.venueId).startSession(command)
               ).pipe(Effect.flatMap(StartedSessionOutcome.from)),
+            moveSession: (command) =>
+              Effect.promise(
+                async () =>
+                  await venueObject(command.venueId).moveSession(command)
+              ).pipe(Effect.flatMap(MovedSessionOutcome.from)),
             stopSession: (command) =>
               Effect.promise(
                 async () =>

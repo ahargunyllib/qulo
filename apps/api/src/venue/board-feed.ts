@@ -66,6 +66,7 @@ const runningPackageOf = (
       minutes: kind.package.minutes,
       runsOutAt: clock.runsOutAt,
       warnsAt: clock.warnsAt,
+      endedAtMove: clock.endedAtMove,
     })
   );
 };

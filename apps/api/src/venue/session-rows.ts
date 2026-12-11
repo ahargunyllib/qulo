@@ -380,3 +380,34 @@ export const pricedSegments = (
       rateRules,
     };
   });
+
+/**
+ * Moves a running Session: ends its running Segment at `movedAt` and adds the
+ * next one on another Table at the same instant. Call it inside the Command's
+ * transaction.
+ */
+export const moveSessionRow = Effect.fn("VenueObject.moveSessionRow")(
+  function* (
+    ended: Pick<StoredSegment, "id" | "sessionId" | "position">,
+    next: Pick<
+      StoredSegment,
+      "id" | "tableId" | "tableTypeId" | "rateRulesVersion"
+    >,
+    movedAt: string
+  ) {
+    const sql = yield* SqlClient.SqlClient;
+
+    yield* sql`UPDATE segments SET ended_at = ${movedAt}
+               WHERE id = ${ended.id} AND ended_at IS NULL`;
+
+    yield* sql`INSERT INTO segments ${sql.insert({
+      id: next.id,
+      sessionId: ended.sessionId,
+      position: ended.position + 1,
+      tableId: next.tableId,
+      tableTypeId: next.tableTypeId,
+      rateRulesVersion: next.rateRulesVersion,
+      startedAt: movedAt,
+    })}`;
+  }
+);
