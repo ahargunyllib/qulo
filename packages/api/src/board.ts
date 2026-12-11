@@ -1,11 +1,17 @@
+import type { TableTime } from "@qulo/domain";
 import {
   Package,
   PackageId,
   PackageName,
   PackagePhase,
+  PricingSettings,
+  priceTableTime,
+  RateRules,
+  RateRulesVersion,
   Rupiah,
   SegmentId,
   SessionId,
+  SessionKind,
   TableId,
   TableName,
   TableStatus,
@@ -15,6 +21,7 @@ import {
   Timestamp,
   VenueId,
 } from "@qulo/domain";
+import type { DateTime } from "effect";
 import { Schema } from "effect";
 import { HttpStatus } from "effect/http";
 import { HttpApi } from "effect/http-api";
@@ -102,9 +109,25 @@ export const RunningPackage = Schema.Struct({
 export type RunningPackage = typeof RunningPackage.Type;
 
 /**
- * The Session running on a Table. `estimate` is its table time so far, in
- * whole rupiah, priced by the pricing engine at the Board's `now`: for a
- * Package session, the Package's price and any overtime.
+ * A Segment of a running Session, as the tablet prices it: its Table type,
+ * the Rate rules version that prices it, and its times. The last one is
+ * still running.
+ */
+export const RunningSegment = Schema.Struct({
+  tableTypeId: TableTypeId,
+  rateRulesVersion: RateRulesVersion,
+  startedAt: Timestamp,
+  endedAt: Schema.OptionFromNullOr(Timestamp),
+});
+
+export type RunningSegment = typeof RunningSegment.Type;
+
+/**
+ * The Session running on a Table. `minutes` and `estimate` are its time and
+ * table time so far, in whole rupiah, priced by the pricing engine at the
+ * Board's `now`: for a Package session, the Package's price and any
+ * overtime. `pricedAs` and `segments` are what the engine priced, so a
+ * tablet prices it again as time passes, with `estimateAt`.
  */
 export const RunningSession = Schema.Struct({
   sessionId: SessionId,
@@ -113,6 +136,8 @@ export const RunningSession = Schema.Struct({
   minutes: Schema.Int,
   estimate: Rupiah,
   package: Schema.OptionFromNullOr(RunningPackage),
+  pricedAs: SessionKind,
+  segments: Schema.Array(RunningSegment),
 });
 
 export type RunningSession = typeof RunningSession.Type;
@@ -144,11 +169,22 @@ export const AwaitingPayment = Schema.Struct({
 
 export type AwaitingPayment = typeof AwaitingPayment.Type;
 
+/** One version of a Table type's Rate rules, which prices running Segments. */
+export const BoardRateRules = Schema.Struct({
+  tableTypeId: TableTypeId,
+  version: RateRulesVersion,
+  rules: RateRules,
+});
+
+export type BoardRateRules = typeof BoardRateRules.Type;
+
 /**
  * The Board: every active Table in the Venue's order with its Table status,
  * and the newest Sessions awaiting payment. `now` is the server clock when
- * the Board was read, so a tablet counts running time from it, not from its
- * own clock. Times show in the Venue's `timeZone`.
+ * the Board was read or pushed, so a tablet counts running time from it, not
+ * from its own clock. Times show in the Venue's `timeZone`. `pricing` and
+ * `rateRules` are what prices the running Sessions: the Venue's pricing
+ * settings now, and every Rate rules version their Segments use.
  */
 export const Board = Schema.Struct({
   now: Timestamp,
@@ -161,9 +197,86 @@ export const Board = Schema.Struct({
   awaitingPayment: Schema.Array(AwaitingPayment),
   /** Whether more Sessions await payment than are listed. */
   moreAwaitingPayment: Schema.Boolean,
+  pricing: PricingSettings,
+  rateRules: Schema.Array(BoardRateRules),
 });
 
 export type Board = typeof Board.Type;
+
+/**
+ * A running Session's table time so far, at `until`, from the pricing engine:
+ * each Segment by its own Rate rules version, with the Board's pricing
+ * settings. The server prices `estimate` with it at the Board's `now`, and a
+ * tablet prices it again as its clock ticks, so the estimate stays current
+ * between pushes.
+ */
+export const estimateAt = (
+  board: Pick<Board, "pricing" | "rateRules">,
+  session: Pick<RunningSession, "pricedAs" | "segments">,
+  until: DateTime.Utc
+): TableTime =>
+  priceTableTime({
+    settings: board.pricing,
+    kind: session.pricedAs,
+    segments: session.segments.map((segment) => {
+      const version = board.rateRules.find(
+        (rules) =>
+          rules.tableTypeId === segment.tableTypeId &&
+          rules.version === segment.rateRulesVersion
+      );
+
+      // The Board carries every version its Segments use, so this is a bug.
+      if (version === undefined) {
+        throw new Error(
+          `The Board has no Rate rules version ${segment.rateRulesVersion} of ${segment.tableTypeId}`
+        );
+      }
+
+      return {
+        tableTypeId: segment.tableTypeId,
+        startedAt: segment.startedAt,
+        endedAt: segment.endedAt,
+        rateRules: version.rules,
+      };
+    }),
+    until,
+  });
+
+/**
+ * What the VenueObject sends on a Board WebSocket. Today it is always the
+ * whole Board: on connect and after every Command that changes it (#22).
+ * The tag leaves room for smaller messages later.
+ */
+export const BoardPush = Schema.TaggedStruct("Board", { board: Board });
+
+export type BoardPush = typeof BoardPush.Type;
+
+/** A Board push as the WebSocket carries it: JSON text. */
+export const BoardPushJson = Schema.fromJsonString(BoardPush);
+
+/**
+ * The text a tablet sends to check that its WebSocket is alive. The
+ * VenueObject answers `pong` without waking (the hibernation API's
+ * auto-response), so the check costs no duration.
+ */
+export const boardPing = "ping";
+
+/** The answer to `boardPing`. */
+export const boardPong = "pong";
+
+/**
+ * Close codes on the Board WebSocket. The VenueObject closes a socket whose
+ * User is no longer a Member who may see the Board, and every socket when
+ * the Venue is deleted. A tablet that sees either stops reconnecting.
+ */
+export const boardClosed = {
+  notAllowed: 4403,
+  venueGone: 4404,
+} as const;
+
+/** Where a tablet opens the live Board's WebSocket, under the app's origin. */
+export const boardLivePath = (venueId: VenueId) =>
+  `/api/venues/${venueId}/board/live`;
 
 /** A Session just started, at `startedAt` by the server clock. */
 export const StartedSession = Schema.Struct({

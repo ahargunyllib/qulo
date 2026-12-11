@@ -6,7 +6,7 @@ import type {
   RunningPackage,
   RunningSession,
 } from "@qulo/api";
-import { StoppedSession } from "@qulo/api";
+import { estimateAt, StoppedSession } from "@qulo/api";
 import type { Package, PackagePhase, TableTimeLineView } from "@qulo/domain";
 import {
   PackageId,
@@ -20,9 +20,10 @@ import {
 import { Clock, DateTime, Effect, Option, Schema, Stream } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
-import { Html, HtmlSubscription } from "effect/ui/html";
+import { Html } from "effect/ui/html";
 
-import { GetBoard, StartSession, StopSession } from "../api/board.ts";
+import type { LiveBoardState } from "../api/board.ts";
+import { LiveBoard, StartSession, StopSession } from "../api/board.ts";
 import { ClearReservation, ReserveTable } from "../api/reservations.ts";
 import { rupiahText } from "./rate-windows.ts";
 
@@ -38,8 +39,6 @@ export const BoardMessage = UiSchema.TaggedEnum({
   /** How far the server's clock is ahead of this tablet's. */
   MeasuredOffset: { offset: Schema.Finite },
   Ticked: { now: Schema.Finite },
-  WindowFocused: {},
-  Refreshed: {},
   /** Opens the choice between an Open session and the Table type's Packages. */
   PressedChoose: { tableId: Schema.String },
   PressedCancelChoose: {},
@@ -94,16 +93,6 @@ const MeasureOffset = Command.make(
     )
 );
 
-/** Reads the Board again, as when the tablet comes back to it. */
-const RefreshBoard = Command.make(
-  "web/board/RefreshBoard",
-  { args: { venueId: Schema.String } },
-  ({ venueId }) =>
-    GetBoard.invalidate({ params: { venueId: VenueId.make(venueId) } }).pipe(
-      Effect.as(Message.Refreshed())
-    )
-);
-
 const two = (value: number) => String(value).padStart(2, "0");
 
 /** Running time as a clock: `0:07:05`, `1:17:00`. */
@@ -147,7 +136,7 @@ const startProblem = (
 ) => {
   switch (failure._tag) {
     case "TableAlreadyPlaying": {
-      return `Someone already started Table ${tableName}. The Board now shows it.`;
+      return `Someone already started Table ${tableName}.`;
     }
 
     case "NoRateRules": {
@@ -180,7 +169,7 @@ const startProblem = (
 const stopProblem = (failure: { readonly _tag: string }) => {
   switch (failure._tag) {
     case "SessionNotRunning": {
-      return "Someone already stopped this Session. The Board now shows it.";
+      return "Someone already stopped this Session.";
     }
 
     case "SessionNotFound": {
@@ -254,9 +243,9 @@ const startedNotice = (
 };
 
 /** Whether any Table on the Board is playing, so the clock needs to tick. */
-const anyPlaying = (board: AsyncResult.AsyncResult<Board, unknown>) =>
-  Option.exists(AsyncResult.value(board), (read) =>
-    read.tables.some((table) => table.status !== "free")
+const anyPlaying = (live: AsyncResult.AsyncResult<LiveBoardState, unknown>) =>
+  Option.exists(AsyncResult.value(live), ({ board }) =>
+    board.tables.some((table) => table.status !== "free")
   );
 
 /** The Table type's active Packages, which a Session there can start with. */
@@ -283,17 +272,18 @@ const statusOfPhase = {
 /**
  * The Board: every active Table in the Venue's order, grouped by Table type,
  * with its Table status. A Playing Table counts its running time, from the
- * server's clock, and shows its table time so far, which the server prices
- * with the pricing engine. A Package session counts down its Package, then
- * shows Time's up. A Member who may starts an Open or a Package session on a
- * Free Table and stops a running one, and sees its table time priced.
- * Stopped Sessions wait in "Awaiting payment" until checkout comes. A Member
- * who may marks any Table as Reserved, with a short note, and clears it.
- * Starting a Session on a Reserved Table clears it.
+ * server's clock, and shows its table time so far, which the tablet prices
+ * with the same pricing engine as the server, from the pushed Board. A
+ * Package session counts down its Package, then shows Time's up. A Member
+ * who may starts an Open or a Package session on a Free Table and stops a
+ * running one, and sees its table time priced. Stopped Sessions wait in
+ * "Awaiting payment" until checkout comes. A Member who may marks any Table
+ * as Reserved, with a short note, and clears it. Starting a Session on a
+ * Reserved Table clears it.
  *
- * It reads the Board again after this tablet's own starts and stops, when
- * the tablet comes back to it, and every minute (`GetBoard`). Every tablet
- * sees the change within a second once the live Board comes (#22).
+ * The Board is live (`LiveBoard`): every tablet gets every change within a
+ * second. While the connection is down it says so, keeps the last Board and
+ * reconnects.
  */
 export const BoardViewNoDeps = Html.component({
   name: "BoardView",
@@ -324,13 +314,13 @@ export const BoardViewNoDeps = Html.component({
   message: BoardMessage,
   queries: {
     board: {
-      query: GetBoard,
-      args: ($) => ({ params: { venueId: VenueId.make($.props.venueId) } }),
+      query: LiveBoard,
+      args: ($) => ({ venueId: VenueId.make($.props.venueId) }),
       onChange: (result) =>
         Option.getOrUndefined(
-          Option.map(AsyncResult.value(result), (read) =>
+          Option.map(AsyncResult.value(result), ({ board }) =>
             Message.BoardArrived({
-              serverNow: DateTime.toEpochMillis(read.now),
+              serverNow: DateTime.toEpochMillis(board.now),
             })
           )
         ),
@@ -356,9 +346,6 @@ export const BoardViewNoDeps = Html.component({
       $.run(MeasureOffset.make({ serverNow })),
     MeasuredOffset: ($, { offset }) => $.evolve({ offset }),
     Ticked: ($, { now }) => $.evolve({ now }),
-    WindowFocused: ($) =>
-      $.run(RefreshBoard.make({ venueId: $.props.venueId })),
-    Refreshed: ($) => $.model,
     PressedChoose: ($, { tableId }) =>
       $.evolve({
         choosing: tableId,
@@ -407,9 +394,7 @@ export const BoardViewNoDeps = Html.component({
         notice: startedNotice(tableName, packageName, reserved),
       }),
     NotStarted: ($, { tableId, text }) =>
-      $.evolve({ starting: null, problem: { about: tableId, text } }).run(
-        RefreshBoard.make({ venueId: $.props.venueId })
-      ),
+      $.evolve({ starting: null, problem: { about: tableId, text } }),
     PressedStop: ($, { sessionId }) =>
       $.evolve({
         confirmingStop: sessionId,
@@ -445,7 +430,7 @@ export const BoardViewNoDeps = Html.component({
         stopping: false,
         confirmingStop: null,
         problem: { about: sessionId, text },
-      }).run(RefreshBoard.make({ venueId: $.props.venueId })),
+      }),
     PressedDismiss: ($) => $.evolve({ stopped: null }),
     PressedReserve: ($, { tableId, note }) =>
       $.evolve({
@@ -519,7 +504,7 @@ export const BoardViewNoDeps = Html.component({
       $.evolve({
         savingReservation: null,
         problem: { about: tableId, text },
-      }).run(RefreshBoard.make({ venueId: $.props.venueId })),
+      }),
   },
   subscriptions: ($) => [
     // The clock ticks only while a Table is playing.
@@ -531,7 +516,6 @@ export const BoardViewNoDeps = Html.component({
           Stream.map((now) => Message.Ticked({ now }))
         )
       ),
-    HtmlSubscription.onWindow("focus", () => Message.WindowFocused()),
   ],
   view: (h, model) => {
     const venueHref = `/venues/${h.props.venueId}`;
@@ -970,6 +954,14 @@ export const BoardViewNoDeps = Html.component({
               Option.getOrElse(phase, (): PackagePhase => "counting")
             ];
 
+          // Priced on the tablet, as the server prices it, so it stays
+          // current between pushes.
+          const priced = {
+            ...session,
+            estimate: estimateAt(read, session, DateTime.makeUnsafe(now))
+              .amount,
+          };
+
           return h.li
             .class("board-table")
             .attrs({
@@ -981,9 +973,9 @@ export const BoardViewNoDeps = Html.component({
             .children(
               cardHead(table, marked.label, true),
               Option.match(session.package, {
-                onNone: () => openBody(session, now, time, reservation),
+                onNone: () => openBody(priced, now, time, reservation),
                 onSome: (running) =>
-                  packageBody(session, running, now, time, reservation),
+                  packageBody(priced, running, now, time, reservation),
               }),
               editingNote ? reserveForm(table) : null,
               h.props.canStop && !confirming && !editingNote
@@ -1123,12 +1115,22 @@ export const BoardViewNoDeps = Html.component({
           .class("alert")
           .attr("role", "alert")
           .children(
-            "Qulo couldn’t load the Board. Check your internet connection and reload the page."
+            Option.isSome(AsyncResult.error(h.queries.board))
+              ? "You can no longer see this Venue’s Board. Ask its Owner if you think that’s wrong."
+              : "Qulo couldn’t load the Board. Check your internet connection and reload the page."
           ),
-      onSuccess: ({ value: read }) =>
+      onSuccess: ({ value: { board: read, live } }) =>
         h.div
           .class("board stack")
           .children(
+            live
+              ? null
+              : h.p
+                  .class("board-reconnecting")
+                  .attr("role", "status")
+                  .children(
+                    "Reconnecting… The Board may be behind until it’s back."
+                  ),
             model.notice === null
               ? null
               : h.p
@@ -1162,7 +1164,7 @@ export const BoardViewNoDeps = Html.component({
 });
 
 export const BoardView = BoardViewNoDeps.pipe(
-  Component.provide(GetBoard.layer),
+  Component.provide(LiveBoard.layer),
   Component.provide(StartSession.layer),
   Component.provide(StopSession.layer),
   Component.provide(ReserveTable.layer),

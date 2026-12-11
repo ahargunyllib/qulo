@@ -2,12 +2,24 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as SQL from "@alchemy.run/cloudflare/D1/SQL";
 import { D1Client } from "@effect/sql-d1";
 import { SqliteClient } from "@effect/sql-sqlite-do";
-import { Venue } from "@qulo/domain";
-import { DateTime, Effect, Layer, Ref, Schema } from "effect";
+import { boardPing, boardPong } from "@qulo/api";
+import { UserId, Venue, VenueId } from "@qulo/domain";
+import type { NativeDurableObjectState } from "alchemy/Workers/Workerd/DurableObjectState";
+import { DateTime, Effect, Layer, Option, Ref, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
+import { HttpServerRequest, HttpServerResponse } from "effect/http";
 import * as Str from "effect/String";
 
 import { Database } from "../database.ts";
+import { BoardCache } from "./board-cache.ts";
+import type { BoardWatcher } from "./board-feed.ts";
+import {
+  boardWatcherHeader,
+  BoardWatchers,
+  flushBoard,
+  WatchBoard,
+  watchBoard,
+} from "./board-feed.ts";
 import {
   catchUpD1,
   ChangeSettings,
@@ -173,6 +185,52 @@ const decodeStopSession = Schema.decodeUnknownEffect(StopSession);
 const decodeReserveTable = Schema.decodeUnknownEffect(ReserveTable);
 const decodeClearReservation = Schema.decodeUnknownEffect(ClearReservation);
 
+declare global {
+  /** workerd's pair for a WebSocket auto-response: a global with no import. */
+  const WebSocketRequestResponsePair: new (
+    request: string,
+    response: string
+  ) => NonNullable<
+    Parameters<NativeDurableObjectState["setWebSocketAutoResponse"]>[0]
+  >;
+}
+
+/** Pushes what the call's Command owes the live Board, once it committed. */
+const afterCall = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.ensuring(effect, flushBoard());
+
+/** What a Board WebSocket keeps across hibernation: the Member who opened it. */
+const WatcherAttachment = Schema.Struct({ userId: UserId });
+
+const decodeAttachment = Schema.decodeUnknownOption(WatcherAttachment);
+
+/** A hibernatable WebSocket as the Board's push sees it. */
+const watcherOf = (socket: Cloudflare.RawWebSocket): BoardWatcher => ({
+  userId: Option.map(
+    decodeAttachment(socket.deserializeAttachment()),
+    (attachment) => attachment.userId
+  ),
+  // A socket can close between listing and sending. The tablet reconnects
+  // and gets the whole Board then, so a lost push is never a failure here.
+  send: (text) =>
+    Effect.try(() => {
+      socket.send(text);
+    }).pipe(Effect.ignore),
+  close: (code, reason) =>
+    Effect.try(() => {
+      socket.close(code, reason);
+    }).pipe(Effect.ignore),
+});
+
+/** Who wants to watch the Board, as the Worker forwards it after its checks. */
+const watcherOfRequest = (request: HttpServerRequest.HttpServerRequest) =>
+  Schema.decodeUnknownOption(WatchBoard)({
+    venueId: VenueId.make(
+      new URL(request.url, "https://venue.object").pathname.split("/")[3] ?? ""
+    ),
+    actorId: request.headers[boardWatcherHeader],
+  });
+
 /**
  * One per Venue, named by the Venue's id. It handles every Command for its
  * Venue, one at a time, and keeps the Venue's data in its own SQLite
@@ -228,11 +286,66 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
             ),
             erased: Ref.get(erased),
           }),
-          SecureRandom.layerWebCrypto
+          SecureRandom.layerWebCrypto,
+          BoardCache.layer,
+          Layer.succeed(BoardWatchers)({
+            all: Effect.sync(() => state.raw.getWebSockets().map(watcherOf)),
+          })
         )
       );
 
+      // A tablet checks its Board socket with `ping`. Cloudflare answers
+      // `pong` itself, without waking the object or billing duration.
+      state.raw.setWebSocketAutoResponse(
+        new WebSocketRequestResponsePair(boardPing, boardPong)
+      );
+
       return {
+        /**
+         * Opens a tablet's live Board: a hibernatable WebSocket. The Worker
+         * checked the auth session and the membership in D1, and names the
+         * User in a header only it can set. The VenueObject checks the
+         * membership again from its own tables, then sends the whole Board.
+         */
+        fetch: Effect.gen(function* () {
+          const request = yield* HttpServerRequest.HttpServerRequest;
+
+          if (request.headers.upgrade?.toLowerCase() !== "websocket") {
+            return HttpServerResponse.text("Expected a WebSocket.", {
+              status: 426,
+            });
+          }
+
+          const watcher = watcherOfRequest(request);
+
+          if (Option.isNone(watcher)) {
+            return HttpServerResponse.text("Unknown watcher.", {
+              status: 400,
+            });
+          }
+
+          const first = yield* watchBoard(watcher.value).pipe(
+            Effect.provide(services),
+            Effect.result
+          );
+
+          if (first._tag === "Failure") {
+            return first.failure._tag === "VenueGone"
+              ? HttpServerResponse.text("Not found.", { status: 404 })
+              : HttpServerResponse.text("Not allowed.", { status: 403 });
+          }
+
+          const [response, socket] = yield* Cloudflare.upgrade();
+
+          yield* socket
+            .setAttachment(WatcherAttachment, {
+              userId: watcher.value.actorId,
+            })
+            .pipe(Effect.orDie);
+          yield* socket.send(first.success);
+
+          return response;
+        }),
         ping: () => Effect.succeed("pong" as const),
         /** Takes and returns encoded values, since they cross the RPC boundary. */
         createVenue: (command: typeof CreateVenue.Encoded) =>
@@ -248,6 +361,7 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
             Effect.orDie,
             Effect.flatMap(readSettings),
             toSettingsOutcome,
+            afterCall,
             Effect.provide(services)
           ),
         /** Answers an encoded `SettingsOutcome`: the saved settings, or why `can()` refused. */
@@ -256,6 +370,7 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
             Effect.orDie,
             Effect.flatMap(changeSettings),
             toSettingsOutcome,
+            afterCall,
             Effect.provide(services)
           ),
         /** Each invite call answers an encoded outcome: its value, or why it was refused. */
@@ -264,6 +379,7 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
             Effect.orDie,
             Effect.flatMap(inviteMember),
             InvitedOutcome.to,
+            afterCall,
             Effect.provide(services)
           ),
         listInvites: (request: typeof ListInvites.Encoded) =>
@@ -271,6 +387,7 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
             Effect.orDie,
             Effect.flatMap(listInvites),
             PendingInvitesOutcome.to,
+            afterCall,
             Effect.provide(services)
           ),
         revokeInvite: (command: typeof RevokeInvite.Encoded) =>
@@ -278,6 +395,7 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
             Effect.orDie,
             Effect.flatMap(revokeInvite),
             RevokedOutcome.to,
+            afterCall,
             Effect.provide(services)
           ),
         previewInvite: (request: typeof PreviewInvite.Encoded) =>
@@ -285,6 +403,7 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
             Effect.orDie,
             Effect.flatMap(previewInvite),
             PreviewOutcome.to,
+            afterCall,
             Effect.provide(services)
           ),
         acceptInvite: (command: typeof AcceptInvite.Encoded) =>
@@ -292,6 +411,7 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
             Effect.orDie,
             Effect.flatMap(acceptInvite),
             JoinedOutcome.to,
+            afterCall,
             Effect.provide(services)
           ),
         /** Each Role call answers an encoded outcome: its value, or why it was refused. */
@@ -300,6 +420,7 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
             Effect.orDie,
             Effect.flatMap(listRoles),
             RolesOutcome.to,
+            afterCall,
             Effect.provide(services)
           ),
         saveRole: (command: typeof SaveRole.Encoded) =>
@@ -307,6 +428,7 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
             Effect.orDie,
             Effect.flatMap(saveRole),
             SavedRoleOutcome.to,
+            afterCall,
             Effect.provide(services)
           ),
         deleteRole: (command: typeof DeleteRole.Encoded) =>
@@ -314,6 +436,7 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
             Effect.orDie,
             Effect.flatMap(deleteRole),
             DeletedRoleOutcome.to,
+            afterCall,
             Effect.provide(services)
           ),
         /** Each Member call answers an encoded outcome: its value, or why it was refused. */
@@ -322,6 +445,7 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
             Effect.orDie,
             Effect.flatMap(listMembers),
             MembersOutcome.to,
+            afterCall,
             Effect.provide(services)
           ),
         changeMemberRole: (command: typeof ChangeMemberRole.Encoded) =>
@@ -329,6 +453,7 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
             Effect.orDie,
             Effect.flatMap(changeMemberRole),
             MemberOutcome.to,
+            afterCall,
             Effect.provide(services)
           ),
         removeMember: (command: typeof RemoveMember.Encoded) =>
@@ -336,6 +461,7 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
             Effect.orDie,
             Effect.flatMap(removeMember),
             MemberOutcome.to,
+            afterCall,
             Effect.provide(services)
           ),
         leaveVenue: (command: typeof LeaveVenue.Encoded) =>
@@ -343,6 +469,7 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
             Effect.orDie,
             Effect.flatMap(leaveVenue),
             MemberOutcome.to,
+            afterCall,
             Effect.provide(services)
           ),
         handOverOwner: (command: typeof HandOverOwner.Encoded) =>
@@ -350,6 +477,7 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
             Effect.orDie,
             Effect.flatMap(handOverOwner),
             MemberOutcome.to,
+            afterCall,
             Effect.provide(services)
           ),
         /** Answers an encoded outcome: the Venue's id, or why it was refused. */
@@ -358,6 +486,7 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
             Effect.orDie,
             Effect.flatMap(deleteVenue),
             DeletedVenueOutcome.to,
+            afterCall,
             Effect.provide(services)
           ),
         /** Each Table call answers an encoded outcome: its value, or why it was refused. */
@@ -366,6 +495,7 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
             Effect.orDie,
             Effect.flatMap(listTables),
             TablesOutcome.to,
+            afterCall,
             Effect.provide(services)
           ),
         saveTableType: (command: typeof SaveTableType.Encoded) =>
@@ -373,6 +503,7 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
             Effect.orDie,
             Effect.flatMap(saveTableType),
             SavedTableTypeOutcome.to,
+            afterCall,
             Effect.provide(services)
           ),
         archiveTableType: (command: typeof ArchiveTableType.Encoded) =>
@@ -380,6 +511,7 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
             Effect.orDie,
             Effect.flatMap(archiveTableType),
             ArchivedTableTypeOutcome.to,
+            afterCall,
             Effect.provide(services)
           ),
         saveTable: (command: typeof SaveTable.Encoded) =>
@@ -387,6 +519,7 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
             Effect.orDie,
             Effect.flatMap(saveTable),
             SavedTableOutcome.to,
+            afterCall,
             Effect.provide(services)
           ),
         archiveTable: (command: typeof ArchiveTable.Encoded) =>
@@ -394,6 +527,7 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
             Effect.orDie,
             Effect.flatMap(archiveTable),
             ArchivedTableOutcome.to,
+            afterCall,
             Effect.provide(services)
           ),
         reorderTables: (command: typeof ReorderTables.Encoded) =>
@@ -401,6 +535,7 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
             Effect.orDie,
             Effect.flatMap(reorderTables),
             OrderedTablesOutcome.to,
+            afterCall,
             Effect.provide(services)
           ),
         /** Each Package call answers an encoded outcome: its value, or why it was refused. */
@@ -409,6 +544,7 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
             Effect.orDie,
             Effect.flatMap(listPackages),
             PackagesOutcome.to,
+            afterCall,
             Effect.provide(services)
           ),
         savePackage: (command: typeof SavePackage.Encoded) =>
@@ -416,6 +552,7 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
             Effect.orDie,
             Effect.flatMap(savePackage),
             SavedPackageOutcome.to,
+            afterCall,
             Effect.provide(services)
           ),
         archivePackage: (command: typeof ArchivePackage.Encoded) =>
@@ -423,6 +560,7 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
             Effect.orDie,
             Effect.flatMap(archivePackage),
             ArchivedPackageOutcome.to,
+            afterCall,
             Effect.provide(services)
           ),
         /** Each Rate call answers an encoded outcome: its value, or why it was refused. */
@@ -431,6 +569,7 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
             Effect.orDie,
             Effect.flatMap(listRates),
             RatesOutcome.to,
+            afterCall,
             Effect.provide(services)
           ),
         saveRateRules: (command: typeof SaveRateRules.Encoded) =>
@@ -438,6 +577,7 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
             Effect.orDie,
             Effect.flatMap(saveRateRules),
             SavedRatesOutcome.to,
+            afterCall,
             Effect.provide(services)
           ),
         saveSpecialDate: (command: typeof SaveSpecialDate.Encoded) =>
@@ -445,6 +585,7 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
             Effect.orDie,
             Effect.flatMap(saveSpecialDate),
             SavedRatesOutcome.to,
+            afterCall,
             Effect.provide(services)
           ),
         removeSpecialDate: (command: typeof RemoveSpecialDate.Encoded) =>
@@ -452,6 +593,7 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
             Effect.orDie,
             Effect.flatMap(removeSpecialDate),
             SavedRatesOutcome.to,
+            afterCall,
             Effect.provide(services)
           ),
         /** Each Board call answers an encoded outcome: its value, or why it was refused. */
@@ -460,6 +602,7 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
             Effect.orDie,
             Effect.flatMap(readBoard),
             BoardOutcome.to,
+            afterCall,
             Effect.provide(services)
           ),
         startSession: (command: typeof StartSession.Encoded) =>
@@ -467,6 +610,7 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
             Effect.orDie,
             Effect.flatMap(startSession),
             StartedSessionOutcome.to,
+            afterCall,
             Effect.provide(services)
           ),
         stopSession: (command: typeof StopSession.Encoded) =>
@@ -474,6 +618,7 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
             Effect.orDie,
             Effect.flatMap(stopSession),
             StoppedSessionOutcome.to,
+            afterCall,
             Effect.provide(services)
           ),
         /** Each Reserved flag call answers an encoded outcome: its value, or why it was refused. */
@@ -482,6 +627,7 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
             Effect.orDie,
             Effect.flatMap(reserveTable),
             ReservedTableOutcome.to,
+            afterCall,
             Effect.provide(services)
           ),
         clearReservation: (command: typeof ClearReservation.Encoded) =>
@@ -489,6 +635,7 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
             Effect.orDie,
             Effect.flatMap(clearTableReservation),
             ClearedReservationOutcome.to,
+            afterCall,
             Effect.provide(services)
           ),
         alarm: () =>

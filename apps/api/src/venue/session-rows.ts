@@ -1,4 +1,8 @@
-import type { RateRules, SessionKind as SessionKindType } from "@qulo/domain";
+import type {
+  RateRules,
+  SessionKind as SessionKindType,
+  SessionSegment,
+} from "@qulo/domain";
 import {
   PackageId,
   PackageName,
@@ -353,3 +357,26 @@ export const stopSessionRow = Effect.fn("VenueObject.stopSessionRow")(
     })} WHERE id = ${stop.sessionId}`;
   }
 );
+
+/** Segments as pricing reads them, each with its Rate rules version. */
+export const pricedSegments = (
+  segments: readonly StoredSegment[],
+  versions: ReadonlyMap<string, SessionSegment["rateRules"]>
+): readonly SessionSegment[] =>
+  segments.map((segment) => {
+    const rateRules = versions.get(
+      versionKey(segment.tableTypeId, segment.rateRulesVersion)
+    );
+
+    // The foreign key keeps every Segment's version, so this is a bug.
+    if (rateRules === undefined) {
+      throw new Error(`No Rate rules version for Segment ${segment.id}`);
+    }
+
+    return {
+      tableTypeId: segment.tableTypeId,
+      startedAt: segment.startedAt,
+      endedAt: Option.fromNullishOr(segment.endedAt),
+      rateRules,
+    };
+  });

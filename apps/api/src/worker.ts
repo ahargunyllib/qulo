@@ -7,8 +7,10 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Etag from "effect/http/Etag";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as Headers from "effect/http/Headers";
 import * as HttpPlatform from "effect/http/HttpPlatform";
 import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
@@ -22,6 +24,8 @@ import * as Auth from "./auth/auth.ts";
 import { Database } from "./database.ts";
 import * as Consumer from "./events/consumer.ts";
 import * as Mailer from "./mail/mailer.ts";
+import { boardWatcherHeader } from "./venue/board-feed.ts";
+import * as BoardLive from "./venue/board-live-http.ts";
 import {
   ChangeSettings,
   CreateVenue,
@@ -178,7 +182,43 @@ export default Cloudflare.Worker(
 
     return {
       fetch: yield* HttpRouter.toHttpEffect(
-        Api.layer.pipe(
+        Layer.merge(
+          Api.layer,
+          BoardLive.layer.pipe(
+            Layer.provide(
+              Layer.succeed(BoardLive.BoardSockets)({
+                open: ({ venueId, userId }, request) =>
+                  venues
+                    .getByName(venueId)
+                    .fetch(
+                      // Set here, over anything the browser sent: only the
+                      // Worker names the watcher.
+                      request.modify({
+                        headers: Headers.set(
+                          request.headers,
+                          boardWatcherHeader,
+                          userId
+                        ),
+                      })
+                    )
+                    .pipe(
+                      Effect.catchCause((cause) =>
+                        Effect.logError(
+                          "Opening a Board socket failed",
+                          cause
+                        ).pipe(
+                          Effect.as(
+                            HttpServerResponse.text("Try again.", {
+                              status: 503,
+                            })
+                          )
+                        )
+                      )
+                    ),
+              })
+            )
+          )
+        ).pipe(
           Layer.provide(
             Layer.succeed(Api.VenuePing)(() =>
               venues.getByName(healthVenue).ping()

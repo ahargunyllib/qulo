@@ -2,7 +2,13 @@ import { Api } from "@qulo/api";
 import { Effect, FileSystem, Layer, Option, Path } from "effect";
 import { Digest, SecureRandom } from "effect/crypto";
 import type { HttpClient } from "effect/http";
-import { Etag, FetchHttpClient, HttpPlatform, HttpRouter } from "effect/http";
+import {
+  Etag,
+  FetchHttpClient,
+  HttpPlatform,
+  HttpRouter,
+  HttpServerResponse,
+} from "effect/http";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import { afterEach } from "vite-plus/test";
 
@@ -13,6 +19,8 @@ import * as Account from "../../src/account/http.ts";
 import * as Auth from "../../src/auth/auth.ts";
 import type { GoogleClient } from "../../src/auth/google-sign-in.ts";
 import * as Mailer from "../../src/mail/mailer.ts";
+import { WatchBoard } from "../../src/venue/board-feed.ts";
+import * as BoardLive from "../../src/venue/board-live-http.ts";
 import { fromSettingsOutcome } from "../../src/venue/commands.ts";
 import { DeletedVenueOutcome } from "../../src/venue/delete-venue.ts";
 import * as Venues from "../../src/venue/http.ts";
@@ -117,7 +125,34 @@ export const makeApp = (options: AppOptions = {}) => {
   // failed RPC does in the Worker.
   const unreachable = new Set<string>();
 
-  const app = HttpApiBuilder.layer(Api).pipe(
+  const app = Layer.merge(
+    HttpApiBuilder.layer(Api),
+    BoardLive.layer.pipe(
+      Layer.provide(
+        Layer.succeed(BoardLive.BoardSockets)({
+          // Where Cloudflare would upgrade to a WebSocket, answer 200: the
+          // socket is the stand-in object's, in `venueObject(id).sockets`.
+          open: ({ venueId, userId }) =>
+            Effect.promise(
+              async () =>
+                await venueObject(venueId).watch(
+                  new WatchBoard({ venueId, actorId: userId })
+                )
+            ).pipe(
+              Effect.map((outcome) => {
+                if ("socket" in outcome) {
+                  return HttpServerResponse.text("open");
+                }
+
+                return outcome.refused === "VenueGone"
+                  ? HttpServerResponse.text("Not found.", { status: 404 })
+                  : HttpServerResponse.text("Not allowed.", { status: 403 });
+              })
+            ),
+        })
+      )
+    )
+  ).pipe(
     Layer.provide(SystemStub),
     Layer.provide(Venues.layer({ appUrl })),
     Layer.provide(Account.layer),
@@ -375,8 +410,35 @@ export const makeApp = (options: AppOptions = {}) => {
     return await handler(request);
   };
 
+  /**
+   * Opens the live Board as a browser does: a WebSocket handshake from a page
+   * on the app, with the auth session cookie if given.
+   */
+  const openBoard = async (
+    venueId: string,
+    init: { readonly cookie?: string; readonly origin?: string } = {}
+  ) => {
+    const headers = new Headers({
+      host: appUrl.host,
+      origin: init.origin ?? appUrl.origin,
+      upgrade: "websocket",
+      connection: "Upgrade",
+    });
+
+    if (init.cookie !== undefined) {
+      headers.set("cookie", init.cookie);
+    }
+
+    return await handler(
+      new Request(new URL(`/api/venues/${venueId}/board/live`, appUrl), {
+        headers,
+      })
+    );
+  };
+
   return {
     call,
+    openBoard,
     sqlite: database.sqlite,
     d1Outage: database.outage,
     holdNextD1Batch: database.holdNextBatch,

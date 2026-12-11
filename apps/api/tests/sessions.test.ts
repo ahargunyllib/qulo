@@ -11,6 +11,7 @@ import { DateTime, Option, Schema } from "effect";
 import { describe, expect, it } from "vite-plus/test";
 
 import * as Mailer from "../src/mail/mailer.ts";
+import { WatchBoard } from "../src/venue/board-feed.ts";
 import { ReadBoard } from "../src/venue/session-commands.ts";
 import { cookieFrom, makeApp } from "./support/app.ts";
 import { seedMember } from "./support/members.ts";
@@ -743,7 +744,7 @@ describe("Read the Board", () => {
     await expect(tagOf(response)).resolves.toBe("VenueNotFound");
   });
 
-  it("reads 30 playing Tables and prices their estimates well inside 10 ms of CPU", async () => {
+  it("builds a Board of 30 playing Tables and prices their estimates well inside 10 ms of CPU", async () => {
     const { app, base, ana, venue, venueObject, regularId, setRates, start } =
       await venueOfAna();
 
@@ -790,30 +791,51 @@ describe("Read the Board", () => {
       actorId,
     });
 
-    // Warm up, then time the VenueObject's whole read: SQL, decoding, and 30
-    // estimates from the pricing engine.
+    // Warm up, then time the VenueObject's whole build of the Board: SQL,
+    // decoding, and 30 estimates from the pricing engine. Dropping its memory
+    // first, as hibernation does, makes every read a build.
     await venueObject.readBoard(request);
 
     const runs = 20;
 
     /** Reads the Board this many times, one after another. */
-    const read = async (left: number): Promise<void> => {
+    const read = async (left: number, cold: boolean): Promise<void> => {
       if (left === 0) {
         return;
       }
 
+      if (cold) {
+        await venueObject.hibernate();
+      }
+
       await venueObject.readBoard(request);
-      await read(left - 1);
+      await read(left - 1, cold);
     };
 
     const startedAt = performance.now();
 
-    await read(runs);
+    await read(runs, true);
 
     const perRead = (performance.now() - startedAt) / runs;
 
+    const warmStartedAt = performance.now();
+
+    await read(runs, false);
+
+    const perWarmRead = (performance.now() - warmStartedAt) / runs;
+
+    const watched = await venueObject.watch(
+      new WatchBoard({ venueId: request.venueId, actorId: request.actorId })
+    );
+
+    const pushBytes =
+      "socket" in watched ? (watched.socket.received[0]?.length ?? 0) : 0;
+
     // Wall time in Node is an upper bound on CPU time. Reported in the PR.
-    console.info(`Board read with 30 playing Tables: ${perRead.toFixed(2)} ms`);
+    console.info(
+      `Board with 30 playing Tables: built in ${perRead.toFixed(2)} ms, from memory in ${perWarmRead.toFixed(2)} ms, pushed as ${pushBytes} bytes`
+    );
+    expect(perWarmRead).toBeLessThan(perRead);
     expect(perRead).toBeLessThan(10);
   });
 });

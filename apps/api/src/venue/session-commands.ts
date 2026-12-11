@@ -1,21 +1,12 @@
-import type { BoardTable, RunningPackage } from "@qulo/api";
 import { Board, StartedSession, StoppedSession } from "@qulo/api";
-import type {
-  SessionKind,
-  SessionSegment,
-  VenueSettings,
-  TableTypeId,
-} from "@qulo/domain";
+import type { SessionKind, TableTypeId } from "@qulo/domain";
 import {
   can,
   CorrelationId,
   lineView,
-  packageClockOf,
   PackageId,
-  packagePhaseAt,
   pricingSettingKeys,
   priceTableTime,
-  runningTableStatus,
   SegmentId,
   SessionId,
   SessionStarted,
@@ -33,6 +24,7 @@ import { SecureRandom } from "effect/crypto";
 import { SqlClient } from "effect/sql";
 
 import { actorOf } from "./actors.ts";
+import { currentBoard } from "./board-feed.ts";
 import {
   appendEvents,
   CommandRefused,
@@ -45,21 +37,16 @@ import {
 } from "./commands.ts";
 import { loadPackages } from "./package-rows.ts";
 import { loadRatesOf } from "./rate-rows.ts";
-import { clearReservation, loadReservations } from "./reservation-commands.ts";
-import type { StoredSegment } from "./session-rows.ts";
+import { clearReservation } from "./reservation-commands.ts";
 import {
   insertSession,
-  loadAwaitingPayment,
-  loadRunningSegments,
-  loadRunningSessions,
   loadSegmentsOf,
+  pricedSegments,
   loadSession,
   loadTableName,
-  loadTableTypesWithRates,
   loadVersionsOf,
   stopSessionRow,
   tableInPlay,
-  versionKey,
 } from "./session-rows.ts";
 import { envelopeOf } from "./table-commands.ts";
 import { loadTables, loadTableTypes } from "./table-rows.ts";
@@ -128,13 +115,6 @@ export class StopSession extends Schema.Class<StopSession>("StopSession")({
   sessionId: SessionId,
 }) {}
 
-/**
- * How many Sessions awaiting payment the Board lists. One more is read, to
- * tell whether there are more. Until checkout (M3) pays them, they only grow,
- * so the list stays a small, fixed read.
- */
-export const awaitingPaymentShown = 10;
-
 /** Names the Command in the logs, resolves the actor and checks `can()`. */
 const allowed = Effect.fn("VenueObject.sessionAllowed")(function* (
   request: { readonly venueId: VenueId; readonly actorId: UserId },
@@ -162,166 +142,20 @@ const loadPricingSettings = Effect.fn("VenueObject.loadPricingSettings")(
   }
 );
 
-/** Segments as pricing reads them, each with its Rate rules version. */
-const pricedSegments = (
-  segments: readonly StoredSegment[],
-  versions: ReadonlyMap<string, SessionSegment["rateRules"]>
-): readonly SessionSegment[] =>
-  segments.map((segment) => {
-    const rateRules = versions.get(
-      versionKey(segment.tableTypeId, segment.rateRulesVersion)
-    );
-
-    // The foreign key keeps every Segment's version, so this is a bug.
-    if (rateRules === undefined) {
-      throw new Error(`No Rate rules version for Segment ${segment.id}`);
-    }
-
-    return {
-      tableTypeId: segment.tableTypeId,
-      startedAt: segment.startedAt,
-      endedAt: Option.fromNullishOr(segment.endedAt),
-      rateRules,
-    };
-  });
-
-/**
-/**
- * A running Package session's Package as the Board shows it: when it runs
- * out and warns, by the Venue's settings now, and its phase at `now`. None
- * for an Open session.
- */
-const runningPackageOf = (
-  kind: SessionKind,
-  segments: readonly SessionSegment[],
-  settings: Pick<VenueSettings, "packageOnMove" | "packageWarningMinutes">,
-  now: DateTime.Utc
-): Option.Option<RunningPackage> => {
-  if (kind.kind === "open") {
-    return Option.none();
-  }
-
-  return Option.map(
-    packageClockOf(segments, kind.package, settings),
-    (clock) => ({
-      packageId: kind.packageId,
-      packageName: kind.packageName,
-      minutes: kind.package.minutes,
-      runsOutAt: clock.runsOutAt,
-      warnsAt: clock.warnsAt,
-      phase: packagePhaseAt(clock, now),
-    })
-  );
-};
-
 /**
  * The Board: every active Table in order with its Table status, its
- * Reserved flag, and the running Session's time and estimate, priced at the
- * server's `now` by the pricing engine with the Venue's settings as they are
- * now. A Package session's Table is Time's up once its Package runs out.
- * With the active Packages, for the start picker. Read in one transaction,
- * so a Command can't land halfway through.
+ * Reserved flag, and the running Session's time and estimate, priced at the server's `now` by the
+ * pricing engine with the Venue's settings as they are now. A Package
+ * session's Table is Time's up once its Package runs out. With the active
+ * Packages, for the start picker. It comes from the VenueObject's memory,
+ * built from SQLite only after a Command changed it.
  */
 export const readBoard = Effect.fn("VenueObject.readBoard")(function* (
   request: ReadBoard
 ) {
-  const sql = yield* SqlClient.SqlClient;
-
   yield* allowed(request, viewBoard, {});
 
-  const now = yield* DateTime.now;
-
-  return yield* sql.withTransaction(
-    Effect.gen(function* () {
-      const settings = yield* loadSettings();
-      const pricing = Struct.pick(settings, pricingSettingKeys);
-      const tableTypes = yield* loadTableTypes();
-      const withRates = yield* loadTableTypesWithRates();
-      const tables = yield* loadTables();
-      const sessions = yield* loadRunningSessions();
-      const segments = yield* loadRunningSegments();
-      const versions = yield* loadVersionsOf(segments);
-      const awaiting = yield* loadAwaitingPayment(awaitingPaymentShown + 1);
-      const packages = yield* loadPackages();
-      const reservations = yield* loadReservations();
-
-      const running = new Map(
-        segments.flatMap((segment) =>
-          segment.endedAt === null ? [[segment.tableId, segment] as const] : []
-        )
-      );
-
-      const boardTable = (table: (typeof tables)[number]): BoardTable => {
-        const segment = running.get(table.id);
-        const reservation = Option.fromNullishOr(reservations.get(table.id));
-
-        const session =
-          segment === undefined ? undefined : sessions.get(segment.sessionId);
-
-        if (segment === undefined || session === undefined) {
-          return {
-            id: table.id,
-            name: table.name,
-            tableTypeId: table.tableTypeId,
-            status: "free",
-            session: Option.none(),
-            reservation,
-          };
-        }
-
-        const played = pricedSegments(
-          segments.filter((one) => one.sessionId === session.id),
-          versions
-        );
-
-        const estimate = priceTableTime({
-          settings: pricing,
-          kind: session.kind,
-          segments: played,
-          until: now,
-        });
-
-        const packageNow = runningPackageOf(
-          session.kind,
-          played,
-          settings,
-          now
-        );
-
-        return {
-          id: table.id,
-          name: table.name,
-          tableTypeId: table.tableTypeId,
-          status: runningTableStatus(
-            Option.map(packageNow, (found) => found.phase)
-          ),
-          session: Option.some({
-            sessionId: session.id,
-            kind: session.kind.kind,
-            startedAt: session.startedAt,
-            minutes: estimate.minutes,
-            estimate: estimate.amount,
-            package: packageNow,
-          }),
-          reservation,
-        };
-      };
-
-      return Board.make({
-        now,
-        timeZone: settings.timeZone,
-        tableTypes: tableTypes.map((type) => ({
-          id: type.id,
-          name: type.name,
-          hasRateRules: withRates.has(type.id),
-        })),
-        tables: tables.map(boardTable),
-        packages,
-        awaitingPayment: awaiting.slice(0, awaitingPaymentShown),
-        moreAwaitingPayment: awaiting.length > awaitingPaymentShown,
-      });
-    })
-  );
+  return yield* currentBoard();
 }, Effect.scoped);
 
 /**
