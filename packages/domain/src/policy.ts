@@ -93,6 +93,11 @@ interface Actions {
   readonly ManageMenu: object;
   readonly SetMenuAvailability: object;
   readonly ReserveTable: object;
+  /**
+   * See the Board: every Table, its Table status and the Sessions awaiting
+   * payment. Any Member may; it changes nothing.
+   */
+  readonly ViewBoard: object;
   readonly StartSession: object;
   readonly MoveSession: object;
   readonly StopSession: object;
@@ -257,6 +262,9 @@ const rules: Rules = {
   ManageMenu: (actor) => [needs(actor, "manage-menu")],
   SetMenuAvailability: (actor) => [needs(actor, "set-menu-availability")],
   ReserveTable: (actor) => [needs(actor, "reserve-tables")],
+  ViewBoard: (actor) => [
+    when(actor.role === "user", { reason: "not-a-member" }),
+  ],
   StartSession: (actor) => [needs(actor, "start-sessions")],
   MoveSession: (actor) => [needs(actor, "move-sessions")],
   StopSession: (actor) => [needs(actor, "stop-sessions")],

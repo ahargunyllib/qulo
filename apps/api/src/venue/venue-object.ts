@@ -92,6 +92,17 @@ import {
   saveRole,
 } from "./role-commands.ts";
 import {
+  BoardOutcome,
+  ReadBoard,
+  readBoard,
+  StartedSessionOutcome,
+  StartSession,
+  startSession,
+  StoppedSessionOutcome,
+  StopSession,
+  stopSession,
+} from "./session-commands.ts";
+import {
   ArchivedTableOutcome,
   ArchivedTableTypeOutcome,
   ArchiveTable,
@@ -111,7 +122,6 @@ import {
   saveTableType,
   TablesOutcome,
 } from "./table-commands.ts";
-import { noRunningSessions } from "./table-rows.ts";
 
 const columnNames = {
   transformQueryNames: Str.camelToSnake,
@@ -149,6 +159,9 @@ const decodeListRates = Schema.decodeUnknownEffect(ListRates);
 const decodeSaveRateRules = Schema.decodeUnknownEffect(SaveRateRules);
 const decodeSaveSpecialDate = Schema.decodeUnknownEffect(SaveSpecialDate);
 const decodeRemoveSpecialDate = Schema.decodeUnknownEffect(RemoveSpecialDate);
+const decodeReadBoard = Schema.decodeUnknownEffect(ReadBoard);
+const decodeStartSession = Schema.decodeUnknownEffect(StartSession);
+const decodeStopSession = Schema.decodeUnknownEffect(StopSession);
 
 /**
  * One per Venue, named by the Venue's id. It handles every Command for its
@@ -205,7 +218,6 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
             ),
             erased: Ref.get(erased),
           }),
-          noRunningSessions,
           SecureRandom.layerWebCrypto
         )
       );
@@ -430,6 +442,28 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
             Effect.orDie,
             Effect.flatMap(removeSpecialDate),
             SavedRatesOutcome.to,
+            Effect.provide(services)
+          ),
+        /** Each Board call answers an encoded outcome: its value, or why it was refused. */
+        readBoard: (request: typeof ReadBoard.Encoded) =>
+          decodeReadBoard(request).pipe(
+            Effect.orDie,
+            Effect.flatMap(readBoard),
+            BoardOutcome.to,
+            Effect.provide(services)
+          ),
+        startSession: (command: typeof StartSession.Encoded) =>
+          decodeStartSession(command).pipe(
+            Effect.orDie,
+            Effect.flatMap(startSession),
+            StartedSessionOutcome.to,
+            Effect.provide(services)
+          ),
+        stopSession: (command: typeof StopSession.Encoded) =>
+          decodeStopSession(command).pipe(
+            Effect.orDie,
+            Effect.flatMap(stopSession),
+            StoppedSessionOutcome.to,
             Effect.provide(services)
           ),
         alarm: () =>

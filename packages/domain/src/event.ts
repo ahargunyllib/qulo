@@ -4,6 +4,7 @@ import { BusinessDayCutoff } from "./business-day.ts";
 import { InviteId } from "./invite.ts";
 import { PackageId, PackageName } from "./package.ts";
 import { Permission } from "./permission.ts";
+import { Rupiah } from "./pricing/money.ts";
 import { PackageTerms } from "./pricing/package.ts";
 import {
   LocalDate,
@@ -11,7 +12,9 @@ import {
   TableTypeId,
   TimeWindow,
 } from "./pricing/rate-rules.ts";
-import { SpecialDateId, SpecialDateName } from "./rates.ts";
+import { PricingSettings } from "./pricing/settings.ts";
+import { RateRulesVersion, SpecialDateId, SpecialDateName } from "./rates.ts";
+import { SegmentId, SessionId, SessionKind } from "./session.ts";
 import { TableId, TableName, TableTypeName } from "./table.ts";
 import { Email, Timestamp, UserId } from "./user.ts";
 import { SomeVenueSettings, VenueSettings } from "./venue-settings.ts";
@@ -305,9 +308,6 @@ export const PackageArchived = makeEvent("PackageArchived.v1", {
 
 export type PackageArchived = typeof PackageArchived.Type;
 
-/** The version of a Table type's Rate rules that an Event wrote, from 1. */
-const RateRulesVersion = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
-
 /**
  * A Member set a Table type's weekly Time windows and their rates, which
  * cover the week exactly once. `version` is the Rate rules' new version, in
@@ -365,6 +365,45 @@ export const SpecialDateRemoved = makeEvent("SpecialDateRemoved.v1", {
 
 export type SpecialDateRemoved = typeof SpecialDateRemoved.Type;
 
+/**
+ * A Member started a Session on a Free Table, at `occurredAt` by the server
+ * clock. Its first Segment, `segmentId`, plays on `tableId`, of
+ * `tableTypeId`, and is priced by that Table type's Rate rules version
+ * `rateRulesVersion`, in force when it started, so a later rate change never
+ * reprices it. `session` is an Open session, or a Package session with the
+ * terms it copied. Starting clears the Table's Reserved flag (#62).
+ */
+export const SessionStarted = makeEvent("SessionStarted.v1", {
+  sessionId: SessionId,
+  segmentId: SegmentId,
+  tableId: TableId,
+  tableTypeId: TableTypeId,
+  rateRulesVersion: RateRulesVersion,
+  session: SessionKind,
+});
+
+export type SessionStarted = typeof SessionStarted.Type;
+
+/**
+ * A Member stopped a Session at `occurredAt` by the server clock. Its last
+ * Segment, `segmentId` on `tableId`, ends then, and the Table is Free again.
+ * The Session is awaiting payment. `tableTime` is its table time in whole
+ * rupiah, priced by the pricing engine from each Segment's Rate rules version
+ * and `settings`, the Venue's pricing settings at the stop. `minutes` were
+ * played and `billedMinutes` billed by the Rate rules after rounding.
+ */
+export const SessionStopped = makeEvent("SessionStopped.v1", {
+  sessionId: SessionId,
+  segmentId: SegmentId,
+  tableId: TableId,
+  minutes: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  billedMinutes: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  tableTime: Rupiah,
+  settings: PricingSettings,
+});
+
+export type SessionStopped = typeof SessionStopped.Type;
+
 /** Every Event a Venue writes. */
 export const VenueEvent = Schema.Union([
   VenueCreatedV1,
@@ -389,6 +428,8 @@ export const VenueEvent = Schema.Union([
   RateRulesChanged,
   SpecialDateSaved,
   SpecialDateRemoved,
+  SessionStarted,
+  SessionStopped,
 ]);
 
 export type VenueEvent = typeof VenueEvent.Type;

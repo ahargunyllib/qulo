@@ -41,7 +41,8 @@ Defaults fit Indonesian venues: prices in rupiah, the Asia/Jakarta time zone, an
 ### Run the floor
 
 - The **Board** shows every **Table** live on every tablet: Free, Playing, Time's up, and Reserved.
-- Start an **Open session** or a **Package session** on a free **Table**.
+- Start an **Open session** or a **Package session** on a free **Table**. A **Table** whose **Table type** has no **Rate rules** can't start one, and the **Board** points to the Rates page.
+- Stop a **Session**: its **Table** is Free again, and the **Session** waits in a short "Awaiting payment" list with its table time until it is paid. The **Board** is the **Venue**'s main page, for any **Member**. While a **Table** plays, it shows the running time and an estimate of the table time so far. (Proposed: the list shows the 10 newest, and cancelling a **Session** started by mistake comes later.)
 - Move a **Session** to another **Table**. Each **Segment** is priced by its own **Table type**.
 - Mark a **Table** as Reserved, with an optional note such as "Budi, 20:00".
 - A **Package session** shows "Time's up" when its time runs out. Qulo never stops a **Session** by itself. A person decides.

@@ -20,6 +20,8 @@ export * from "./rates.ts";
 
 export * from "./role.ts";
 
+export * from "./session.ts";
+
 export * from "./table.ts";
 
 export * from "./venue.ts";

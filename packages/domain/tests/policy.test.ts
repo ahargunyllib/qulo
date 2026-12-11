@@ -419,6 +419,22 @@ const table: Table = {
     "set-menu-availability"
   ),
   ReserveTable: simple({ _tag: "ReserveTable" }, "reserve-tables"),
+  ViewBoard: [
+    row("the Owner", owner, { _tag: "ViewBoard" }, "allowed"),
+    row(
+      "a Member with every Permission",
+      member(...permissions),
+      { _tag: "ViewBoard" },
+      "allowed"
+    ),
+    row("a Member without any", nobody, { _tag: "ViewBoard" }, "allowed"),
+    row(
+      "a User who isn't a Member",
+      user,
+      { _tag: "ViewBoard" },
+      "not-a-member"
+    ),
+  ],
   StartSession: simple({ _tag: "StartSession" }, "start-sessions"),
   MoveSession: simple({ _tag: "MoveSession" }, "move-sessions"),
   StopSession: simple({ _tag: "StopSession" }, "stop-sessions"),

@@ -78,6 +78,15 @@ import {
   SaveRole,
 } from "./venue/role-commands.ts";
 import {
+  BoardOutcome,
+  ReadBoard,
+  StartedSessionOutcome,
+  StartSession,
+  StoppedSessionOutcome,
+  StopSession,
+} from "./venue/session-commands.ts";
+import * as Sessions from "./venue/session-http.ts";
+import {
   ArchivedTableOutcome,
   ArchivedTableTypeOutcome,
   ArchiveTable,
@@ -220,6 +229,32 @@ export default Cloudflare.Worker(
                     Schema.encodeSync(RemoveSpecialDate)(command)
                   )
                   .pipe(Effect.orDie, Effect.flatMap(SavedRatesOutcome.from)),
+            })
+          ),
+          Layer.provide(Sessions.layer),
+          Layer.provide(
+            Layer.succeed(Sessions.SessionCommands)({
+              readBoard: (request) =>
+                venues
+                  .getByName(request.venueId)
+                  .readBoard(Schema.encodeSync(ReadBoard)(request))
+                  .pipe(Effect.orDie, Effect.flatMap(BoardOutcome.from)),
+              startSession: (command) =>
+                venues
+                  .getByName(command.venueId)
+                  .startSession(Schema.encodeSync(StartSession)(command))
+                  .pipe(
+                    Effect.orDie,
+                    Effect.flatMap(StartedSessionOutcome.from)
+                  ),
+              stopSession: (command) =>
+                venues
+                  .getByName(command.venueId)
+                  .stopSession(Schema.encodeSync(StopSession)(command))
+                  .pipe(
+                    Effect.orDie,
+                    Effect.flatMap(StoppedSessionOutcome.from)
+                  ),
             })
           ),
           Layer.provide(Tables.layer),

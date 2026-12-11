@@ -1,5 +1,4 @@
-import type { DateTime } from "effect";
-import { Effect, Layer, ManagedRuntime } from "effect";
+import { Clock, DateTime, Option, Effect, Layer, ManagedRuntime } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { afterEach } from "vite-plus/test";
 
@@ -48,6 +47,12 @@ import type {
 } from "../../src/venue/role-commands.ts";
 import * as Roles from "../../src/venue/role-commands.ts";
 import type {
+  ReadBoard,
+  StartSession,
+  StopSession,
+} from "../../src/venue/session-commands.ts";
+import * as Sessions from "../../src/venue/session-commands.ts";
+import type {
   ArchiveTable,
   ArchiveTableType,
   ListTables,
@@ -56,7 +61,6 @@ import type {
   SaveTableType,
 } from "../../src/venue/table-commands.ts";
 import * as Tables from "../../src/venue/table-commands.ts";
-import { RunningSessions } from "../../src/venue/table-rows.ts";
 import type { makeDatabase } from "./sqlite-d1.ts";
 import { makeVenueStorage } from "./sqlite-do.ts";
 
@@ -80,8 +84,22 @@ export const makeVenueObject = (d1: ReturnType<typeof makeDatabase>) => {
   const storage = makeVenueStorage();
   const alarms: DateTime.Utc[] = [];
   const state = { erased: false };
-  // Sessions come in #59. Until then a test marks a Table as in play here.
-  const inPlay = new Set<string>();
+  // The server clock. It is the real one until a test sets it.
+  const real = Clock.Clock.defaultValue();
+  const time = { fixed: Option.none<number>() };
+
+  const millis = () =>
+    Option.getOrElse(time.fixed, () => real.currentTimeMillisUnsafe());
+
+  const clock: Clock.Clock = {
+    currentTimeMillisUnsafe: millis,
+    currentTimeMillis: Effect.sync(millis),
+    currentTimeNanosUnsafe: () => BigInt(millis()) * 1_000_000n,
+    currentTimeNanos: Effect.sync(() => BigInt(millis()) * 1_000_000n),
+    monotonicTimeNanosUnsafe: () => real.monotonicTimeNanosUnsafe(),
+    monotonicTimeNanos: real.monotonicTimeNanos,
+    sleep: (duration) => real.sleep(duration),
+  };
 
   const erase = () => {
     const tables = storage.sqlite
@@ -114,9 +132,7 @@ export const makeVenueObject = (d1: ReturnType<typeof makeDatabase>) => {
         erase: Effect.sync(erase),
         erased: Effect.sync(() => state.erased),
       }),
-      Layer.succeed(RunningSessions)({
-        onTable: (tableId) => Effect.sync(() => inPlay.has(tableId)),
-      }),
+      Layer.succeed(Clock.Clock)(clock),
       SecureRandom.layerWebCrypto
     )
   );
@@ -198,8 +214,36 @@ export const makeVenueObject = (d1: ReturnType<typeof makeDatabase>) => {
       await runtime.runPromise(
         Deletion.DeletedVenueOutcome.to(Deletion.deleteVenue(command))
       ),
-    /** Table ids with a running Session, as Start Session will record them. */
-    inPlay,
+    /**
+     * The server clock: `set` fixes it at an instant, `advance` moves it on
+     * by minutes, and `real` gives it back to the real time.
+     */
+    clock: {
+      set: (instant: string | DateTime.Utc) => {
+        time.fixed = Option.some(
+          DateTime.toEpochMillis(DateTime.makeUnsafe(instant))
+        );
+      },
+      advance: (minutes: number) => {
+        time.fixed = Option.some(millis() + minutes * 60_000);
+      },
+      real: () => {
+        time.fixed = Option.none();
+      },
+    },
+    /** Each Board call answers its encoded outcome, as the real object does. */
+    readBoard: async (request: ReadBoard) =>
+      await runtime.runPromise(
+        Sessions.BoardOutcome.to(Sessions.readBoard(request))
+      ),
+    startSession: async (command: StartSession) =>
+      await runtime.runPromise(
+        Sessions.StartedSessionOutcome.to(Sessions.startSession(command))
+      ),
+    stopSession: async (command: StopSession) =>
+      await runtime.runPromise(
+        Sessions.StoppedSessionOutcome.to(Sessions.stopSession(command))
+      ),
     /** Each Table call answers its encoded outcome, as the real object does. */
     listTables: async (request: ListTables) =>
       await runtime.runPromise(

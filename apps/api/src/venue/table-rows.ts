@@ -6,23 +6,8 @@ import {
   TableTypeId,
   TableTypeName,
 } from "@qulo/domain";
-import { Context, Effect, Layer, Schema } from "effect";
+import { Effect, Schema } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
-
-/**
- * Whether a Session is running on a Table. A Table with one can't be
- * archived or moved to another Table type. Until Sessions exist, none runs;
- * Start Session (#59) answers from its own tables instead.
- */
-export class RunningSessions extends Context.Service<
-  RunningSessions,
-  { readonly onTable: (tableId: TableId) => Effect.Effect<boolean> }
->()("api/venue/RunningSessions") {}
-
-/** No Session runs yet, so no Table is in play. */
-export const noRunningSessions = Layer.succeed(RunningSessions)({
-  onTable: () => Effect.succeed(false),
-});
 
 const TableTypeRow = Schema.Struct({ id: TableTypeId, name: TableTypeName });
 
