@@ -8,7 +8,7 @@ Use these words in code, events, the UI and docs. When a word under _Avoid_ show
 
 **Venue**: One billiard hall, and the tenant in Qulo. All of its data is separate from every other **Venue**. A **Venue** is either real or a **Demo venue**. _Avoid_: Tenant (in the UI), workspace, store, outlet, branch
 
-**User**: A person who signs in to Qulo with Google or a **Magic link**. A **User** can be a **Member** of a **Venue**. _Avoid_: Account, customer
+**User**: A person who signs in to Qulo with Google or a **Magic link**. A **User** can be a **Member** of a **Venue**. A **User** can delete their account: they leave every **Venue**, and their email and name are erased. _Avoid_: Account (as a name for the person; "delete your account" is fine), customer
 
 **Member**: A **User** inside one **Venue**, with one **Role**. _Avoid_: Staff (fine in UI copy, not in code), employee
 

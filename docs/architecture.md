@@ -121,9 +121,9 @@ The **Board** does not go through the queue. The `VenueObject` pushes to WebSock
 
 | Table | Holds |
 | --- | --- |
-| `users` | id, email, name, Google subject, created at |
+| `users` | id, email, name, Google subject, created at, and when the account was deleted. A deleted account keeps only its id: see [Deleting an account](#deleting-an-account). Every read skips it. |
 | `auth_sessions` | hashed token, user, expires at |
-| `magic_links` | hashed token, email, expires at (15 minutes), used at |
+| `magic_links` | hashed token, email, expires at (15 minutes), used at. Deleting an account erases the email and marks its links used, and keeps the rows so the daily count of sign-in emails holds. |
 | `venues` | id, name, owner, the id of the **Event** that last set the owner, demo flag, expires at (demo only), created at. Only a newer `OwnerHandedOver` moves the owner. |
 | `roles` | venue, id, name, **Permissions**, and the id of the **Event** that last saved it. A copy of the `VenueObject`'s `roles`. A `RoleSaved` changes the row only if it is newer than that **Event**, so a late repeat never undoes a later edit. |
 | `memberships` | venue, user, role id, the id of the **Event** that last wrote it, and when the **Member** was removed. A copy of the `VenueObject`'s `members`. Only a newer **Event** changes a row, so a late repeat never undoes a later change. A removed **Member** keeps a row with `removed_at` set, so a late older **Event** can't bring them back, and every read skips it. |
@@ -173,13 +173,30 @@ In M1 the `VenueObject` deletes the D1 rows itself (ADR 0007). M4 moves that int
 
 While D1 is down, D1 still lists the deleted **Venue**, the way it lags after any **Command** ([ADR 0007](./adr/0007-venue-object-writes-its-d1-rows.md)). Every page that asks the `VenueObject` gets 404. The former **Owner** can create a new **Venue** once the `venues` row is gone, because the one-**Venue** rule reads `venues.owner_id`.
 
+### Deleting an account
+
+A **User** deletes their account on the Account page, after typing their own email. It must never leave half an account, so it runs in four steps, and a retry finishes the job:
+
+1. The Worker checks `can()` with `DeleteAccount`, from D1's `venues.owner_id`. An **Owner** is refused with `owns-a-venue`: they hand over the **Owner** **Role** or delete the **Venue** first, because every **Venue** keeps exactly one **Owner**.
+2. The **User** leaves every **Venue** D1 lists for them, through each `VenueObject`'s Leave Venue **Command**, with the **User** as actor. Each writes `MemberRemoved.v1` and its D1 row, as leaving by hand does. A **Venue** they already left, or one that is deleted, counts as left. If the `VenueObject` says they are its **Owner**, the delete is refused as in step 1.
+3. Only when every **Venue** is left, one D1 batch deletes their **auth sessions**, erases the email of their **Magic links** and marks them used, and clears the `users` row: the email becomes `deleted:<id>`, which is not an email, and the name and Google subject become null. If any **Venue** fails, nothing about the account is deleted, and the page asks the **User** to try again.
+4. The Worker clears the auth session cookie. The web app shows the sign-in page with a notice.
+
+The `users` row stays, with only its id, because removed `memberships` rows point at it, and they keep a late older **Event** from bringing the **Member** back ([ADR 0007](./adr/0007-venue-object-writes-its-d1-rows.md)). Deleting the row would cascade to them. The email can sign up again, by **Magic link** or Google, as a new **User** with a new id and no **Memberships**. Pending **Invites** to the email stay, so the new **User** can accept them, and **Invites** the **User** sent stay valid.
+
+**Events** never change, so the **Event** logs of the **Venues** keep the old **User** id, such as the actor of each **Event**. Nothing links that id to a person any more, but `MemberInvited.v1` holds the invited email, and so does D1's copy in `invites`.
+
+One request leaves at most 20 **Venues**, 5 at a time. Each is one call to a `VenueObject`, and the Worker's own work is a few D1 queries, whatever the count, so a request stays far inside the Free plan's 50 D1 queries and 1,000 calls to Cloudflare services per request, and its 10 ms of CPU: the Worker only encodes each call and waits. A **User** in more than 20 **Venues** gets "try again", and each try leaves the next 20.
+
+What it doesn't cover: a **Venue** D1 doesn't list yet, because the `VenueObject`'s D1 write is behind, isn't left. Its `VenueObject` keeps the old id as a **Member**. Nobody can sign in as that id, and the Members page doesn't show it.
+
 ## Sign-in and authorization
 
 - **Google**: OpenID Connect with PKCE, a nonce, and a `state` kept in a signed cookie for 10 minutes. A Google account joins the User with the same verified email. After that, the account finds its User even if its email changes.
 - **Magic link**: a random token, stored only as a hash, single use, and expired after 15 minutes. Sent through Resend. A `returnTo` path in the link, such as an **Invite** link, opens after sign-in. Only a path of the app is kept.
 - **Invite**: a random token, stored only as a hash, that works once and expires after 7 days. The Worker sends the email through the `Mailer` right after the `VenueObject` saves the **Invite**, and the inviter can always copy the link. Accepting needs an **Auth session** with the invited email. The token hash is in `MemberInvited.v1`, so the link can't be rebuilt from the **Event**.
 - **Auth session**: a random token in an `HttpOnly`, `Secure`, `SameSite=Lax` cookie, stored as a hash in D1.
-- **Policy**: one pure function, `can(actor, action, resource)`, in `packages/domain`. The `VenueObject` finds the actor for a **Command** in its own `members` and `roles` tables, not in the D1 copy. Before that, the Worker checks the membership in D1, so a **User** who isn't a **Member** gets 404. A **Member** without the **Permission** gets 403 with the reason from `can()`. Each **Venue** makes its own **Roles** from a fixed list of **Permissions**. The built-in **Owner** holds every **Permission**. Rules on top: only the **Owner** deletes the **Venue** or hands over the **Owner** **Role**, nobody grants a **Permission** they don't hold, nobody edits the **Role** they hold or changes their own **Role**, the **Owner** can't be removed or given another **Role**, a new **Owner** can't own another **Venue**, any **Member** but the **Owner** may leave without a **Permission**, a **Role** that **Members** or pending **Invites** hold can't be deleted, a paid **Bill** changes only through a **Correction**, and **Demo venues** can't send email or **Invites**. See [ADR 0006](./adr/0006-custom-roles-with-a-built-in-owner.md) and [ADR 0009](./adr/0009-overrides-and-corrections.md).
+- **Policy**: one pure function, `can(actor, action, resource)`, in `packages/domain`. The `VenueObject` finds the actor for a **Command** in its own `members` and `roles` tables, not in the D1 copy. Before that, the Worker checks the membership in D1, so a **User** who isn't a **Member** gets 404. A **Member** without the **Permission** gets 403 with the reason from `can()`. Each **Venue** makes its own **Roles** from a fixed list of **Permissions**. The built-in **Owner** holds every **Permission**. Rules on top: only the **Owner** deletes the **Venue** or hands over the **Owner** **Role**, nobody grants a **Permission** they don't hold, nobody edits the **Role** they hold or changes their own **Role**, the **Owner** can't be removed or given another **Role**, a new **Owner** can't own another **Venue**, any **Member** but the **Owner** may leave without a **Permission**, an **Owner** can't delete their account, a **Role** that **Members** or pending **Invites** hold can't be deleted, a paid **Bill** changes only through a **Correction**, and **Demo venues** can't send email or **Invites**. See [ADR 0006](./adr/0006-custom-roles-with-a-built-in-owner.md) and [ADR 0009](./adr/0009-overrides-and-corrections.md).
 
 See [ADR 0004](./adr/0004-google-and-magic-link-sign-in.md) for why we write sign-in ourselves.
 
@@ -242,7 +259,7 @@ What it doesn't prove: that workerd's storage, alarms and RPC behave like the st
 | 10 ms CPU per request | Pricing and policy are small, pure functions | Measure in M2, as `padukan` did. |
 | Queues: 10,000 operations a day, which is about 3,300 delivered messages | One message per alarm flush, not per event | Messages are kept for 24 hours on Free. |
 | D1: 5 million rows read and 100,000 rows written a day, 500 MB per database | Read models and receipts only | Venue data lives in Durable Objects, not D1. |
-| Durable Objects: 100,000 requests a day, counting RPC calls, incoming WebSocket messages and alarms | One RPC per **Command**, one alarm per event flush | Tablets send **Commands** over HTTP and only receive on the **Board** WebSocket, so the **Board** adds few requests. |
+| Durable Objects: 100,000 requests a day, counting RPC calls, incoming WebSocket messages and alarms | One RPC per **Command**, one alarm per event flush. Deleting an account makes one RPC per **Venue** the **User** leaves, at most 20 a request. | Tablets send **Commands** over HTTP and only receive on the **Board** WebSocket, so the **Board** adds few requests. |
 | Durable Objects: 13,000 GB-s of duration a day | Objects sleep between **Commands**, and **Board** sockets hibernate | Never keep an object awake with timers. |
 | Durable Objects SQLite: 5 million rows read and 100,000 rows written a day, 5 GB stored per account | A night of play writes a few hundred rows per venue | Free plan objects must use SQLite storage, which suits us. |
 | Resend: 3,000 emails a month, 100 a day | Magic links and invites | **Demo venues** send nothing. |

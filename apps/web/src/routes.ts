@@ -5,7 +5,8 @@ import { Route } from "effect/ui";
 export const AppRoute = Route.union({
   /**
    * `signInError` explains why a Google sign-in came back here. `notice`
-   * says why a Venue page sent the User here, such as after they left it.
+   * says why a Venue page sent the User here, such as after they left it,
+   * or, on the sign-in page, that they deleted their account.
    */
   Home: Route.make("/", {
     search: {
@@ -47,6 +48,8 @@ export const AppRoute = Route.union({
   VenueMembers: Route.make("/venues/:venueId/members", {
     params: { venueId: Schema.String },
   }),
+  /** The signed-in User's account, where they can delete it. */
+  Account: Route.make("/account"),
   /** One Venue the signed-in User is a Member of. */
   Venue: Route.make("/venues/:venueId", {
     params: { venueId: Schema.String },

@@ -9,6 +9,7 @@ import { afterEach } from "vite-plus/test";
 import * as Guard from "../../src/abuse/guard.ts";
 import * as RateLimiter from "../../src/abuse/rate-limiter.ts";
 import * as Turnstile from "../../src/abuse/turnstile.ts";
+import * as Account from "../../src/account/http.ts";
 import * as Auth from "../../src/auth/auth.ts";
 import type { GoogleClient } from "../../src/auth/google-sign-in.ts";
 import * as Mailer from "../../src/mail/mailer.ts";
@@ -81,9 +82,14 @@ export const makeApp = (options: AppOptions = {}) => {
     return created;
   };
 
+  // Venues whose VenueObject a test made unreachable: leaving one dies, as a
+  // failed RPC does in the Worker.
+  const unreachable = new Set<string>();
+
   const app = HttpApiBuilder.layer(Api).pipe(
     Layer.provide(SystemStub),
     Layer.provide(Venues.layer({ appUrl })),
+    Layer.provide(Account.layer),
     Layer.provide(
       Layer.succeed(Venues.VenueCommands)({
         createVenue: (command) =>
@@ -146,9 +152,12 @@ export const makeApp = (options: AppOptions = {}) => {
             async () => await venueObject(command.venueId).removeMember(command)
           ).pipe(Effect.flatMap(MemberOutcome.from)),
         leaveVenue: (command) =>
-          Effect.promise(
-            async () => await venueObject(command.venueId).leaveVenue(command)
-          ).pipe(Effect.flatMap(MemberOutcome.from)),
+          unreachable.has(command.venueId)
+            ? Effect.die(new Error("The VenueObject is unreachable"))
+            : Effect.promise(
+                async () =>
+                  await venueObject(command.venueId).leaveVenue(command)
+              ).pipe(Effect.flatMap(MemberOutcome.from)),
         deleteVenue: (command) =>
           Effect.promise(
             async () => await venueObject(command.venueId).deleteVenue(command)
@@ -227,6 +236,7 @@ export const makeApp = (options: AppOptions = {}) => {
     d1Outage: database.outage,
     holdNextD1Batch: database.holdNextBatch,
     venueObject,
+    unreachable,
   };
 };
 

@@ -16,6 +16,7 @@ import * as Str from "effect/String";
 import * as Guard from "./abuse/guard.ts";
 import { RateLimiter } from "./abuse/rate-limiter.ts";
 import * as Turnstile from "./abuse/turnstile.ts";
+import * as Account from "./account/http.ts";
 import * as Api from "./api.ts";
 import * as Auth from "./auth/auth.ts";
 import { Database } from "./database.ts";
@@ -137,6 +138,7 @@ export default Cloudflare.Worker(
           Layer.provide(
             Venues.layer({ appUrl: authOptions.magicLinks.appUrl })
           ),
+          Layer.provide(Account.layer),
           Layer.provide(
             Layer.succeed(Venues.VenueCommands)({
               createVenue: (command) =>

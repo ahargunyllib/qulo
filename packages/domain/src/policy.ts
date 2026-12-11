@@ -42,6 +42,11 @@ interface BillState {
 interface Actions {
   /** `ownsAVenue`: the User already owns a Venue. One account has one Venue. */
   readonly CreateVenue: { readonly ownsAVenue: boolean };
+  /**
+   * A User deletes their own account. `ownsAVenue`: they own a Venue, so they
+   * hand over the Owner Role or delete the Venue first.
+   */
+  readonly DeleteAccount: { readonly ownsAVenue: boolean };
   readonly DeleteVenue: object;
   /**
    * `toOwnsAVenue`: the Member who would take the Owner Role already owns
@@ -129,6 +134,7 @@ export type Action = { readonly [Tag in ActionTag]: ActionOf<Tag> }[ActionTag];
  * - `demo-venue`: a Demo venue can't send Invites or any email.
  * - `already-owner`: the Member is already the Owner.
  * - `owns-a-venue`: the User already owns a Venue, and an account has one.
+ *   For DeleteAccount: the User owns a Venue, so it needs another Owner first.
  * - `wrong-email`: the Invite is for another email than the User's.
  * - `already-member`: the User is already a Member of the Venue.
  * - `not-a-member`: the User isn't a Member of the Venue, so they can't leave it.
@@ -195,6 +201,11 @@ type Rules = { readonly [Tag in ActionTag]: Rule<Tag> };
 const rules: Rules = {
   // Any signed-in User may create a Venue and become its Owner.
   CreateVenue: (_actor, action) => [
+    when(action.ownsAVenue, { reason: "owns-a-venue" }),
+  ],
+  // A User's own account: any signed-in User, but never an Owner, since
+  // every Venue keeps exactly one Owner.
+  DeleteAccount: (_actor, action) => [
     when(action.ownsAVenue, { reason: "owns-a-venue" }),
   ],
   DeleteVenue: (actor) => [ownerOnly(actor)],

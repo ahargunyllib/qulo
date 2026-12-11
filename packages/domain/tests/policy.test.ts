@@ -94,6 +94,20 @@ const table: Table = {
       "owns-a-venue"
     ),
   ],
+  DeleteAccount: [
+    row(
+      "a signed-in User who owns no Venue",
+      user,
+      { _tag: "DeleteAccount", ownsAVenue: false },
+      "allowed"
+    ),
+    row(
+      "a signed-in User who owns a Venue",
+      user,
+      { _tag: "DeleteAccount", ownsAVenue: true },
+      "owns-a-venue"
+    ),
+  ],
   DeleteVenue: [
     row("the Owner", owner, { _tag: "DeleteVenue" }, "allowed"),
     row(
@@ -476,12 +490,14 @@ const table: Table = {
 };
 
 /**
- * Actions for a User who isn't a Member yet: creating a Venue, which doesn't
- * exist yet, and accepting an Invite.
+ * Actions for a User who isn't a Member yet, or that aren't about one Venue:
+ * creating a Venue, which doesn't exist yet, accepting an Invite, and
+ * deleting their own account.
  */
 const forUsers: ReadonlySet<ActionTag> = new Set([
   "CreateVenue",
   "AcceptInvite",
+  "DeleteAccount",
 ]);
 
 const outcome = (decision: Decision): Expected =>

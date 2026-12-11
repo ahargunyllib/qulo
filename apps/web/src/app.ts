@@ -64,6 +64,8 @@ export const AppNoDeps = Html.component({
                       route._tag === "Home"
                         ? route.search.signInError
                         : undefined,
+                    notice:
+                      route._tag === "Home" ? route.search.notice : undefined,
                     // An Invite link opens again after sign-in.
                     returnTo:
                       route._tag === "Invite"

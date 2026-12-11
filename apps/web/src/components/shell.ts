@@ -4,6 +4,7 @@ import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { SignOut } from "../api/auth.ts";
+import { AccountPage } from "../pages/account.ts";
 import { HomePage } from "../pages/home.ts";
 import { InvitePage } from "../pages/invite.ts";
 import { VenueDeletePage } from "../pages/venue-delete.ts";
@@ -67,6 +68,7 @@ const pageFor = (
               key: search.token,
               props: { token: search.token, user },
             }),
+      Account: () => AccountPage(h, { props: { user } }),
       Home: ({ search }) =>
         HomePage(h, {
           key: search.notice ?? "",
@@ -106,7 +108,10 @@ export const ShellNoDeps = Html.component({
       h.header.class("shell-bar").children(
         h.span.class("wordmark wordmark-small").children("Qulo"),
         h.div.class("shell-account").children(
-          h.span.class("muted").children(h.props.user.email),
+          h.a
+            .class("shell-email")
+            .attrs({ href: "/account", title: "Your account" })
+            .children(h.props.user.email),
           h.button
             .class("button button-quiet")
             .attr("type", "button")
