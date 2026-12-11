@@ -1,0 +1,203 @@
+# Architecture
+
+Qulo is one Cloudflare Worker written in Effect 4. Each **Venue** has a Durable Object that handles every write for that venue, one at a time, and keeps the venue's data in its own SQLite database. Each write also records **Events** in the same transaction. A queue carries those events to **Handlers** that build reports, store receipts, send email and clean up. Words in bold are defined in the [glossary](../GLOSSARY.md).
+
+## Stack (versions checked 11 December 2026)
+
+| Layer | Choice | Version |
+| --- | --- | --- |
+| Language and runtime | TypeScript on Cloudflare Workers. Node 24 and pnpm through Vite+ for tooling. |  |
+| Core | `effect` | 4.2.1 |
+| HTTP API | `effect/http-api`, with a typed client shared with the web app | in `effect` |
+| Venue data | `effect/sql` with `@effect/sql-sqlite-do`, inside each venue's Durable Object | 4.2.1 |
+| Shared data | `effect/sql` with `@effect/sql-d1` | 4.2.1 |
+| Schemas and events | `effect/Schema` tagged classes in `packages/domain` | in `effect` |
+| Web app | `effect/ui`, the same setup as `padukan`. Served as the Worker's Static Assets. | 4.2.1 |
+| Sign-in | Google OpenID Connect and magic links, written in Effect. See [ADR 0004](./adr/0004-google-and-magic-link-sign-in.md). | in `effect` |
+| Email | Resend, behind a `Mailer` service | free tier |
+| Bot protection | Cloudflare Turnstile | free |
+| Infrastructure | `alchemy`, `@alchemy.run/cloudflare` | 2.0.0 beta, pinned |
+| Testing | `@effect/vitest`, `@cloudflare/vitest-pool-workers` | pinned in M0 |
+| Tooling | Vite+ (`vp`): Oxlint and Oxfmt with Ultracite, tsgo, knip, Changesets | same as `padukan` |
+
+## Runtime topology
+
+```text
+                     qulo.ahargunyllib.dev
+                              │
+            ┌─────────────────▼──────────────────┐
+            │ Worker "qulo"                      │
+            │                                    │
+ browser ──▶│ Static Assets   (/, /app, receipts)│
+            │ fetch           (/api/*)           │──── D1: users, auth sessions,
+            │ queue           (event handlers)   │     memberships, venues,
+            │ scheduled       (cron jobs)        │     receipts, read models
+            └───────┬──────────────▲─────────────┘
+       commands,    │              │ batches of events
+       WebSockets   │              │
+            ┌───────▼──────────┐   │
+            │ VenueObject      │   │
+            │ (one per Venue)  │───┘ alarm sends unsent events
+            │ SQLite: tables,  │     to the "qulo-events" queue
+            │ sessions, orders,│
+            │ bills, events    │     failed 5 times ──▶ "qulo-events-dlq"
+            └──────────────────┘
+```
+
+- **One Worker** exports the `fetch`, `queue` and `scheduled` handlers and the `VenueObject` class. One deploy, one set of bindings, and same-origin cookies.
+- **`/api`** checks the auth session, looks up the user's **Role** in the venue, and forwards **Commands** to that venue's `VenueObject`. Reads for reports and receipts go to D1 and never touch the `VenueObject`.
+- **The `VenueObject`** handles **Commands** one at a time. It checks the policy, writes state and **Events** in one SQLite transaction, pushes the change to every connected **Board**, and sets an alarm to send the events on.
+- **The queue consumer** receives batches of **Events** and passes each one to every **Handler** that wants it.
+- **Cron** deletes expired **Demo venues** and resends events that an alarm missed.
+
+## Repository layout
+
+```text
+apps/
+  api/        Worker entry, VenueObject, HTTP handlers, queue handlers, alchemy.run.ts
+  web/        effect/ui web app, built to Static Assets
+packages/
+  domain/     Schemas, Events, pricing, policy, business day. Pure, no I/O.
+  api/        The HttpApi definition shared by api and web
+```
+
+`packages/domain` has no I/O at all. Pricing, the policy and the business day are plain functions, tested with tables of cases.
+
+## Writes: commands in the VenueObject
+
+Every change to a venue is a **Command** sent to its `VenueObject`:
+
+1. The Worker checks the auth session and the **Member**'s **Role** in D1.
+2. It calls the `VenueObject` with the **Command**, the actor and a correlation ID.
+3. The `VenueObject` loads what it needs from its SQLite database and runs the pure policy check, `can(actor, action, resource)`.
+4. It runs the domain logic and gets the new state and a list of **Events**.
+5. It writes the state and the **Events** in one transaction. Either both are saved or neither is.
+6. It sends the change to every WebSocket on the **Board**.
+7. It sets an alarm, if one isn't set already, to send the new **Events** on.
+
+Because the `VenueObject` handles one **Command** at a time, two cashiers can't start the same **Table**, and a **Bill** can't be paid twice. See [ADR 0002](./adr/0002-one-durable-object-per-venue.md).
+
+## Events: the outbox and the queue
+
+The `events` table in each venue's SQLite is append-only. It is the audit log and the outbox at the same time. See [ADR 0003](./adr/0003-event-log-as-outbox-with-queues.md).
+
+- **Event IDs** are UUIDv7, so they sort by time.
+- **Every event** carries `venueId`, `actorId`, `correlationId`, `occurredAt` and a versioned type, such as `SessionStarted.v1`.
+- **Sending.** The alarm reads unsent events in order and packs them into one queue message of up to 64 KB. Queues charge larger messages per 64 KB chunk. After the queue accepts it, the alarm marks them as sent. If sending fails, the alarm retries with backoff. A cron job also wakes any `VenueObject` with old unsent events.
+- **Receiving.** The consumer gets message batches and runs each event through the **Handlers** that want it. Delivery is at least once, so each **Handler** first records `(handler, event_id)` in D1 and skips events it has already seen.
+- **Failures.** A message that fails 5 times goes to `qulo-events-dlq`. The dead-letter queue is checked by hand, and its messages can be replayed.
+
+### Event catalog (v1)
+
+| Area | Events |
+| --- | --- |
+| Venue | `VenueCreated`, `VenueSettingsChanged`, `VenueDeleted` |
+| Members | `MemberInvited`, `InviteRevoked`, `MemberJoined`, `MemberRoleChanged`, `MemberRemoved` |
+| Setup | `TableTypeSaved`, `TableSaved`, `TableRemoved`, `RateRulesChanged`, `PackageSaved`, `MenuItemSaved`, `MenuItemAvailabilityChanged` |
+| Floor | `TableReserved`, `TableReservationCleared`, `SessionStarted`, `SessionMoved`, `SessionStopped` |
+| Orders | `OrderAdded`, `OrderVoided` |
+| Checkout | `DiscountApplied`, `BillPaid` |
+
+Every type ends in `.v1`. A merged event version never changes. A breaking change adds `.v2`, and **Handlers** accept both. CI fails when a merged event schema changes, the same way `padukan` protects merged migrations.
+
+### Handlers
+
+| Handler | Reacts to | Writes |
+| --- | --- | --- |
+| `reports` | `SessionStopped`, `OrderAdded`, `OrderVoided`, `BillPaid` | Daily revenue, table usage and item sales per **Business day** in D1 |
+| `receipts` | `BillPaid` | A frozen **Receipt** snapshot in D1, under a token that is hard to guess |
+| `email` | `MemberInvited` | The invite email, through the `Mailer`. Skipped for **Demo venues**. |
+| `cleanup` | `VenueDeleted` | Deletes the venue's memberships, invites, receipts and read models in D1 |
+
+The **Board** does not go through the queue. The `VenueObject` pushes to WebSockets directly, because queue batching adds seconds.
+
+## Data model
+
+### D1 (shared)
+
+| Table | Holds |
+| --- | --- |
+| `users` | id, email, name, Google subject, created at |
+| `auth_sessions` | hashed token, user, expires at |
+| `magic_links` | hashed token, email, expires at (15 minutes), used at |
+| `venues` | id, name, demo flag, expires at (demo only), created at |
+| `memberships` | venue, user, role |
+| `invites` | venue, email, role, hashed token, expires at |
+| `receipts` | token, venue, snapshot (JSON), paid at |
+| `report_daily_revenue`, `report_table_usage`, `report_item_sales` | read models per venue and **Business day** |
+| `handled_events` | handler, event id. Makes handlers safe to repeat. |
+
+Every query on venue data in D1 is scoped by a `venue_id` that comes from a checked membership, never from the request body.
+
+### VenueObject SQLite (one per venue)
+
+| Table | Holds |
+| --- | --- |
+| `settings` | time zone, business day cutoff, rounding step, minimum charge, tax, service charge |
+| `table_types`, `rate_rules`, `packages` | pricing setup |
+| `tables` | name, table type, reserved note |
+| `menu_categories`, `menu_items` | the menu, with prices and the available flag |
+| `sessions` | kind (open or package), package, started at, stopped at |
+| `segments` | session, table, started at, ended at |
+| `orders` | session, menu item, quantity, price copy, note, voided at |
+| `bills` | session, lines (JSON), totals, discount, payment method, paid at, paid by |
+| `events` | the append-only event log and outbox, with a `sent_at` column |
+| `migrations` | which schema migrations have run in this object |
+
+Schema migrations live in the code and run when a `VenueObject` starts, before it handles its first **Command**. Like events, merged migrations are append-only.
+
+## Sign-in and authorization
+
+- **Google**: OpenID Connect with PKCE and a signed, short-lived `state`.
+- **Magic link**: a random token, stored only as a hash, single use, and expired after 15 minutes. Sent through Resend.
+- **Auth session**: a random token in an `HttpOnly`, `Secure`, `SameSite=Lax` cookie, stored as a hash in D1.
+- **Policy**: one pure function, `can(actor, action, resource)`, in `packages/domain`. **Admins** can do everything. **Cashiers** run **Sessions**, **Orders** and checkout, and see today's report. Rules based on the resource: **Orders** can only be voided while the **Session** is unpaid, paid **Bills** never change, and **Demo venues** can't send email or **Invites**. See [ADR 0005](./adr/0005-authorization-policy.md).
+
+See [ADR 0004](./adr/0004-google-and-magic-link-sign-in.md) for why we write sign-in ourselves.
+
+## Demo venues
+
+1. "Try the demo" checks Turnstile, then creates a **Venue** with the demo flag and an expiry 24 hours ahead.
+2. The `VenueObject` loads seed data: tables, rates, a menu, a few running **Sessions** and two weeks of history.
+3. The visitor gets a temporary **User** and auth session and is the venue's **Admin**.
+4. Cron deletes expired **Demo venues** through the normal deletion path, so `VenueDeleted` cleans up D1.
+
+Seeded history is written straight into the read models instead of through the queue, so one demo costs a fixed, small number of queue messages.
+
+## Abuse protection
+
+- Turnstile protects "send magic link", "create demo venue" and sign-up.
+- Rate limits by IP address and by email on the same endpoints. They use the Workers Rate Limiting binding if the Free plan supports it (checked in M0). Otherwise they use a small counter in a Durable Object.
+
+## Observability
+
+Each HTTP request, **Command** and queue message writes one structured log line ("wide event") to Workers Logs. The line includes `venue_id`, `actor_id`, the command or event type, `event_id`, `correlation_id`, duration and outcome. One correlation ID follows a **Command** from the request to its **Events** and every **Handler** that ran.
+
+## Testing
+
+| Layer | What | Tool | In the required `Ready` check |
+| --- | --- | --- | --- |
+| Domain | Pricing, rounding, time window splits, packages, moves, policy, business day | `@effect/vitest`, tables of cases | Yes |
+| Integration | `VenueObject` commands, the outbox, the consumer, handlers, the HTTP API | `@cloudflare/vitest-pool-workers` with real D1, Durable Objects and Queues in Miniflare | Yes |
+| End to end | Demo, start a table, add an order, check out, open the receipt | A real browser | No, a separate job until the UI settles |
+
+## Cloudflare Free budget
+
+| Limit (Free) | Our usage | Notes |
+| --- | --- | --- |
+| 100,000 Worker requests a day | A busy venue: a few thousand | WebSocket messages to the **Board** are not requests. |
+| 10 ms CPU per request | Pricing and policy are small, pure functions | Measure in M2, as `padukan` did. |
+| Queues: 10,000 operations a day, which is about 3,300 delivered messages | One message per alarm flush, not per event | Messages are kept for 24 hours on Free. |
+| D1: 5 million rows read and 100,000 rows written a day, 500 MB per database | Read models and receipts only | Venue data lives in Durable Objects, not D1. |
+| Durable Objects with SQLite storage | One per venue, asleep when idle | Free plan limits are checked in M0 and recorded here. |
+| Resend: 3,000 emails a month, 100 a day | Magic links and invites | **Demo venues** send nothing. |
+| Static Assets | Free, unlimited |  |
+
+## Later (not v1)
+
+- Preview environments per pull request.
+- Shared-tablet PIN switching between cashiers.
+- Split bills.
+- Owners with more than one **Venue**.
+- Rebuilding read models by replaying the event log.
+- Privacy-friendly counts of page views and demo starts.
