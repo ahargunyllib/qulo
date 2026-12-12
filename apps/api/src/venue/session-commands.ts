@@ -8,6 +8,7 @@ import {
 } from "@qulo/api";
 import type { SessionKind, TableTypeId } from "@qulo/domain";
 import {
+  BillId,
   can,
   CorrelationId,
   lineView,
@@ -50,6 +51,7 @@ import {
   requireVenue,
   VenueGone,
 } from "./commands.ts";
+import { insertBill, loadBillOfSession } from "./order-rows.ts";
 import { loadPackages } from "./package-rows.ts";
 import { loadRatesOf } from "./rate-rows.ts";
 import { clearReservation } from "./reservation-commands.ts";
@@ -316,6 +318,7 @@ export const startSession = Effect.fn("VenueObject.startSession")(function* (
   const envelope = yield* envelopeOf(command, now);
   const sessionId = SessionId.make(yield* random.uuidV7());
   const segmentId = SegmentId.make(yield* random.uuidV7());
+  const billId = BillId.make(yield* random.uuidV7());
 
   return yield* sql.withTransaction(
     Effect.gen(function* () {
@@ -355,6 +358,9 @@ export const startSession = Effect.fn("VenueObject.startSession")(function* (
         },
         iso(now)
       );
+      // Every Session has exactly one Bill, from its start: its Orders go
+      // there.
+      yield* insertBill({ id: billId, sessionId, openedAt: iso(now) });
 
       yield* appendEvents([
         SessionStarted.make({
@@ -643,10 +649,17 @@ export const stopSession = Effect.fn("VenueObject.stopSession")(function* (
 
 /**
  * Whether the Session's Bill is paid. Only a Correction changes a paid Bill
- * (ADR 0009), so an Override of its times is refused then. Checkout (M3)
- * fills this in from the Session's Bill. Until then no Bill is paid.
+ * (ADR 0009), so an Override of its times is refused then. Checkout (#84)
+ * records a Bill paid. Until then no Bill is paid.
  */
-export const billPaidOf = (_sessionId: SessionId) => Effect.succeed(false);
+const billPaidOf = Effect.fn("VenueObject.billPaidOf")(function* (
+  sessionId: SessionId
+) {
+  return Option.exists(
+    yield* loadBillOfSession(sessionId),
+    (bill) => bill.paid
+  );
+});
 
 /**
  * The Overrides of one Session, one entry per Override, oldest first. Each

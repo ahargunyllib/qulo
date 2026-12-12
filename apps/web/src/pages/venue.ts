@@ -1,6 +1,7 @@
 import {
   actorOfMembership,
   can,
+  canAddOrders,
   canManageMembers,
   canManageMenu,
   canManageRates,
@@ -12,6 +13,7 @@ import {
   canOverrideSessionTimes,
   canStartSessions,
   canStopSessions,
+  canVoidOrders,
   ownerRoleId,
   VenueId,
 } from "@qulo/domain";
@@ -259,6 +261,9 @@ export const VenuePageNoDeps = Html.component({
               canStop: canStopSessions(value),
               canReserve: canReserveTables(value),
               canOverrideTimes: canOverrideSessionTimes(value),
+              canAddOrders: canAddOrders(value),
+              canVoidOrders: canVoidOrders(value),
+              canSetMenuAvailability: canSetMenuAvailability(value),
               canManageRates: canManageRates(value),
               canManageTables: canManageTables(value),
             },

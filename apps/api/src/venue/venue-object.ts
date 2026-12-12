@@ -95,6 +95,15 @@ import {
   setMenuItemAvailability,
 } from "./menu-commands.ts";
 import {
+  AddOrder,
+  addOrder,
+  BillOrdersOutcome,
+  ReadSessionOrders,
+  readSessionOrders,
+  VoidOrder,
+  voidOrder,
+} from "./order-commands.ts";
+import {
   ArchivedPackageOutcome,
   ArchivePackage,
   archivePackage,
@@ -224,6 +233,9 @@ const decodeStopSession = Schema.decodeUnknownEffect(StopSession);
 const decodeReadSessionTimes = Schema.decodeUnknownEffect(ReadSessionTimes);
 const decodeReserveTable = Schema.decodeUnknownEffect(ReserveTable);
 const decodeClearReservation = Schema.decodeUnknownEffect(ClearReservation);
+const decodeReadSessionOrders = Schema.decodeUnknownEffect(ReadSessionOrders);
+const decodeAddOrder = Schema.decodeUnknownEffect(AddOrder);
+const decodeVoidOrder = Schema.decodeUnknownEffect(VoidOrder);
 
 const decodeOverrideSessionTimes =
   Schema.decodeUnknownEffect(OverrideSessionTimes);
@@ -782,6 +794,31 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
             Effect.orDie,
             Effect.flatMap(clearTableReservation),
             ClearedReservationOutcome.to,
+            afterCall,
+            Effect.provide(services)
+          ),
+        /** Each Order call answers an encoded outcome: its value, or why it was refused. */
+        readSessionOrders: (request: typeof ReadSessionOrders.Encoded) =>
+          decodeReadSessionOrders(request).pipe(
+            Effect.orDie,
+            Effect.flatMap(readSessionOrders),
+            BillOrdersOutcome.to,
+            afterCall,
+            Effect.provide(services)
+          ),
+        addOrder: (command: typeof AddOrder.Encoded) =>
+          decodeAddOrder(command).pipe(
+            Effect.orDie,
+            Effect.flatMap(addOrder),
+            BillOrdersOutcome.to,
+            afterCall,
+            Effect.provide(services)
+          ),
+        voidOrder: (command: typeof VoidOrder.Encoded) =>
+          decodeVoidOrder(command).pipe(
+            Effect.orDie,
+            Effect.flatMap(voidOrder),
+            BillOrdersOutcome.to,
             afterCall,
             Effect.provide(services)
           ),

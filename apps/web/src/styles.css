@@ -1206,6 +1206,162 @@ select.input {
   resize: vertical;
 }
 
+/* Orders on a Session's Bill. They open inside the Table's card, which then
+   takes the whole row, or under an Awaiting payment row. A voided Order stays
+   on the list, struck through, with its reason. */
+
+.board-food {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.9375rem;
+}
+
+.board-awaiting-money {
+  display: grid;
+  justify-items: end;
+  gap: 0.125rem;
+}
+
+.board-awaiting-food {
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.board-awaiting-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  grid-column: 1 / -1;
+}
+
+.board-awaiting-actions > .board-action {
+  width: auto;
+}
+
+.order-list,
+.order-menu {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.order-row {
+  display: grid;
+  gap: 0.25rem;
+  padding-bottom: 0.5rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.order-head,
+.order-picked {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-weight: 600;
+}
+
+.order-row:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.order-row[data-voided] .order-head {
+  color: var(--text-muted);
+  text-decoration: line-through;
+}
+
+.order-note,
+.order-void-reason {
+  font-size: 0.9375rem;
+}
+
+.order-void {
+  justify-self: start;
+  min-height: var(--tap);
+}
+
+.order-menu-title,
+.order-category {
+  margin: 0;
+}
+
+.order-menu-title {
+  font-size: 1.0625rem;
+  font-weight: 650;
+}
+
+.order-category {
+  color: var(--text-muted);
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
+.order-menu {
+  grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+}
+
+.order-menu-item {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.order-pick {
+  justify-content: space-between;
+  gap: 0.5rem;
+  min-height: calc(var(--tap) + 0.25rem);
+  text-align: left;
+}
+
+.order-pick[aria-pressed="true"] {
+  border-color: var(--accent);
+}
+
+.order-pick:disabled {
+  cursor: default;
+  opacity: 0.75;
+}
+
+.order-pick-name {
+  overflow-wrap: anywhere;
+}
+
+.order-flip {
+  min-height: 2.25rem;
+  font-size: 0.875rem;
+}
+
+.order-stepper {
+  display: grid;
+  grid-template-columns: var(--tap) 5rem var(--tap);
+  gap: 0.5rem;
+}
+
+.order-quantity {
+  min-height: var(--tap);
+  font-size: 1.125rem;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.order-form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.order-form-actions > .button {
+  min-height: var(--tap);
+}
+
 /* Menu */
 
 .menu-item-terms {
@@ -1224,4 +1380,8 @@ select.input {
   color: var(--warning-text);
   font-size: 0.875rem;
   font-weight: 600;
+}
+
+.order-pick .menu-sold-out {
+  white-space: nowrap;
 }

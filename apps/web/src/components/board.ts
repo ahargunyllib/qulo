@@ -30,6 +30,7 @@ import {
   StopSession,
 } from "../api/board.ts";
 import { ClearReservation, ReserveTable } from "../api/reservations.ts";
+import { OrdersPanel } from "./orders.ts";
 import { rupiahText } from "./rate-windows.ts";
 import { SessionTimesPanel } from "./session-times.ts";
 
@@ -103,6 +104,9 @@ export const BoardMessage = UiSchema.TaggedEnum({
   /** Opens a Session's times: the form to fix them, and their history. */
   PressedTimes: { sessionId: Schema.String },
   PressedCloseTimes: {},
+  /** Opens the Orders on a Session's Bill. */
+  PressedOrders: { sessionId: Schema.String },
+  PressedCloseOrders: {},
 });
 
 const Message = BoardMessage;
@@ -394,6 +398,9 @@ export const BoardViewNoDeps = Html.component({
     canStop: Schema.Boolean,
     canReserve: Schema.Boolean,
     canOverrideTimes: Schema.Boolean,
+    canAddOrders: Schema.Boolean,
+    canVoidOrders: Schema.Boolean,
+    canSetMenuAvailability: Schema.Boolean,
     canManageRates: Schema.Boolean,
     canManageTables: Schema.Boolean,
   }),
@@ -418,6 +425,8 @@ export const BoardViewNoDeps = Html.component({
     savingReservation: Schema.NullOr(Schema.String),
     /** The Session whose times are open. */
     timesOf: Schema.NullOr(Schema.String),
+    /** The Session whose Orders are open. */
+    ordersOf: Schema.NullOr(Schema.String),
   }),
   message: BoardMessage,
   queries: {
@@ -451,6 +460,7 @@ export const BoardViewNoDeps = Html.component({
     noteDraft: "",
     savingReservation: null,
     timesOf: null,
+    ordersOf: null,
   }),
   update: {
     BoardArrived: ($, { serverNow }) =>
@@ -665,6 +675,7 @@ export const BoardViewNoDeps = Html.component({
     PressedTimes: ($, { sessionId }) =>
       $.evolve({
         timesOf: sessionId,
+        ordersOf: null,
         moving: null,
         choosing: null,
         reservingFor: null,
@@ -673,6 +684,18 @@ export const BoardViewNoDeps = Html.component({
         notice: null,
       }),
     PressedCloseTimes: ($) => $.evolve({ timesOf: null }),
+    PressedOrders: ($, { sessionId }) =>
+      $.evolve({
+        ordersOf: sessionId,
+        timesOf: null,
+        moving: null,
+        choosing: null,
+        reservingFor: null,
+        confirmingStop: null,
+        problem: null,
+        notice: null,
+      }),
+    PressedCloseOrders: ($) => $.evolve({ ordersOf: null }),
   },
   subscriptions: ($) => [
     // The clock ticks only while a Table is playing.
@@ -1223,6 +1246,52 @@ export const BoardViewNoDeps = Html.component({
           })
         );
 
+    const ordersView = (sessionId: string, title: string) =>
+      h.section
+        .class("board-times-panel stack-tight")
+        .attr("aria-label", title)
+        .children(
+          h.div
+            .class("board-times-head")
+            .children(
+              h.h3.class("board-move-title").children(title),
+              h.button
+                .class("button button-quiet")
+                .attr("type", "button")
+                .on("click", Message.PressedCloseOrders())
+                .children("Close")
+            ),
+          OrdersPanel(h, {
+            key: sessionId,
+            props: {
+              venueId: h.props.venueId,
+              sessionId,
+              canAdd: h.props.canAddOrders,
+              canVoid: h.props.canVoidOrders,
+              canSetAvailability: h.props.canSetMenuAvailability,
+            },
+          })
+        );
+
+    /** Opens the Orders on a Session's Bill, for every Member. */
+    const ordersButton = (sessionId: string) =>
+      h.button
+        .class("button button-quiet board-action")
+        .attr("type", "button")
+        .on("click", Message.PressedOrders({ sessionId }))
+        .children("Orders");
+
+    /** What the Orders on a Session's Bill cost, once there are some. */
+    const foodLine = (ordersTotal: number) =>
+      ordersTotal > 0
+        ? h.p
+            .class("board-food")
+            .children(
+              h.span.children("Food and drinks"),
+              h.span.class("money").children(rupiahText(ordersTotal))
+            )
+        : null;
+
     /**
      * Opens a Session's times: "Fix times" for a Member who may, else its
      * history once an Override changed them. None otherwise.
@@ -1285,6 +1354,7 @@ export const BoardViewNoDeps = Html.component({
           const confirming = model.confirmingStop === session.sessionId;
           const moving = model.moving === session.sessionId;
           const timing = model.timesOf === session.sessionId;
+          const ordering = model.ordersOf === session.sessionId;
           const now = nowOf(read);
 
           const phase = Option.map(session.package, (running) =>
@@ -1306,7 +1376,7 @@ export const BoardViewNoDeps = Html.component({
 
           return h.li
             .class(
-              moving || timing
+              moving || timing || ordering
                 ? "board-table board-table-moving"
                 : "board-table"
             )
@@ -1324,6 +1394,7 @@ export const BoardViewNoDeps = Html.component({
                 onSome: (running) =>
                   packageBody(priced, running, now, time, reservation),
               }),
+              foodLine(session.ordersTotal),
               editingNote ? reserveForm(table) : null,
               moving ? movePicker(read, table, session) : null,
               timing
@@ -1333,7 +1404,10 @@ export const BoardViewNoDeps = Html.component({
                     `Times on Table ${table.name}`
                   )
                 : null,
-              !confirming && !moving && !editingNote && !timing
+              ordering
+                ? ordersView(session.sessionId, `Orders on Table ${table.name}`)
+                : null,
+              !confirming && !moving && !editingNote && !timing && !ordering
                 ? h.div.class("board-actions").children(
                     h.props.canMove
                       ? h.button
@@ -1359,6 +1433,7 @@ export const BoardViewNoDeps = Html.component({
                           )
                           .children("Stop")
                       : null,
+                    ordersButton(session.sessionId),
                     timesButton(session.sessionId, session.timesOverridden)
                   )
                 : null,
@@ -1465,16 +1540,43 @@ export const BoardViewNoDeps = Html.component({
                         fixedBadge(session.timesOverridden)
                       ),
                     h.span
-                      .class("money")
-                      .children(rupiahText(session.tableTime)),
-                    model.timesOf === session.sessionId
+                      .class("board-awaiting-money")
+                      .children(
+                        h.span
+                          .class("money")
+                          .attr("title", "Table time")
+                          .children(rupiahText(session.tableTime)),
+                        session.ordersTotal > 0
+                          ? h.span
+                              .class("muted board-awaiting-food")
+                              .children(
+                                `+ ${rupiahText(session.ordersTotal)} food and drinks`
+                              )
+                          : null
+                      ),
+                    model.timesOf === session.sessionId ||
+                      model.ordersOf === session.sessionId
                       ? null
-                      : timesButton(session.sessionId, session.timesOverridden),
+                      : h.div
+                          .class("board-awaiting-actions")
+                          .children(
+                            ordersButton(session.sessionId),
+                            timesButton(
+                              session.sessionId,
+                              session.timesOverridden
+                            )
+                          ),
                     model.timesOf === session.sessionId
                       ? timesView(
                           read,
                           session.sessionId,
                           `Times on Table ${session.tableName}`
+                        )
+                      : null,
+                    model.ordersOf === session.sessionId
+                      ? ordersView(
+                          session.sessionId,
+                          `Orders on Table ${session.tableName}`
                         )
                       : null
                   )
@@ -1488,7 +1590,7 @@ export const BoardViewNoDeps = Html.component({
           h.p
             .class("muted")
             .children(
-              "Checkout comes later. Until then, take payment as you do now."
+              "Checkout comes later. Until then, take payment as you do now, for table time and food and drinks."
             )
         );
     };

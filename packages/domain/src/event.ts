@@ -9,6 +9,13 @@ import {
   MenuItemName,
   MenuItemPrice,
 } from "./menu.ts";
+import {
+  BillId,
+  OrderId,
+  OrderNote,
+  OrderQuantity,
+  VoidReason,
+} from "./order.ts";
 import { PackageId, PackageName } from "./package.ts";
 import { Permission } from "./permission.ts";
 import { Rupiah } from "./pricing/money.ts";
@@ -591,6 +598,45 @@ export const SessionTimesOverridden = makeEvent("SessionTimesOverridden.v1", {
 
 export type SessionTimesOverridden = typeof SessionTimesOverridden.Type;
 
+/**
+ * A Member added an Order to a Bill, at `occurredAt` by the server clock:
+ * `quantity` of the Menu item `menuItemId`, with an optional `note`. `name`
+ * and `unitPrice` are copied from the Menu item then, so editing or
+ * archiving it later never changes the Order. `sessionId` is the Session
+ * whose Bill it is, and empty for a Counter sale.
+ */
+export const OrderAdded = makeEvent("OrderAdded.v1", {
+  orderId: OrderId,
+  billId: BillId,
+  sessionId: Schema.OptionFromNullOr(SessionId),
+  menuItemId: MenuItemId,
+  name: MenuItemName,
+  unitPrice: Rupiah,
+  quantity: OrderQuantity,
+  note: Schema.OptionFromNullOr(OrderNote),
+});
+
+export type OrderAdded = typeof OrderAdded.Type;
+
+/**
+ * A Member voided an Order before its Bill was paid, with a `reason`. The
+ * Order stays on record and isn't billed. `menuItemId`, `name`, `unitPrice`
+ * and `quantity` are the Order's, so a report takes it back out without
+ * reading the Order.
+ */
+export const OrderVoided = makeEvent("OrderVoided.v1", {
+  orderId: OrderId,
+  billId: BillId,
+  sessionId: Schema.OptionFromNullOr(SessionId),
+  menuItemId: MenuItemId,
+  name: MenuItemName,
+  unitPrice: Rupiah,
+  quantity: OrderQuantity,
+  reason: VoidReason,
+});
+
+export type OrderVoided = typeof OrderVoided.Type;
+
 /** Every Event a Venue writes. */
 export const VenueEvent = Schema.Union([
   VenueCreatedV1,
@@ -628,6 +674,8 @@ export const VenueEvent = Schema.Union([
   TableReservationCleared,
   SessionMoved,
   SessionTimesOverridden,
+  OrderAdded,
+  OrderVoided,
 ]);
 
 export type VenueEvent = typeof VenueEvent.Type;

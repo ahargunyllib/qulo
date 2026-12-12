@@ -40,6 +40,11 @@ import {
   SetMenuItemAvailability,
 } from "../src/venue/menu-commands.ts";
 import {
+  AddOrder,
+  ReadSessionOrders,
+  VoidOrder,
+} from "../src/venue/order-commands.ts";
+import {
   ArchivePackage,
   ListPackages,
   SavePackage,
@@ -193,7 +198,7 @@ const createRackAndRoll = (correlationId: string) =>
  * to 4, a Package and a Special date, and Spare has no Tables. The Floor
  * Role has no holders. A Session runs on Table 1 since 30 minutes ago, and
  * Table 2 is Reserved. The Menu has Drinks, with Iced tea and Coffee, and
- * Seasonal, with no Menu items.
+ * Seasonal, with no Menu items. The Session's Bill has one Coffee.
  */
 const rackAndRoll = async (): Promise<World> => {
   const world = blankWorld();
@@ -313,6 +318,18 @@ const rackAndRoll = async (): Promise<World> => {
       )
     );
   }
+
+  done(
+    await venue.addOrder(
+      Schema.decodeSync(AddOrder)({
+        ...base,
+        sessionId: idOf("SELECT id FROM sessions"),
+        menuItemId: idOf("SELECT id FROM menu_items WHERE name = 'Coffee'"),
+        quantity: 1,
+        note: null,
+      })
+    )
+  );
 
   venue.clock.advance(30);
 
@@ -825,6 +842,40 @@ const cases = {
           ...asAna,
           correlationId,
           tableId: tableId(world, "2"),
+        })
+      ),
+  },
+  readSessionOrders: {
+    reads: true,
+    call: async (world) =>
+      await world.venue.readSessionOrders(
+        Schema.decodeSync(ReadSessionOrders)({
+          ...asAna,
+          sessionId: sessionId(world),
+        })
+      ),
+  },
+  addOrder: {
+    call: async (world, correlationId) =>
+      await world.venue.addOrder(
+        Schema.decodeSync(AddOrder)({
+          ...asAna,
+          correlationId,
+          sessionId: sessionId(world),
+          menuItemId: menuItemId(world, "Iced tea"),
+          quantity: 2,
+          note: "No sugar",
+        })
+      ),
+  },
+  voidOrder: {
+    call: async (world, correlationId) =>
+      await world.venue.voidOrder(
+        Schema.decodeSync(VoidOrder)({
+          ...asAna,
+          correlationId,
+          orderId: world.idOf("SELECT id FROM orders"),
+          reason: "Customer changed their mind",
         })
       ),
   },

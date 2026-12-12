@@ -8,6 +8,8 @@ export * from "./member.ts";
 
 export * from "./menu.ts";
 
+export * from "./order.ts";
+
 export * from "./package.ts";
 
 export * from "./permission.ts";

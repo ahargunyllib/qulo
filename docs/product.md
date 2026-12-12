@@ -56,9 +56,11 @@ Defaults fit Indonesian venues: prices in rupiah, the Asia/Jakarta time zone, an
 
 ### Sell food and drinks
 
-- Add **Orders** to a running **Session**, with a quantity and a note.
-- Void an **Order** while its **Session** is still unpaid.
-- Mark a **Menu item** sold out when it runs out, and available again when it is back. It needs `set-menu-availability`, which the Cashier **Role** starts with. The Menu page has the button now, and the places that add **Orders** will have it too. A sold-out **Menu item** can't be ordered.
+- Every **Session** has exactly one **Bill**, opened when it starts, and its **Orders** belong to that **Bill**. A **Counter sale** is a **Bill** with **Orders** and no **Session**.
+- "Orders" on a Playing or Time's up **Table**'s card or an "Awaiting payment" row opens the **Orders** on the **Session**'s **Bill**. Any **Member** can see them. A **Member** with `add-orders` picks one available **Menu item**, a quantity from 1 to 99 and an optional note of up to 100 characters. The **Order** copies the **Menu item**'s name and price, so editing or archiving the **Menu item** later never changes it.
+- The picker shows the active **Menu items** by **Menu category**, in the **Venue**'s order, and hides archived ones. A sold-out **Menu item** is marked and can't be ordered. A **Member** with `set-menu-availability` marks a **Menu item** sold out or available again from the picker, as on the Menu page. It needs `set-menu-availability`, which the Cashier **Role** starts with.
+- A **Member** with `void-orders` voids an **Order** with a reason of up to 200 characters, until the **Bill** is paid. A voided **Order** stays on the list, struck through, with who voided it and why, and isn't billed. Voiding it again is refused.
+- The **Table**'s card and the "Awaiting payment" row show what the **Orders** that aren't voided cost, as "Food and drinks", once there are some. Every tablet shows a change within a second. The Cashier **Role** starts with `add-orders` and `void-orders`.
 
 ### Check out
 
