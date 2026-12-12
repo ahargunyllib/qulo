@@ -4,6 +4,7 @@ import { D1Client } from "@effect/sql-d1";
 import { SqliteClient } from "@effect/sql-sqlite-do";
 import { boardPing, boardPong } from "@qulo/api";
 import { UserId, Venue, VenueId } from "@qulo/domain";
+import { RuntimeContext } from "alchemy/RuntimeContext";
 import type { NativeDurableObjectState } from "alchemy/Workers/Workerd/DurableObjectState";
 import { DateTime, Effect, Layer, Option, Ref, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
@@ -11,6 +12,7 @@ import { HttpServerRequest, HttpServerResponse } from "effect/http";
 import * as Str from "effect/String";
 
 import { Database } from "../database.ts";
+import { Events } from "../events/queues.ts";
 import {
   BalanceOwedOutcome,
   BalancesOwedOutcome,
@@ -46,7 +48,6 @@ import {
   watchBoard,
 } from "./board-feed.ts";
 import {
-  catchUpD1,
   ChangeSettings,
   changeSettings,
   CreateVenue,
@@ -148,6 +149,14 @@ import {
   VoidOrder,
   voidOrder,
 } from "./order-commands.ts";
+import {
+  EventQueue,
+  EventQueueFailed,
+  outboxesBehindLayer,
+  ResendEvents,
+  resendEvents,
+  runAlarm,
+} from "./outbox.ts";
 import {
   ArchivedPackageOutcome,
   ArchivePackage,
@@ -300,6 +309,8 @@ const decodeApplyDiscount = Schema.decodeUnknownEffect(ApplyDiscount);
 
 const decodeOverrideOrder = Schema.decodeUnknownEffect(OverrideOrder);
 
+const decodeResendEvents = Schema.decodeUnknownEffect(ResendEvents);
+
 const decodeOverrideLine = Schema.decodeUnknownEffect(OverrideLine);
 
 const decodePayBill = Schema.decodeUnknownEffect(PayBill);
@@ -395,6 +406,8 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
       columnNames
     );
 
+    const events = yield* Cloudflare.Queues.WriteQueue(Events);
+
     const state = yield* Cloudflare.DurableObjectState;
 
     return Effect.gen(function* () {
@@ -407,13 +420,33 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
       const services = yield* Layer.build(
         Layer.mergeAll(
           SqliteClient.layer({ storage: state.raw.storage, ...columnNames }),
-          D1Rows.layer.pipe(
+          Layer.merge(D1Rows.layer, outboxesBehindLayer).pipe(
             Layer.provide(Layer.succeed(D1Client.D1Client)(d1))
           ),
+          Layer.succeed(EventQueue)({
+            send: (messages) =>
+              events
+                .sendBatch(
+                  messages.map((body) => ({ body, contentType: "json" }))
+                )
+                .pipe(
+                  // The binding reads the object's env, so the context is only a type.
+                  Effect.provide(RuntimeContext.phantom),
+                  Effect.mapError(
+                    (error) => new EventQueueFailed({ message: error.message })
+                  )
+                ),
+          }),
           Layer.succeed(VenueAlarm)({
             wakeAt: (at) =>
               Effect.promise(async () => {
-                await state.raw.storage.setAlarm(DateTime.toEpochMillis(at));
+                const wanted = DateTime.toEpochMillis(at);
+                // Null while the alarm runs, so a wake set then always holds.
+                const current = await state.raw.storage.getAlarm();
+
+                if (current === null || current > wanted) {
+                  await state.raw.storage.setAlarm(wanted);
+                }
               }),
           }),
           Layer.succeed(VenueStorage)({
@@ -1030,8 +1063,16 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
             afterCall,
             Effect.provide(services)
           ),
+        /** Cron's wake for a Venue that D1 lists with old unsent Events. */
+        resendEvents: (request: typeof ResendEvents.Encoded) =>
+          decodeResendEvents(request).pipe(
+            Effect.flatMap(resendEvents),
+            Effect.provide(services),
+            Effect.orDie
+          ),
+        /** Sends unsent Events to the queue, then catches D1 up. */
         alarm: () =>
-          catchUpD1().pipe(
+          runAlarm().pipe(
             Effect.provide(services),
             Effect.catchCause((cause) =>
               Effect.logError("The VenueObject alarm failed", cause)
@@ -1039,5 +1080,10 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
           ),
       };
     });
-  }).pipe(Effect.provide(Cloudflare.D1.QueryDatabaseBinding))
+  }).pipe(
+    Effect.provide([
+      Cloudflare.D1.QueryDatabaseBinding,
+      Cloudflare.Queues.WriteQueueBinding,
+    ])
+  )
 ) {}

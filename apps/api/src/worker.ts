@@ -23,6 +23,8 @@ import * as Api from "./api.ts";
 import * as Auth from "./auth/auth.ts";
 import { Database } from "./database.ts";
 import * as Consumer from "./events/consumer.ts";
+import { DeadEvents, Events } from "./events/queues.ts";
+import * as Resend from "./events/resend.ts";
 import * as Mailer from "./mail/mailer.ts";
 import {
   BalanceOwedOutcome,
@@ -178,16 +180,6 @@ import {
 import * as Tables from "./venue/table-http.ts";
 import { VenueObject } from "./venue/venue-object.ts";
 
-/** Every Venue's Events, sent in batches by each VenueObject's alarm (ADR 0003). */
-export const Events = Cloudflare.Queues.Queue("Events", {
-  name: "qulo-events",
-});
-
-/** Messages that failed every retry. Kept for a person to inspect and replay. */
-export const DeadEvents = Cloudflare.Queues.Queue("DeadEvents", {
-  name: "qulo-events-dlq",
-});
-
 /** The Venue that `/api/health` pings. It never holds real data. */
 const healthVenue = "health";
 
@@ -243,6 +235,29 @@ export default Cloudflare.Worker(
     });
 
     yield* Consumer.consume(events, deadEvents);
+
+    // The D1 client every path uses, with snake_case columns in SQL.
+    const sqlLayer = SQL.D1Layer(d1, {
+      transformQueryNames: Str.camelToSnake,
+      transformResultNames: Str.snakeToCamel,
+    });
+
+    // Resends the Events an alarm missed, waking only the Venues D1 lists.
+    yield* Cloudflare.Workers.cron(Resend.resendSchedule, () =>
+      Resend.resendMissed().pipe(
+        Effect.provide(sqlLayer),
+        Effect.provideService(Resend.VenueOutboxes, {
+          resend: (venueId) =>
+            venues
+              .getByName(venueId)
+              .resendEvents({ venueId })
+              .pipe(Effect.orDie),
+        }),
+        Effect.catchCause((cause) =>
+          Effect.logError("Resending missed Events failed", cause)
+        )
+      )
+    );
 
     return {
       fetch: yield* HttpRouter.toHttpEffect(
@@ -851,12 +866,7 @@ export default Cloudflare.Worker(
             SecureRandom.layerWebCrypto,
             Digest.layerWebCrypto,
           ]),
-          Layer.provide(
-            SQL.D1Layer(d1, {
-              transformQueryNames: Str.camelToSnake,
-              transformResultNames: Str.snakeToCamel,
-            })
-          )
+          Layer.provide(sqlLayer)
         )
       ),
     };
@@ -869,6 +879,7 @@ export default Cloudflare.Worker(
       }),
       Cloudflare.D1.QueryDatabaseBinding,
       Cloudflare.Queues.EventSourceLive,
+      Cloudflare.Workers.CronEventSourceLive,
       Cloudflare.Workers.RateLimitBinding,
     ])
   )

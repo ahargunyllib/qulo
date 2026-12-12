@@ -48,7 +48,7 @@ Qulo is one Cloudflare Worker written in Effect 4. Each **Venue** has a Durable 
 - **`/api`** checks the auth session, looks up the user's **Role** in the venue, and forwards **Commands** to that venue's `VenueObject`. Reads for reports and receipts go to D1 and never touch the `VenueObject`.
 - **The `VenueObject`** handles **Commands** one at a time. It checks the policy, writes state and **Events** in one SQLite transaction, pushes the change to every connected **Board**, and sets an alarm to send the events on.
 - **The queue consumer** receives batches of **Events** and passes each one to every **Handler** that wants it.
-- **Cron** deletes expired **Demo venues** and resends events that an alarm missed.
+- **Cron** runs every 15 minutes. It wakes the **Venues** that D1 lists with old unsent events, never every **Venue**. From M5 it also deletes expired **Demo venues**.
 
 ## Repository layout
 
@@ -74,7 +74,7 @@ Every change to a venue is a **Command** sent to its `VenueObject`:
 5. It writes the state and the **Events** in one transaction. Either both are saved or neither is.
 6. If the **Command** changed a **Venue**, its **Members**, **Roles** or **Invites**, it updates the matching D1 rows, safely repeatable, before it answers. A failed D1 write is retried from the alarm. See [ADR 0007](./adr/0007-venue-object-writes-its-d1-rows.md).
 7. If its **Events** changed the **Board**, it sends the whole **Board** to every WebSocket on it. See [The live Board](#the-live-board).
-8. It sets an alarm, if one isn't set already, to send the new **Events** on.
+8. In the same transaction, it sets the alarm to send the new **Events** on within 10 seconds, unless the alarm is already set for sooner. See [Sending Events](#sending-events).
 
 Because the `VenueObject` handles one **Command** at a time, two cashiers can't start the same **Table**, and a **Bill** can't be paid twice. See [ADR 0002](./adr/0002-one-durable-object-per-venue.md).
 
@@ -84,9 +84,27 @@ The `events` table in each venue's SQLite is append-only. It is the audit log an
 
 - **Event IDs** are UUIDv7, so they sort by time.
 - **Every event** carries `venueId`, `actorId`, `correlationId`, `occurredAt` and a versioned type, such as `SessionStarted.v1`.
-- **Sending.** The alarm reads unsent events in order and packs them into one queue message of up to 64 KB. Queues charge larger messages per 64 KB chunk. After the queue accepts it, the alarm marks them as sent. If sending fails, the alarm retries with backoff. A cron job also wakes any `VenueObject` with old unsent events.
+- **Sending.** The alarm reads unsent events in order and packs them into queue messages of up to 64 KB, because Queues charge per 64 KB chunk. After the queue accepts them, the alarm marks them as sent. If sending fails, the alarm retries with backoff. A cron job also wakes any `VenueObject` with old unsent events. See [Sending Events](#sending-events).
 - **Receiving.** The consumer gets message batches and runs each event through the **Handlers** that want it. Delivery is at least once, so each **Handler** first records `(handler, event_id)` in D1 and skips events it has already seen.
 - **Failures.** A message that fails 5 times goes to `qulo-events-dlq`. The dead-letter queue is checked by hand, and its messages can be replayed.
+
+### Sending Events
+
+The **Events** whose `sent_at` is null are the outbox. The partial index `events_unsent` holds only those, so finding them never reads the whole log. Built in #100.
+
+- **When.** `appendEvents` sets the alarm inside the **Command**'s transaction, for 10 seconds after the **Command**. The `VenueObject` has one alarm, and `VenueAlarm.wakeAt` keeps an earlier one, so every **Command** in those 10 seconds shares one alarm and one message. A read sets nothing.
+- **What one alarm sends.** It reads up to 200 unsent **Events**, oldest id first. It packs them in that order into messages of up to 64,000 bytes of JSON: `{ venueId, events }`, each **Event** in the form `VenueEvent` encodes to. `EventMessage` in `apps/api/src/events/message.ts` is that contract, and the consumer decodes it. An **Event** larger than a message goes alone, up to the queue's limit of 128 KB. The alarm sends up to 4 messages in one `sendBatch` call, which takes 256 KB at most. Then it sets `sent_at` on those **Events** in one statement: the ids go in as one JSON array, because a Durable Object's SQL takes at most 100 bound values.
+- **A long outbox.** If **Events** are left, the alarm sets the next one for now, and that alarm sends the rest with its own CPU. Packing 200 **Events** took 1 to 2 ms in Node, so an alarm stays well inside the 10 ms limit. The **Events** written before #100, since M1, go out this way, 200 an alarm.
+- **Failures.** If the queue refuses, nothing is marked sent. The `outbox` row counts the failed sends in a row, and the alarm waits 1 minute, then twice as long each time, up to an hour, as D1 retries do. The first failure also lists the **Venue** in D1's `outboxes_behind`, so cron finds it even if its alarm is lost. A send that breaks in an unexpected way is logged and tried again in an hour, and D1 still catches up in the same alarm.
+- **At least once.** If the object stops after the queue accepted a message but before the mark, the next alarm sends the same **Events** again, with the same ids. The consumer gets duplicates anyway, so every **Handler** skips an **Event** it has seen.
+- **Cron.** Every 15 minutes, cron reads `outboxes_behind`: up to 20 **Venues**, the least recently woken first. It wakes each one through its `resendEvents` RPC. A `VenueObject` with unsent **Events** marks itself listed and sets its alarm for now. Once the alarm empties the outbox, it takes the **Venue** off the list. One with nothing unsent, or erased, takes itself off at once. D1's migration `0008_outboxes_behind.sql` listed every **Venue** that existed before #100, and the `VenueObject` migration `0018_outbox.sql` marks such an object listed, so cron sends each old backlog once and then stops waking it.
+- **Cost.** A run with nothing listed is one D1 read. Each listed **Venue** costs one RPC and one alarm a run, and is woken only until its outbox is empty. Cron never wakes every **Venue**, so it stays a small part of the Durable Object requests and queue operations. See [Cloudflare Free budget](#cloudflare-free-budget).
+- **Demo venues** send their **Events** the same way.
+
+What it doesn't cover:
+
+- A **Command** that commits but whose alarm never fires, with no later **Command** and no failed send to list it. The alarm is set inside the transaction, so this needs the platform to lose a set alarm.
+- **Events** the queue accepted but dropped before the consumer took them. Queues keep a message for 24 hours on the Free plan, so a consumer down that long loses those messages: cron resends only **Events** the queue never accepted. Replaying the log for this is listed under [Later](#later-not-v1).
 
 ### Event catalog (v1)
 
@@ -185,6 +203,7 @@ The **Board** does not go through the queue. The `VenueObject` pushes to WebSock
 | `receipts` | token, venue, snapshot (JSON), paid at |
 | `report_daily_revenue`, `report_table_usage`, `report_item_sales` | read models per venue and **Business day** |
 | `handled_events` | handler, event id. Makes handlers safe to repeat. |
+| `outboxes_behind` | venue, when its oldest unsent **Event** was written, and when cron last woke it. The **Venues** whose outbox may hold old unsent **Events**: cron wakes only these. A `VenueObject` lists itself when the queue refuses a send, and takes itself off once its outbox is empty. See [Sending Events](#sending-events). |
 
 Every query on venue data in D1 is scoped by a `venue_id` that comes from a checked membership, never from the request body.
 
@@ -213,7 +232,8 @@ Every query on venue data in D1 is scoped by a `venue_id` that comes from a chec
 | `session_time_overrides` | each time an **Override** of a **Session**'s times replaced: the `SessionTimesOverridden.v1` **Event** that made it, the **Segment** and edge (start or end), the time in force before and the new one, the reason, who and when. The recorded times in `sessions` and `segments` never change. See [Overrides of a Session's times](#overrides-of-a-sessions-times). |
 | `order_overrides` | each **Override** of an **Order**: the `OrderOverridden.v1` **Event** that made it, the **Order** and its **Bill**, the price each and quantity before and after, the reason, who and when. The copied price in `orders` never changes. See [Overrides of Lines and Orders](#overrides-of-lines-and-orders). |
 | `line_overrides` | each **Override** of a **Line**: the `LineOverridden.v1` **Event** that made it, the **Bill** and its **Session**, the **Line** (table time with its **Segment**, the **Package** or the **Minimum charge**), the amount Qulo worked out, the one before and the new one, the reason, who and when. See [Overrides of Lines and Orders](#overrides-of-lines-and-orders). |
-| `events` | the append-only event log and outbox, with a `sent_at` column |
+| `events` | the append-only event log and outbox, with a `sent_at` column, set when the queue accepted the **Event** |
+| `outbox` | one row: the failed sends in a row, for the backoff, and whether D1's `outboxes_behind` lists the **Venue**. See [Sending Events](#sending-events). |
 | `d1_behind` | **Events** whose D1 rows aren't written yet, with a count of attempts. The alarm writes them and deletes the row. An **Event** with no D1 rows, such as `VenueSettingsChanged`, never gets a row. |
 | `migrations` | which schema migrations have run in this object |
 
@@ -393,9 +413,9 @@ Only the **Owner** deletes a **Venue**, and only after typing its name. The `Ven
 
 1. In one transaction, the `VenueObject` drops every row of `d1_behind`, writes `VenueDeleted.v1` and sets `deleted_at` on its `venue` row. From then on it refuses every **Command** and read as not found, and the Worker answers 404. Writing **Events** checks `deleted_at` inside each transaction, so a **Command** that started earlier writes nothing.
 2. It deletes the **Venue**'s D1 rows: `venues`, `memberships`, `roles` and `invites`. This is the D1 write of `VenueDeleted.v1`, so a failure is retried from the alarm like any other. The `VenueObject` sends its D1 writes one at a time, so a write already on its way lands before the delete and can't bring a row back.
-3. Once nothing is behind, it erases its storage with `deleteAll()`, the **Event** log too, and deletes its alarm.
+3. Once nothing is behind and the queue has accepted every **Event**, `VenueDeleted.v1` too, it erases its storage with `deleteAll()`, the **Event** log too, and deletes its alarm. The alarm sends `VenueDeleted.v1` about 10 seconds after the delete, then erases. If the queue refuses, the storage waits for the retry.
 
-In M1 the `VenueObject` deletes the D1 rows itself (ADR 0007). M4 moves that into the `cleanup` **Handler**, which also deletes receipts and read models. The outbox isn't built yet, so `VenueDeleted.v1` never reaches the queue before the log is erased. M4 must send it before step 3.
+In M1 the `VenueObject` deletes the D1 rows itself (ADR 0007). M4 moves that into the `cleanup` **Handler**, which also deletes receipts and read models. It gets `VenueDeleted.v1` from the queue, because step 3 waits until the queue has it.
 
 While D1 is down, D1 still lists the deleted **Venue**, the way it lags after any **Command** ([ADR 0007](./adr/0007-venue-object-writes-its-d1-rows.md)). Every page that asks the `VenueObject` gets 404. The former **Owner** can create a new **Venue** once the `venues` row is gone, because the one-**Venue** rule reads `venues.owner_id`.
 
@@ -472,8 +492,9 @@ Integration tests run in Node with `vp test`, not inside workerd. Chosen in M1 w
 - **`VenueObject` Commands** run as Effect programs, the same code the real object runs, over `tests/support/sqlite-do.ts`. It is a `node:sqlite` database behind the part of the Durable Object storage API that `@effect/sql-sqlite-do` calls: `sql.exec` and `transaction`. It applies every file in `venue-migrations` from empty.
 - **D1** is `tests/support/sqlite-d1.ts`, a `node:sqlite` database behind the part of the D1 binding that `@effect/sql-d1` calls. It can make every batch fail, to test a D1 outage.
 - **The HTTP API** runs through `tests/support/app.ts`: the Worker's HTTP app with a stand-in `VenueObject` binding that gives each **Venue** id its own stand-in object over the same D1.
-- **The outbox** is checked by `tests/outbox.test.ts`. It runs every `VenueObject` method, taken from the class's type, so a new **Command** fails type checking until it has a case. For each one it compares every table of the object's SQLite before and after. A write that changes a state table must add an `events` row with `sent_at` null, and one that changes none must add no row. It runs each write a second time to check the same rule. A read must change nothing at all, not even `d1_behind`. Every row it writes must decode as a member of `VenueEvent`, and a sample of every member must decode from its stored row.
+- **The outbox** is checked by `tests/outbox.test.ts`. It runs every `VenueObject` method, taken from the class's type, so a new **Command** fails type checking until it has a case. For each one it compares every table of the object's SQLite before and after. A write that changes a state table must add an `events` row with `sent_at` null, and one that changes none must add no row. It runs each write a second time to check the same rule. A write that adds **Events** must set the alarm to send them within 10 seconds. A read must change nothing at all, not even `d1_behind`. Every row it writes must decode as a member of `VenueEvent`, and a sample of every member must decode from its stored row.
 - **Event schemas** are checked by `tests/event-schemas.test.ts`. It compares the JSON Schema of every member of `VenueEvent` with its snapshot in `event-schemas/`, and fails when a snapshot has no member left. See [Releases](./engineering/releases.md#add-an-event-version).
+- **Sending Events** is checked by `tests/send-events.test.ts`, over a stand-in queue that keeps each message as JSON and can refuse sends. It checks the order, the 64 KB split, the limits of one alarm, a refused send, a send repeated after the object stopped, a **Demo venue**, cron's wake and the migrations' backlog.
 - **The live Board** runs through the same app. Opening `/board/live` runs the Worker's checks, then the stand-in object's: it accepts a stand-in socket that records what it was sent and how it closed, where Cloudflare would answer 101. `hibernate()` drops the object's memory, and `statements` lists every SQL statement it ran, to check what a call read.
 
 Why not `@cloudflare/vitest-pool-workers`: version 0.23 needs Vitest 4, and Vite+ 1.9 ships Vitest 5. Alchemy also declares the Worker's bindings in code, so the pool would need them described a second time. The Node harness runs in `vp run ready` and CI with nothing else to start.
@@ -486,13 +507,14 @@ What it doesn't prove: that workerd's storage, alarms and RPC behave like the st
 | --- | --- | --- |
 | 100,000 Worker requests a day | A busy venue: a few thousand | Opening a **Board** socket is one Worker request. WebSocket messages are not Worker requests. |
 | 10 ms CPU per request | Pricing and policy are small, pure functions. An **Override** of a **Session**'s times prices it once more, and can't move a time more than 24 hours. | Building a **Board** with 30 playing **Tables** and their estimates takes about 1.6 ms in Node, and a **Command** that changes the **Board** builds it once for its push. In production most requests are over 10 ms: the Worker's own overhead is 6 to 15 ms, and a new isolate or woken `VenueObject` costs 40 to 90 ms. See [CPU time](#cpu-time). |
-| Queues: 10,000 operations a day, which is about 3,300 delivered messages | One message per alarm flush, not per event | Messages are kept for 24 hours on Free. |
+| Queues: 10,000 operations a day, which is about 3,300 delivered messages | One message per alarm, not per event: every **Command** within 10 seconds of the first shares it, up to 64,000 bytes. A busy night of about 700 **Commands**, mostly a minute or more apart, sends at most about 700 messages, about 2,100 operations, so about 4 busy **Venues** fit. A failed send costs a retry, 1 minute and then longer apart. | Messages are kept for 24 hours on Free. If queue operations come near the limit, a longer wait than 10 seconds packs more **Commands** into a message, at the cost of later **Receipts** and reports. |
 | D1: 5 million rows read and 100,000 rows written a day, 500 MB per database | Read models and receipts only | Venue data lives in Durable Objects, not D1. |
-| Durable Objects: 100,000 requests a day, counting RPC calls, WebSocket upgrades, incoming WebSocket messages (20 messages count as 1) and alarms | One RPC per **Command**, one alarm per event flush. Deleting an account makes one RPC per **Venue** the **User** leaves, at most 20 a request. The live **Board** adds one request per socket opened, and the tablets' pings: 3 tablets pinging once a minute for a 12-hour night send 2,160 messages, at most 108 requests, if auto-answered pings count at all. Polling made 2,160 requests a day for the same 3 tablets. | Tablets send **Commands** over HTTP and only `ping` on the **Board** WebSocket. Outgoing messages are free. |
+| Durable Objects: 100,000 requests a day, counting RPC calls, WebSocket upgrades, incoming WebSocket messages (20 messages count as 1) and alarms | One RPC per **Command**, one alarm per event flush, and one more for each 200 **Events** of a long outbox. Cron wakes only the **Venues** D1 lists, at most 20 a run every 15 minutes: one RPC and one alarm each, until their outbox is empty. With none listed, cron costs no Durable Object request. Deleting an account makes one RPC per **Venue** the **User** leaves, at most 20 a request. The live **Board** adds one request per socket opened, and the tablets' pings: 3 tablets pinging once a minute for a 12-hour night send 2,160 messages, at most 108 requests, if auto-answered pings count at all. Polling made 2,160 requests a day for the same 3 tablets. | Tablets send **Commands** over HTTP and only `ping` on the **Board** WebSocket. Outgoing messages are free. |
 | Durable Objects: 13,000 GB-s of duration a day | Objects sleep between **Commands**, and **Board** sockets hibernate. Pings are auto-answered without waking the object. | Never keep an object awake with timers. The `VenueObject` never pushes on a timer. |
 | Durable Objects SQLite: 5 million rows read and 100,000 rows written a day, 5 GB stored per account | A night of play writes a few hundred rows per venue. Building a **Board** of 30 playing **Tables** and 10 **Packages** reads an estimated 260 rows. A busy night of about 240 **Board**-changing **Commands** (120 starts, 120 stops) builds it 240 times, and about 30 cold reconnects build it 30 more: about 70,000 rows a day, 1.4% of the limit. A warm read reads about 3 rows, for `can()`. | Before #22, 3 tablets polling every 60 seconds read about 540,000 rows a day, so about 9 busy **Venues** fit. Now about 70 fit. The figures are estimates from the queries: the local runtime doesn't report rows read. |
 | Resend: 3,000 emails a month, 100 a day | Magic links and invites | **Demo venues** send nothing. |
 | Static Assets | Free, unlimited |  |
+| Cron Triggers: 5 per account | 1: every 15 minutes, 96 runs a day | A run with nothing listed is one D1 read. |
 
 ## CPU time
 
@@ -560,7 +582,7 @@ Workers Logs keeps the same `cpuTime` for every invocation, because `invocationL
 
 - **Google sign-in callback.** Production has no `GOOGLE_CLIENT_ID`, so the callback answers that Google sign-in is unavailable.
 - **Sending the Magic link email** through Resend, for the same reason. Only the `fetch` to Resend is missing.
-- **The queue consumer and the alarm.** No outbox flush ran during the test. One alarm, a `VenueObject` with nothing to send, used 2 ms.
+- **The queue consumer and the alarm.** No outbox flush ran during the test. One alarm, a `VenueObject` with nothing to send, used 2 ms. An alarm that sends 200 **Events** took 1 to 2 ms in Node, with the in-memory stand-ins, so it isn't measured in workerd yet.
 - **A busier Venue.** One **Table type**, 30 **Tables**, 1 **Package**, 10 **Special dates**. A **Venue** at the setup limit of 100 **Tables** costs more on every **Board** read and push.
 - **Measuring again after the fixes**, and in CI. There is no automatic check yet.
 
@@ -570,5 +592,5 @@ Workers Logs keeps the same `cpuTime` for every invocation, because `invocationL
 - Shared-tablet PIN switching between cashiers.
 - Split bills.
 - Owners with more than one **Venue**.
-- Rebuilding read models by replaying the event log.
+- Rebuilding read models by replaying the event log. The same replay would resend **Events** that the queue dropped after its 24 hours.
 - Privacy-friendly counts of page views and demo starts.

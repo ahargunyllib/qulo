@@ -1,0 +1,5 @@
+---
+"api": minor
+---
+
+Send Events to the queue. A Command that writes Events sets the VenueObject's alarm, inside its transaction, for 10 seconds later, unless it is already set for sooner. The alarm reads up to 200 unsent Events, oldest first, packs them in order into messages of up to 64,000 bytes, sends up to 4 in one call to `qulo-events`, then marks them sent. A longer outbox, such as the Events every Venue wrote since M1, goes over several alarms. A refused send marks nothing, retries after 1 minute and then twice as long up to an hour, and lists the Venue in D1's `outboxes_behind`. Cron, every 15 minutes, wakes only the Venues on that list, at most 20 a run, through the VenueObject's `resendEvents`, and each takes itself off once its outbox is empty. Migration `0008_outboxes_behind.sql` lists every existing Venue, and VenueObject migration `0018_outbox.sql` adds the outbox's own row. A deleted Venue now keeps its storage until the queue has `VenueDeleted.v1`. The consumer decodes each message as `EventMessage` and logs it until the Handlers arrive.

@@ -106,6 +106,8 @@ Use these words in code, events, the UI and docs. When a word under _Avoid_ show
 
 **Event**: A fact that already happened in a **Venue**, such as `SessionStarted.v1`. **Events** never change once written. _Avoid_: Message (that is the queue envelope), log
 
+**Outbox**: The **Events** a **Venue** wrote that the queue hasn't accepted yet. Its alarm sends them on in batches, and cron wakes a **Venue** whose outbox fell behind. _Avoid_: Pending events, queue (that carries them on)
+
 **Handler**: Code that reacts to **Events** from the queue, such as the reports **Handler**. Every **Handler** must give the same result when it sees the same **Event** twice. _Avoid_: Listener, subscriber, worker
 
 **Read model**: Data in D1 built by a **Handler** from **Events**, such as daily revenue. It can lag a few seconds behind. _Avoid_: Projection (fine in docs about the pattern), view, cache
