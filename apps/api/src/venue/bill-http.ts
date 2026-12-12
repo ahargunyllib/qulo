@@ -33,6 +33,7 @@ import { Context, Effect, Layer, Option } from "effect";
 import { SecureRandom } from "effect/crypto";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
+import * as WideEvent from "../wide-event.ts";
 import { historyActors, namedHistory } from "./balance-owed-http.ts";
 import type { BillRejected } from "./bill-commands.ts";
 import {
@@ -320,7 +321,7 @@ const handlers = HttpApiBuilder.group(
       const { user } = yield* CurrentUser;
       const found = yield* memberships.find({ userId: user.id, venueId });
 
-      yield* Effect.annotateLogsScoped({ venue_id: venueId });
+      yield* WideEvent.annotate({ venue_id: venueId });
 
       if (Option.isNone(found)) {
         return yield* new VenueNotFound();
@@ -358,7 +359,7 @@ const handlers = HttpApiBuilder.group(
     const correlated = Effect.fn("api.bills.correlated")(function* () {
       const correlationId = CorrelationId.make(yield* random.uuidV4());
 
-      yield* Effect.annotateLogsScoped({ correlation_id: correlationId });
+      yield* WideEvent.annotate({ correlation_id: correlationId });
 
       return correlationId;
     });

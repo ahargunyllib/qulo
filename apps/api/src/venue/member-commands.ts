@@ -20,6 +20,7 @@ import { DateTime, Effect, Option, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { SqlClient, SqlSchema } from "effect/sql";
 
+import * as WideEvent from "../wide-event.ts";
 import { actorOf } from "./actors.ts";
 import {
   appendEvents,
@@ -152,7 +153,7 @@ export const listMembers = Effect.fn("VenueObject.listMembers")(function* (
 ) {
   const sql = yield* SqlClient.SqlClient;
 
-  yield* Effect.annotateLogsScoped({
+  yield* WideEvent.annotate({
     venue_id: request.venueId,
     actor_id: request.actorId,
   });
@@ -199,7 +200,7 @@ const annotate = (
   name: string,
   extra: Record<string, string> = {}
 ) =>
-  Effect.annotateLogsScoped({
+  WideEvent.annotate({
     venue_id: command.venueId,
     actor_id: command.actorId,
     correlation_id: command.correlationId,
@@ -287,7 +288,7 @@ export const changeMemberRole = Effect.fn("VenueObject.changeMemberRole")(
       return command.userId;
     }
 
-    yield* Effect.annotateLogsScoped({ event_id: eventId });
+    yield* WideEvent.annotate({ event_id: eventId });
     yield* catchUpD1();
     yield* Effect.logInfo("Member Role changed");
 
@@ -343,7 +344,7 @@ const remove = Effect.fn("VenueObject.deleteMember")(function* (
     })
   );
 
-  yield* Effect.annotateLogsScoped({ event_id: eventId });
+  yield* WideEvent.annotate({ event_id: eventId });
   yield* catchUpD1();
 
   return userId;
@@ -468,7 +469,7 @@ export const handOverOwner = Effect.fn("VenueObject.handOverOwner")(function* (
     })
   );
 
-  yield* Effect.annotateLogsScoped({ event_id: eventId });
+  yield* WideEvent.annotate({ event_id: eventId });
   yield* catchUpD1();
   yield* Effect.logInfo("Owner handed over");
 

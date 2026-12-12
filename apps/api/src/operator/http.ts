@@ -14,6 +14,7 @@ import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import { AuthSessions } from "../auth/auth-sessions.ts";
 import * as FailedMessages from "../events/failed-messages.ts";
 import type { MessageBody } from "../events/message.ts";
+import * as WideEvent from "../wide-event.ts";
 
 /**
  * The Users who may open the operator pages: Operators, who run Qulo itself
@@ -75,7 +76,7 @@ const requireOperator = Layer.effect(
           return yield* notFound;
         }
 
-        yield* Effect.annotateLogsScoped({
+        yield* WideEvent.annotate({
           user_id: found.value.user.id,
           operator: true,
         });
@@ -112,7 +113,7 @@ const handlers = HttpApiBuilder.group(
 
         const { id } = params;
 
-        yield* Effect.annotateLogsScoped({ dead_letter_id: id });
+        yield* WideEvent.annotate({ dead_letter_id: id });
 
         // The mark first, so two presses never send the message twice.
         const started = yield* failed

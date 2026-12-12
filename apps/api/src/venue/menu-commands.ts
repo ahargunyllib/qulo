@@ -29,6 +29,7 @@ import { DateTime, Effect, Option, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { SqlClient } from "effect/sql";
 
+import * as WideEvent from "../wide-event.ts";
 import { actorOf } from "./actors.ts";
 import {
   appendEvents,
@@ -177,7 +178,7 @@ const allowed = Effect.fn("VenueObject.menuAllowed")(function* (
   action: Action,
   annotations: Readonly<Record<string, string>>
 ) {
-  yield* Effect.annotateLogsScoped({
+  yield* WideEvent.annotate({
     venue_id: request.venueId,
     actor_id: request.actorId,
     ...annotations,
@@ -303,7 +304,7 @@ export const saveMenuCategory = Effect.fn("VenueObject.saveMenuCategory")(
           }),
         ]);
 
-        yield* Effect.annotateLogsScoped({
+        yield* WideEvent.annotate({
           event_id: envelope.id,
           menu_category_id: id,
         });
@@ -365,7 +366,7 @@ export const archiveMenuCategory = Effect.fn("VenueObject.archiveMenuCategory")(
           }),
         ]);
 
-        yield* Effect.annotateLogsScoped({ event_id: envelope.id });
+        yield* WideEvent.annotate({ event_id: envelope.id });
         yield* Effect.logInfo("Menu category archived");
 
         return category.id;
@@ -421,7 +422,7 @@ export const reorderMenuCategories = Effect.fn(
         }),
       ]);
 
-      yield* Effect.annotateLogsScoped({ event_id: envelope.id });
+      yield* WideEvent.annotate({ event_id: envelope.id });
       yield* Effect.logInfo("Menu categories reordered");
 
       return yield* loadMenuCategories();
@@ -543,7 +544,7 @@ export const saveMenuItem = Effect.fn("VenueObject.saveMenuItem")(function* (
         }),
       ]);
 
-      yield* Effect.annotateLogsScoped({
+      yield* WideEvent.annotate({
         event_id: envelope.id,
         menu_item_id: id,
       });
@@ -595,7 +596,7 @@ export const archiveMenuItem = Effect.fn("VenueObject.archiveMenuItem")(
           }),
         ]);
 
-        yield* Effect.annotateLogsScoped({ event_id: envelope.id });
+        yield* WideEvent.annotate({ event_id: envelope.id });
         yield* Effect.logInfo("Menu item archived");
 
         return item.id;
@@ -649,7 +650,7 @@ export const reorderMenuItems = Effect.fn("VenueObject.reorderMenuItems")(
           }),
         ]);
 
-        yield* Effect.annotateLogsScoped({ event_id: envelope.id });
+        yield* WideEvent.annotate({ event_id: envelope.id });
         yield* Effect.logInfo("Menu items reordered");
 
         return yield* loadMenuItems();
@@ -711,7 +712,7 @@ export const setMenuItemAvailability = Effect.fn(
         }),
       ]);
 
-      yield* Effect.annotateLogsScoped({ event_id: envelope.id });
+      yield* WideEvent.annotate({ event_id: envelope.id });
       yield* Effect.logInfo(
         saved.available ? "Menu item available" : "Menu item sold out"
       );

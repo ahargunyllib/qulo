@@ -608,7 +608,24 @@ The Rate Limiting binding works on the Free plan. Cloudflare's docs didn't say. 
 
 ## Observability
 
-Each HTTP request, **Command** and queue message writes one structured log line ("wide event") to Workers Logs. The line includes `venue_id`, `actor_id`, the command or event type, `event_id`, `correlation_id`, duration and outcome. One correlation ID follows a **Command** from the request to its **Events** and every **Handler** that ran.
+Each unit of work writes one structured log line, a "wide event", to Workers Logs. Code on the way adds fields to the line, and `src/wide-event.ts` writes it once, when the work ends. Workers Logs indexes each field, so a query can filter on any of them.
+
+| Unit of work | `kind` | Fields besides `duration_ms`, `outcome` and what the work added |
+| --- | --- | --- |
+| HTTP request | `http` | `method`, `route`, `status`, `user_id` when signed in, `venue_id` when the route names one, `correlation_id` for a **Command** |
+| `VenueObject` call | `command` | `command` (such as `StartSession` or `ReadBoard`), `venue_id`, `actor_id`, `correlation_id`, and on success `event_ids` and `event_types` |
+| Opening a **Board** socket, in the `VenueObject` | `command` | `command: WatchBoard`, `venue_id`, `actor_id` |
+| `VenueObject` alarm | `alarm` | `venue_id`, and the `events`, queue `messages` and `bytes` it sent |
+| Queue message | `queue` | `queue`, `attempts`, `venue_id`, what the **Handlers** did |
+| Cron run | `cron` | what each job did |
+
+- **One correlation ID** follows a **Command** from the request to its **Events** and every **Handler** that ran. The Worker's line and the `VenueObject`'s line for the same **Command** carry the same `correlation_id`.
+- **Outcome.** `ok`, `refused` (a 4xx answer, or a **Command** that `can()` or a rule refused, with its tag in `refusal`) or `error`. A refused or failed **Command** rolled back, so its line has no `event_ids`.
+- **Logs inside the work** don't write lines of their own. `Effect.logInfo` and friends add their message to `logs`, an error's cause to `errors`, and their annotations to the line. A warning or an error raises the line's level, so Workers Logs shows it as one. Use `WideEvent.annotate` instead of `Effect.annotateLogsScoped` to add a field.
+- **The route** is the template, such as `/api/venues/:venueId/board`, never the path. No path parameter, such as a **Receipt**'s token, reaches the logs. The query string never does either.
+- **Never logged:** an email address, a token or a cookie. The Worker logs no request header and no body, and takes only the ids above from a **Command**. As a backstop, every line masks anything shaped like an email address, such as one inside an error message from Resend. `tests/wide-event.test.ts` checks a sign-in, an **Invite** and a **Receipt** for each.
+- **Duration** is the Workers clock, which advances only while the code waits for I/O. It shows waiting, not CPU time. Workers Logs records each invocation's CPU time on its own, because `invocationLogs` is on.
+- **Cost.** One line costs about 0.1 to 0.2 ms of CPU in `alchemy dev`, almost all of it the `console.log` call. Matching the route costs about 0.01 ms. See [CPU time](#cpu-time).
 
 ## Testing
 
@@ -634,6 +651,7 @@ Integration tests run in Node with `vp test`, not inside workerd. Chosen in M1 w
 - **Demo venues** are checked by `tests/demo.test.ts` (creating one, its Board, its history and its limits) and `tests/demo-expiry.test.ts` (cron deletes an expired one in the **Owner**'s name and signs the visitor out, keeps one with time left or one its `VenueObject` says is real, changes nothing the second time, and deletes at most 5 a run, the longest expired first).
 - **The operator page** is checked by `tests/operator.test.ts`: 404 for everyone but an **Operator**, the list, and replay, including that replaying a message already handled changes nothing.
 - **Sending Events** is checked by `tests/send-events.test.ts`, over a stand-in queue that keeps each message as JSON and can refuse sends. It checks the order, the 64 KB split, the limits of one alarm, a refused send, a send repeated after the object stopped, a **Demo venue**, cron's wake and the migrations' backlog.
+- **Log lines** are checked by `tests/wide-event.test.ts`. The test app writes each request's line, and the stand-in `VenueObject` each call's line, as the Worker and the object do. It checks the route, the status, the User, the **Venue**, the correlation ID shared by the request and its **Command**, the **Events** written, a refusal, a defect, and that no line carries an email address, a token or a cookie.
 - **The live Board** runs through the same app. Opening `/board/live` runs the Worker's checks, then the stand-in object's: it accepts a stand-in socket that records what it was sent and how it closed, where Cloudflare would answer 101. `hibernate()` drops the object's memory, and `statements` lists every SQL statement it ran, to check what a call read.
 
 Why not `@cloudflare/vitest-pool-workers`: version 0.23 needs Vitest 4, and Vite+ 1.9 ships Vitest 5. Alchemy also declares the Worker's bindings in code, so the pool would need them described a second time. The Node harness runs in `vp run ready` and CI with nothing else to start.

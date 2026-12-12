@@ -5,6 +5,7 @@ import { Cause, DateTime, Effect, Exit, Schema, Stream } from "effect";
 import type { Layer } from "effect";
 import { SqlSchema } from "effect/sql";
 
+import * as WideEvent from "../wide-event.ts";
 import { FailedMessages } from "./failed-messages.ts";
 import type { Handler } from "./handler.ts";
 import { Handlers } from "./handlers.ts";
@@ -247,14 +248,10 @@ const runHandler = Effect.fnUntraced(function* (
 export const receive = (message: QueueMessage) =>
   Effect.gen(function* () {
     const failed = yield* FailedMessages;
-    const started = Date.now();
 
     const exit = yield* Effect.exit(handleMessage(message.body));
 
-    yield* Effect.annotateLogsScoped({
-      attempts: message.attempts,
-      duration_ms: Date.now() - started,
-    });
+    yield* WideEvent.annotate({ attempts: message.attempts });
 
     if (Exit.isSuccess(exit)) {
       const { venueId, ...counts } = exit.value;
@@ -330,7 +327,10 @@ export const consume = (
     Cloudflare.Queues.consumeQueueMessages<MessageBody>(
       events,
       { batchSize, maxRetries, deadLetterQueue: deadEvents },
-      (stream) => Stream.runForEach(stream, receive).pipe(Effect.provide(layer))
+      (stream) =>
+        Stream.runForEach(stream, (message) =>
+          WideEvent.job("queue", { queue: "qulo-events" }, receive(message))
+        ).pipe(Effect.provide(layer))
     ),
     // A dead letter that D1 can't store is tried for about 5 hours, then
     // dropped: the queue keeps it for 24 hours at most anyway.
@@ -338,6 +338,12 @@ export const consume = (
       deadEvents,
       { maxRetries: 5 },
       (stream) =>
-        Stream.runForEach(stream, receiveDead).pipe(Effect.provide(layer))
+        Stream.runForEach(stream, (message) =>
+          WideEvent.job(
+            "queue",
+            { queue: "qulo-events-dlq" },
+            receiveDead(message)
+          )
+        ).pipe(Effect.provide(layer))
     ),
   ]);

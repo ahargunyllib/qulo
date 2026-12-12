@@ -5,6 +5,7 @@ import { Context, Effect, Layer, Option, Redacted, Schema } from "effect";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 
 import { AuthSessions } from "../auth/auth-sessions.ts";
+import * as WideEvent from "../wide-event.ts";
 import * as Memberships from "./memberships.ts";
 
 /**
@@ -76,7 +77,7 @@ const openBoardSocket = (services: {
 
     const { venueId } = params.value;
 
-    yield* Effect.annotateLogsScoped({ venue_id: venueId });
+    yield* WideEvent.annotate({ venue_id: venueId });
 
     const token = request.cookies[authSessionCookie.key];
 
@@ -91,7 +92,7 @@ const openBoardSocket = (services: {
 
     const userId = found.value.user.id;
 
-    yield* Effect.annotateLogsScoped({ user_id: userId });
+    yield* WideEvent.annotate({ user_id: userId });
 
     const membership = yield* memberships.find({ userId, venueId });
 
@@ -125,6 +126,6 @@ export const layer = HttpRouter.use((router) =>
       sockets: yield* BoardSockets,
     });
 
-    yield* router.add("GET", "/api/venues/:venueId/board/live", handler);
+    yield* router.add("GET", WideEvent.boardLiveRoute, handler);
   })
 ).pipe(Layer.provide(Memberships.layer));

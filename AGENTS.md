@@ -32,6 +32,7 @@ How the parts talk is in [docs/architecture.md](docs/architecture.md). The order
 - Every after-the-fact fix is an **Override** or a **Correction**, with a **Permission**, a reason and an **Event**. Never edit a paid **Bill** or rewrite a recorded time in place ([ADR 0009](docs/adr/0009-overrides-and-corrections.md)).
 - Every queue Handler must give the same result when it sees an Event twice.
 - Money is whole rupiah in an integer. Percentages are whole basis points (11% is 1100). Time comes from the server clock and is stored in UTC. Convert to the **Venue**'s time zone only to split **Time windows**, find the **Business day** or show a time.
+- Each request, `VenueObject` call, alarm, queue message and cron run writes one log line ([Observability](docs/architecture.md#observability)). Add a field with `WideEvent.annotate`, not `Effect.annotateLogsScoped`. Never log an email address, a token or a cookie.
 - Model an absent value as `Option` in Effect code. At a JSON or SQL boundary it stays `null`: use `Schema.OptionFromNullOr`.
 - Check every runtime path against the Cloudflare Free plan limits in [docs/architecture.md](docs/architecture.md), especially 10 ms of CPU per request and the daily queue operations.
 

@@ -9,6 +9,7 @@ import {
 } from "@qulo/domain";
 import { DateTime, Effect, Option, Schema } from "effect";
 
+import * as WideEvent from "../wide-event.ts";
 import { actorOf } from "./actors.ts";
 import {
   CommandRefused,
@@ -56,7 +57,7 @@ export type ReportDays = typeof ReportDays.Type;
  */
 export const readReportDays = Effect.fn("VenueObject.readReportDays")(
   function* (request: ReadReportDays) {
-    yield* Effect.annotateLogsScoped({
+    yield* WideEvent.annotate({
       venue_id: request.venueId,
       actor_id: request.actorId,
     });

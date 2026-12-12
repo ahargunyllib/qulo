@@ -1,6 +1,7 @@
 import { CurrentUser, RequireAuth, Unauthorized } from "@qulo/api";
 import { Effect, Layer, Option } from "effect";
 
+import * as WideEvent from "../../wide-event.ts";
 import { AuthSessions } from "../auth-sessions.ts";
 
 export const layer = Layer.effect(
@@ -19,7 +20,7 @@ export const layer = Layer.effect(
           return yield* new Unauthorized();
         }
 
-        yield* Effect.annotateLogsScoped({ user_id: found.value.user.id });
+        yield* WideEvent.annotate({ user_id: found.value.user.id });
 
         return yield* Effect.provideService(
           httpEffect,

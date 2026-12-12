@@ -134,6 +134,7 @@ import type {
   SaveTableType,
 } from "../../src/venue/table-commands.ts";
 import * as Tables from "../../src/venue/table-commands.ts";
+import * as WideEvent from "../../src/wide-event.ts";
 import type { EventQueueStandIn } from "./event-queue.ts";
 import { makeEventQueue } from "./event-queue.ts";
 import type { makeDatabase } from "./sqlite-d1.ts";
@@ -259,17 +260,35 @@ export const makeVenueObject = (
 
   disposers.push(runtime.dispose);
 
-  /** Runs a call as the real object does: then pays what it owes the Board. */
+  // Each call's log line, as the real object writes it.
+  const logLines: WideEvent.Line[] = [];
+
+  /**
+   * Runs a call as the real object does: then pays what it owes the Board,
+   * and writes the call's log line.
+   */
   const run = async <A, E>(
     effect: Effect.Effect<
       A,
       E,
       ManagedRuntime.ManagedRuntime.Services<typeof runtime>
     >
-  ) => await runtime.runPromise(Effect.ensuring(effect, flushBoard()));
+  ) =>
+    await runtime.runPromise(
+      WideEvent.command(
+        "call",
+        undefined,
+        Effect.ensuring(effect, flushBoard())
+      ).pipe(
+        Effect.provideService(WideEvent.CurrentSink, (level, line) => {
+          logLines.push({ level, line });
+        })
+      )
+    );
 
   return {
     sqlite: storage.sqlite,
+    logLines,
     alarms,
     /** The alarm set now, if any. */
     nextAlarm: () => pending.at,

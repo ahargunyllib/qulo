@@ -197,6 +197,7 @@ import {
 } from "./venue/table-commands.ts";
 import * as Tables from "./venue/table-http.ts";
 import { VenueObject } from "./venue/venue-object.ts";
+import * as WideEvent from "./wide-event.ts";
 
 /** The Venue that `/api/health` pings. It never holds real data. */
 const healthVenue = "health";
@@ -289,699 +290,750 @@ export default Cloudflare.Worker(
     // rows of deleted Venues a few at a time, and deletes expired Demo
     // venues with their visitors.
     yield* Cloudflare.Workers.cron(Resend.resendSchedule, () =>
-      Effect.all(
-        [
-          Resend.resendMissed().pipe(
-            Effect.provideService(Resend.VenueOutboxes, {
-              resend: (venueId) =>
-                venues
-                  .getByName(venueId)
-                  .resendEvents({ venueId })
-                  .pipe(Effect.orDie),
-            }),
-            Effect.catchCause((cause) =>
-              Effect.logError("Resending missed Events failed", cause)
-            )
-          ),
-          sweepDeletedVenues().pipe(
-            Effect.catchCause((cause) =>
-              Effect.logError("Sweeping deleted Venues failed", cause)
-            )
-          ),
-          DemoExpiry.expireDemoVenues().pipe(
-            Effect.provideService(DemoExpiry.DemoVenues, {
-              expire: (command) =>
-                venues
-                  .getByName(command.venueId)
-                  .expireDemoVenue(Schema.encodeSync(ExpireDemoVenue)(command))
-                  .pipe(
-                    Effect.flatMap(Schema.decodeUnknownEffect(DemoVenueExpiry)),
-                    Effect.orDie
-                  ),
-            }),
-            Effect.provide(SecureRandom.layerWebCrypto),
-            Effect.catchCause((cause) =>
-              Effect.logError("Expiring Demo venues failed", cause)
-            )
-          ),
-        ],
-        { concurrency: 3, discard: true }
-      ).pipe(Effect.provide(sqlLayer))
+      WideEvent.job(
+        "cron",
+        {},
+        Effect.all(
+          [
+            Resend.resendMissed().pipe(
+              Effect.provideService(Resend.VenueOutboxes, {
+                resend: (venueId) =>
+                  venues
+                    .getByName(venueId)
+                    .resendEvents({ venueId })
+                    .pipe(Effect.orDie),
+              }),
+              Effect.catchCause((cause) =>
+                Effect.logError("Resending missed Events failed", cause)
+              )
+            ),
+            sweepDeletedVenues().pipe(
+              Effect.catchCause((cause) =>
+                Effect.logError("Sweeping deleted Venues failed", cause)
+              )
+            ),
+            DemoExpiry.expireDemoVenues().pipe(
+              Effect.provideService(DemoExpiry.DemoVenues, {
+                expire: (command) =>
+                  venues
+                    .getByName(command.venueId)
+                    .expireDemoVenue(
+                      Schema.encodeSync(ExpireDemoVenue)(command)
+                    )
+                    .pipe(
+                      Effect.flatMap(
+                        Schema.decodeUnknownEffect(DemoVenueExpiry)
+                      ),
+                      Effect.orDie
+                    ),
+              }),
+              Effect.provide(SecureRandom.layerWebCrypto),
+              Effect.catchCause((cause) =>
+                Effect.logError("Expiring Demo venues failed", cause)
+              )
+            ),
+          ],
+          { concurrency: 3, discard: true }
+        ).pipe(Effect.provide(sqlLayer))
+      )
     );
 
     return {
-      fetch: yield* HttpRouter.toHttpEffect(
-        Layer.merge(
-          Api.layer,
-          BoardLive.layer.pipe(
-            Layer.provide(
-              Layer.succeed(BoardLive.BoardSockets)({
-                open: ({ venueId, userId }, request) =>
-                  venues
-                    .getByName(venueId)
-                    .fetch(
-                      // Set here, over anything the browser sent: only the
-                      // Worker names the watcher.
-                      request.modify({
-                        headers: Headers.set(
-                          request.headers,
-                          boardWatcherHeader,
-                          userId
-                        ),
-                      })
-                    )
-                    .pipe(
-                      Effect.catchCause((cause) =>
-                        Effect.logError(
-                          "Opening a Board socket failed",
-                          cause
-                        ).pipe(
-                          Effect.as(
-                            HttpServerResponse.text("Try again.", {
-                              status: 503,
-                            })
+      // One log line per request. See "Observability" in docs/architecture.md.
+      fetch: WideEvent.http(
+        yield* HttpRouter.toHttpEffect(
+          Layer.merge(
+            Api.layer,
+            BoardLive.layer.pipe(
+              Layer.provide(
+                Layer.succeed(BoardLive.BoardSockets)({
+                  open: ({ venueId, userId }, request) =>
+                    venues
+                      .getByName(venueId)
+                      .fetch(
+                        // Set here, over anything the browser sent: only the
+                        // Worker names the watcher.
+                        request.modify({
+                          headers: Headers.set(
+                            request.headers,
+                            boardWatcherHeader,
+                            userId
+                          ),
+                        })
+                      )
+                      .pipe(
+                        Effect.catchCause((cause) =>
+                          Effect.logError(
+                            "Opening a Board socket failed",
+                            cause
+                          ).pipe(
+                            Effect.as(
+                              HttpServerResponse.text("Try again.", {
+                                status: 503,
+                              })
+                            )
                           )
                         )
-                      )
+                      ),
+                })
+              )
+            )
+          ).pipe(
+            Layer.provide(
+              Layer.succeed(Api.VenuePing)(() =>
+                venues.getByName(healthVenue).ping()
+              )
+            ),
+            Layer.provide(
+              Venues.layer({ appUrl: authOptions.magicLinks.appUrl })
+            ),
+            Layer.provide([
+              Account.layer,
+              Demo.layer.pipe(Layer.provide(Visitors.layer)),
+              Receipts.layer,
+              Operator.layer.pipe(
+                Layer.provide([
+                  Operator.operators(operatorIds),
+                  Layer.succeed(Operator.EventReplays)({
+                    send: (body) =>
+                      replayQueue.send(body, { contentType: "json" }).pipe(
+                        // The binding reads the Worker's env, so the context is only a type.
+                        Effect.provide(RuntimeContext.phantom),
+                        Effect.tapError((error) =>
+                          Effect.logError("The queue refused a replay", error)
+                        ),
+                        Effect.mapError(() => new ReplayFailed())
+                      ),
+                  }),
+                ])
+              ),
+            ]),
+            Layer.provide(Packages.layer),
+            Layer.provide(
+              Layer.succeed(Packages.PackageCommands)({
+                listPackages: (request) =>
+                  venues
+                    .getByName(request.venueId)
+                    .listPackages(Schema.encodeSync(ListPackages)(request))
+                    .pipe(Effect.orDie, Effect.flatMap(PackagesOutcome.from)),
+                savePackage: (command) =>
+                  venues
+                    .getByName(command.venueId)
+                    .savePackage(Schema.encodeSync(SavePackage)(command))
+                    .pipe(
+                      Effect.orDie,
+                      Effect.flatMap(SavedPackageOutcome.from)
+                    ),
+                archivePackage: (command) =>
+                  venues
+                    .getByName(command.venueId)
+                    .archivePackage(Schema.encodeSync(ArchivePackage)(command))
+                    .pipe(
+                      Effect.orDie,
+                      Effect.flatMap(ArchivedPackageOutcome.from)
                     ),
               })
-            )
-          )
-        ).pipe(
-          Layer.provide(
-            Layer.succeed(Api.VenuePing)(() =>
-              venues.getByName(healthVenue).ping()
-            )
-          ),
-          Layer.provide(
-            Venues.layer({ appUrl: authOptions.magicLinks.appUrl })
-          ),
-          Layer.provide([
-            Account.layer,
-            Demo.layer.pipe(Layer.provide(Visitors.layer)),
-            Receipts.layer,
-            Operator.layer.pipe(
-              Layer.provide([
-                Operator.operators(operatorIds),
-                Layer.succeed(Operator.EventReplays)({
-                  send: (body) =>
-                    replayQueue.send(body, { contentType: "json" }).pipe(
-                      // The binding reads the Worker's env, so the context is only a type.
-                      Effect.provide(RuntimeContext.phantom),
-                      Effect.tapError((error) =>
-                        Effect.logError("The queue refused a replay", error)
-                      ),
-                      Effect.mapError(() => new ReplayFailed())
-                    ),
-                }),
-              ])
             ),
-          ]),
-          Layer.provide(Packages.layer),
-          Layer.provide(
-            Layer.succeed(Packages.PackageCommands)({
-              listPackages: (request) =>
-                venues
-                  .getByName(request.venueId)
-                  .listPackages(Schema.encodeSync(ListPackages)(request))
-                  .pipe(Effect.orDie, Effect.flatMap(PackagesOutcome.from)),
-              savePackage: (command) =>
-                venues
-                  .getByName(command.venueId)
-                  .savePackage(Schema.encodeSync(SavePackage)(command))
-                  .pipe(Effect.orDie, Effect.flatMap(SavedPackageOutcome.from)),
-              archivePackage: (command) =>
-                venues
-                  .getByName(command.venueId)
-                  .archivePackage(Schema.encodeSync(ArchivePackage)(command))
-                  .pipe(
-                    Effect.orDie,
-                    Effect.flatMap(ArchivedPackageOutcome.from)
-                  ),
-            })
-          ),
-          Layer.provide(Menu.layer),
-          Layer.provide(
-            Layer.succeed(Menu.MenuCommands)({
-              listMenu: (request) =>
-                venues
-                  .getByName(request.venueId)
-                  .listMenu(Schema.encodeSync(ListMenu)(request))
-                  .pipe(Effect.orDie, Effect.flatMap(MenuOutcome.from)),
-              saveMenuCategory: (command) =>
-                venues
-                  .getByName(command.venueId)
-                  .saveMenuCategory(
-                    Schema.encodeSync(SaveMenuCategory)(command)
-                  )
-                  .pipe(
-                    Effect.orDie,
-                    Effect.flatMap(SavedMenuCategoryOutcome.from)
-                  ),
-              archiveMenuCategory: (command) =>
-                venues
-                  .getByName(command.venueId)
-                  .archiveMenuCategory(
-                    Schema.encodeSync(ArchiveMenuCategory)(command)
-                  )
-                  .pipe(
-                    Effect.orDie,
-                    Effect.flatMap(ArchivedMenuCategoryOutcome.from)
-                  ),
-              reorderMenuCategories: (command) =>
-                venues
-                  .getByName(command.venueId)
-                  .reorderMenuCategories(
-                    Schema.encodeSync(ReorderMenuCategories)(command)
-                  )
-                  .pipe(
-                    Effect.orDie,
-                    Effect.flatMap(OrderedMenuCategoriesOutcome.from)
-                  ),
-              saveMenuItem: (command) =>
-                venues
-                  .getByName(command.venueId)
-                  .saveMenuItem(Schema.encodeSync(SaveMenuItem)(command))
-                  .pipe(
-                    Effect.orDie,
-                    Effect.flatMap(SavedMenuItemOutcome.from)
-                  ),
-              archiveMenuItem: (command) =>
-                venues
-                  .getByName(command.venueId)
-                  .archiveMenuItem(Schema.encodeSync(ArchiveMenuItem)(command))
-                  .pipe(
-                    Effect.orDie,
-                    Effect.flatMap(ArchivedMenuItemOutcome.from)
-                  ),
-              reorderMenuItems: (command) =>
-                venues
-                  .getByName(command.venueId)
-                  .reorderMenuItems(
-                    Schema.encodeSync(ReorderMenuItems)(command)
-                  )
-                  .pipe(
-                    Effect.orDie,
-                    Effect.flatMap(OrderedMenuItemsOutcome.from)
-                  ),
-              setMenuItemAvailability: (command) =>
-                venues
-                  .getByName(command.venueId)
-                  .setMenuItemAvailability(
-                    Schema.encodeSync(SetMenuItemAvailability)(command)
-                  )
-                  .pipe(
-                    Effect.orDie,
-                    Effect.flatMap(SavedMenuItemOutcome.from)
-                  ),
-            })
-          ),
-          Layer.provide(Rates.layer),
-          Layer.provide(
-            Layer.succeed(Rates.RateCommands)({
-              listRates: (request) =>
-                venues
-                  .getByName(request.venueId)
-                  .listRates(Schema.encodeSync(ListRates)(request))
-                  .pipe(Effect.orDie, Effect.flatMap(RatesOutcome.from)),
-              saveRateRules: (command) =>
-                venues
-                  .getByName(command.venueId)
-                  .saveRateRules(Schema.encodeSync(SaveRateRules)(command))
-                  .pipe(Effect.orDie, Effect.flatMap(SavedRatesOutcome.from)),
-              saveSpecialDate: (command) =>
-                venues
-                  .getByName(command.venueId)
-                  .saveSpecialDate(Schema.encodeSync(SaveSpecialDate)(command))
-                  .pipe(Effect.orDie, Effect.flatMap(SavedRatesOutcome.from)),
-              removeSpecialDate: (command) =>
-                venues
-                  .getByName(command.venueId)
-                  .removeSpecialDate(
-                    Schema.encodeSync(RemoveSpecialDate)(command)
-                  )
-                  .pipe(Effect.orDie, Effect.flatMap(SavedRatesOutcome.from)),
-            })
-          ),
-          // The Board and its Reserved flags.
-          Layer.provide([
-            Sessions.layer.pipe(
-              Layer.provide(
-                Layer.succeed(Sessions.SessionCommands)({
-                  readBoard: (request) =>
-                    venues
-                      .getByName(request.venueId)
-                      .readBoard(Schema.encodeSync(ReadBoard)(request))
-                      .pipe(Effect.orDie, Effect.flatMap(BoardOutcome.from)),
-                  startSession: (command) =>
-                    venues
-                      .getByName(command.venueId)
-                      .startSession(Schema.encodeSync(StartSession)(command))
-                      .pipe(
-                        Effect.orDie,
-                        Effect.flatMap(StartedSessionOutcome.from)
-                      ),
-                  moveSession: (command) =>
-                    venues
-                      .getByName(command.venueId)
-                      .moveSession(Schema.encodeSync(MoveSession)(command))
-                      .pipe(
-                        Effect.orDie,
-                        Effect.flatMap(MovedSessionOutcome.from)
-                      ),
-                  stopSession: (command) =>
-                    venues
-                      .getByName(command.venueId)
-                      .stopSession(Schema.encodeSync(StopSession)(command))
-                      .pipe(
-                        Effect.orDie,
-                        Effect.flatMap(StoppedSessionOutcome.from)
-                      ),
-                  readSessionTimes: (request) =>
-                    venues
-                      .getByName(request.venueId)
-                      .readSessionTimes(
-                        Schema.encodeSync(ReadSessionTimes)(request)
-                      )
-                      .pipe(
-                        Effect.orDie,
-                        Effect.flatMap(SessionTimesOutcome.from)
-                      ),
-                  overrideSessionTimes: (command) =>
-                    venues
-                      .getByName(command.venueId)
-                      .overrideSessionTimes(
-                        Schema.encodeSync(OverrideSessionTimes)(command)
-                      )
-                      .pipe(
-                        Effect.orDie,
-                        Effect.flatMap(SessionTimesOutcome.from)
-                      ),
-                })
-              )
-            ),
-            Reservations.layer.pipe(
-              Layer.provide(
-                Layer.succeed(Reservations.ReservationCommands)({
-                  reserveTable: (command) =>
-                    venues
-                      .getByName(command.venueId)
-                      .reserveTable(Schema.encodeSync(ReserveTable)(command))
-                      .pipe(
-                        Effect.orDie,
-                        Effect.flatMap(ReservedTableOutcome.from)
-                      ),
-                  clearReservation: (command) =>
-                    venues
-                      .getByName(command.venueId)
-                      .clearReservation(
-                        Schema.encodeSync(ClearReservation)(command)
-                      )
-                      .pipe(
-                        Effect.orDie,
-                        Effect.flatMap(ClearedReservationOutcome.from)
-                      ),
-                })
-              )
-            ),
-            Orders.layer.pipe(
-              Layer.provide(
-                Layer.succeed(Orders.OrderCommands)({
-                  readSessionOrders: (request) =>
-                    venues
-                      .getByName(request.venueId)
-                      .readSessionOrders(
-                        Schema.encodeSync(ReadSessionOrders)(request)
-                      )
-                      .pipe(
-                        Effect.orDie,
-                        Effect.flatMap(BillOrdersOutcome.from)
-                      ),
-                  addOrder: (command) =>
-                    venues
-                      .getByName(command.venueId)
-                      .addOrder(Schema.encodeSync(AddOrder)(command))
-                      .pipe(
-                        Effect.orDie,
-                        Effect.flatMap(BillOrdersOutcome.from)
-                      ),
-                  voidOrder: (command) =>
-                    venues
-                      .getByName(command.venueId)
-                      .voidOrder(Schema.encodeSync(VoidOrder)(command))
-                      .pipe(
-                        Effect.orDie,
-                        Effect.flatMap(BillOrdersOutcome.from)
-                      ),
-                  readCounterSaleOrders: (request) =>
-                    venues
-                      .getByName(request.venueId)
-                      .readCounterSaleOrders(
-                        Schema.encodeSync(ReadCounterSaleOrders)(request)
-                      )
-                      .pipe(
-                        Effect.orDie,
-                        Effect.flatMap(BillOrdersOutcome.from)
-                      ),
-                  addCounterSaleOrder: (command) =>
-                    venues
-                      .getByName(command.venueId)
-                      .addCounterSaleOrder(
-                        Schema.encodeSync(AddCounterSaleOrder)(command)
-                      )
-                      .pipe(
-                        Effect.orDie,
-                        Effect.flatMap(BillOrdersOutcome.from)
-                      ),
-                })
-              )
-            ),
-            Bills.layer.pipe(
-              Layer.provide(
-                Layer.succeed(Bills.BillCommands)({
-                  readSessionBill: (request) =>
-                    venues
-                      .getByName(request.venueId)
-                      .readSessionBill(
-                        Schema.encodeSync(ReadSessionBill)(request)
-                      )
-                      .pipe(Effect.orDie, Effect.flatMap(BillViewOutcome.from)),
-                  readCounterSaleBill: (request) =>
-                    venues
-                      .getByName(request.venueId)
-                      .readCounterSaleBill(
-                        Schema.encodeSync(ReadCounterSaleBill)(request)
-                      )
-                      .pipe(Effect.orDie, Effect.flatMap(BillViewOutcome.from)),
-                  applyDiscount: (command) =>
-                    venues
-                      .getByName(command.venueId)
-                      .applyDiscount(Schema.encodeSync(ApplyDiscount)(command))
-                      .pipe(Effect.orDie, Effect.flatMap(BillViewOutcome.from)),
-                  overrideOrder: (command) =>
-                    venues
-                      .getByName(command.venueId)
-                      .overrideOrder(Schema.encodeSync(OverrideOrder)(command))
-                      .pipe(Effect.orDie, Effect.flatMap(BillViewOutcome.from)),
-                  overrideLine: (command) =>
-                    venues
-                      .getByName(command.venueId)
-                      .overrideLine(Schema.encodeSync(OverrideLine)(command))
-                      .pipe(Effect.orDie, Effect.flatMap(BillViewOutcome.from)),
-                  payBill: (command) =>
-                    venues
-                      .getByName(command.venueId)
-                      .payBill(Schema.encodeSync(PayBill)(command))
-                      .pipe(Effect.orDie, Effect.flatMap(BillViewOutcome.from)),
-                })
-              )
-            ),
-            BalancesOwed.layer.pipe(
-              Layer.provide(
-                Layer.succeed(BalancesOwed.BalanceOwedCommands)({
-                  listBalancesOwed: (request) =>
-                    venues
-                      .getByName(request.venueId)
-                      .listBalancesOwed(
-                        Schema.encodeSync(ListBalancesOwed)(request)
-                      )
-                      .pipe(
-                        Effect.orDie,
-                        Effect.flatMap(BalancesOwedOutcome.from)
-                      ),
-                  collectBalanceOwed: (command) =>
-                    venues
-                      .getByName(command.venueId)
-                      .collectBalanceOwed(
-                        Schema.encodeSync(CollectBalanceOwed)(command)
-                      )
-                      .pipe(
-                        Effect.orDie,
-                        Effect.flatMap(BalanceOwedOutcome.from)
-                      ),
-                  writeOffBalanceOwed: (command) =>
-                    venues
-                      .getByName(command.venueId)
-                      .writeOffBalanceOwed(
-                        Schema.encodeSync(WriteOffBalanceOwed)(command)
-                      )
-                      .pipe(
-                        Effect.orDie,
-                        Effect.flatMap(BalanceOwedOutcome.from)
-                      ),
-                })
-              )
-            ),
-            Reports.layer.pipe(
-              Layer.provide(
-                Layer.succeed(Reports.ReportCommands)({
-                  readReportDays: (request) =>
-                    venues
-                      .getByName(request.venueId)
-                      .readReportDays(
-                        Schema.encodeSync(ReadReportDays)(request)
-                      )
-                      .pipe(
-                        Effect.orDie,
-                        Effect.flatMap(ReportDaysOutcome.from)
-                      ),
-                })
-              )
-            ),
-            Corrections.layer.pipe(
-              Layer.provide(
-                Layer.succeed(Corrections.CorrectionCommands)({
-                  listPaidBills: (request) =>
-                    venues
-                      .getByName(request.venueId)
-                      .listPaidBills(Schema.encodeSync(ListPaidBills)(request))
-                      .pipe(
-                        Effect.orDie,
-                        Effect.flatMap(PaidBillsOutcome.from)
-                      ),
-                  correctBill: (command) =>
-                    venues
-                      .getByName(command.venueId)
-                      .correctBill(Schema.encodeSync(CorrectBill)(command))
-                      .pipe(
-                        Effect.orDie,
-                        Effect.flatMap(CorrectedBillOutcome.from)
-                      ),
-                })
-              )
-            ),
-            CounterSales.layer.pipe(
-              Layer.provide(
-                Layer.succeed(CounterSales.CounterSaleCommands)({
-                  startCounterSale: (command) =>
-                    venues
-                      .getByName(command.venueId)
-                      .startCounterSale(
-                        Schema.encodeSync(StartCounterSale)(command)
-                      )
-                      .pipe(
-                        Effect.orDie,
-                        Effect.flatMap(StartedCounterSaleOutcome.from)
-                      ),
-                  cancelCounterSale: (command) =>
-                    venues
-                      .getByName(command.venueId)
-                      .cancelCounterSale(
-                        Schema.encodeSync(CancelCounterSale)(command)
-                      )
-                      .pipe(
-                        Effect.orDie,
-                        Effect.flatMap(CancelledCounterSaleOutcome.from)
-                      ),
-                })
-              )
-            ),
-          ]),
-          Layer.provide(Tables.layer),
-          Layer.provide(
-            Layer.succeed(Tables.TableCommands)({
-              listTables: (request) =>
-                venues
-                  .getByName(request.venueId)
-                  .listTables(Schema.encodeSync(ListTables)(request))
-                  .pipe(Effect.orDie, Effect.flatMap(TablesOutcome.from)),
-              saveTableType: (command) =>
-                venues
-                  .getByName(command.venueId)
-                  .saveTableType(Schema.encodeSync(SaveTableType)(command))
-                  .pipe(
-                    Effect.orDie,
-                    Effect.flatMap(SavedTableTypeOutcome.from)
-                  ),
-              archiveTableType: (command) =>
-                venues
-                  .getByName(command.venueId)
-                  .archiveTableType(
-                    Schema.encodeSync(ArchiveTableType)(command)
-                  )
-                  .pipe(
-                    Effect.orDie,
-                    Effect.flatMap(ArchivedTableTypeOutcome.from)
-                  ),
-              saveTable: (command) =>
-                venues
-                  .getByName(command.venueId)
-                  .saveTable(Schema.encodeSync(SaveTable)(command))
-                  .pipe(Effect.orDie, Effect.flatMap(SavedTableOutcome.from)),
-              archiveTable: (command) =>
-                venues
-                  .getByName(command.venueId)
-                  .archiveTable(Schema.encodeSync(ArchiveTable)(command))
-                  .pipe(
-                    Effect.orDie,
-                    Effect.flatMap(ArchivedTableOutcome.from)
-                  ),
-              reorderTables: (command) =>
-                venues
-                  .getByName(command.venueId)
-                  .reorderTables(Schema.encodeSync(ReorderTables)(command))
-                  .pipe(
-                    Effect.orDie,
-                    Effect.flatMap(OrderedTablesOutcome.from)
-                  ),
-            })
-          ),
-          Layer.provide(
-            Layer.succeed(Venues.VenueCommands)({
-              createVenue: (command) =>
-                venues
-                  .getByName(command.venueId)
-                  .createVenue(Schema.encodeSync(CreateVenue)(command))
-                  .pipe(
-                    Effect.flatMap(Schema.decodeEffect(Venue)),
-                    // Create Venue is never refused, so any failure is a bug or an outage.
-                    Effect.orDie
-                  ),
-              createDemoVenue: (command) =>
-                venues
-                  .getByName(command.venueId)
-                  .createDemoVenue(Schema.encodeSync(CreateDemoVenue)(command))
-                  .pipe(
-                    Effect.flatMap(Schema.decodeEffect(DemoVenueSeeded)),
-                    // Never refused, so any failure is a bug or an outage.
-                    Effect.orDie
-                  ),
-              getSettings: (request) =>
-                venues
-                  .getByName(request.venueId)
-                  .getSettings(Schema.encodeSync(ReadSettings)(request))
-                  .pipe(Effect.orDie, Effect.flatMap(fromSettingsOutcome)),
-              changeSettings: (command) =>
-                venues
-                  .getByName(command.venueId)
-                  .changeSettings(Schema.encodeSync(ChangeSettings)(command))
-                  .pipe(Effect.orDie, Effect.flatMap(fromSettingsOutcome)),
-              inviteMember: (command) =>
-                venues
-                  .getByName(command.venueId)
-                  .inviteMember(Schema.encodeSync(InviteMember)(command))
-                  .pipe(Effect.orDie, Effect.flatMap(InvitedOutcome.from)),
-              listInvites: (request) =>
-                venues
-                  .getByName(request.venueId)
-                  .listInvites(Schema.encodeSync(ListInvites)(request))
-                  .pipe(
-                    Effect.orDie,
-                    Effect.flatMap(PendingInvitesOutcome.from)
-                  ),
-              revokeInvite: (command) =>
-                venues
-                  .getByName(command.venueId)
-                  .revokeInvite(Schema.encodeSync(RevokeInvite)(command))
-                  .pipe(Effect.orDie, Effect.flatMap(RevokedOutcome.from)),
-              previewInvite: (request) =>
-                venues
-                  .getByName(request.venueId)
-                  .previewInvite(Schema.encodeSync(PreviewInvite)(request))
-                  .pipe(Effect.orDie, Effect.flatMap(PreviewOutcome.from)),
-              acceptInvite: (command) =>
-                venues
-                  .getByName(command.venueId)
-                  .acceptInvite(Schema.encodeSync(AcceptInvite)(command))
-                  .pipe(Effect.orDie, Effect.flatMap(JoinedOutcome.from)),
-              listRoles: (request) =>
-                venues
-                  .getByName(request.venueId)
-                  .listRoles(Schema.encodeSync(ListRoles)(request))
-                  .pipe(Effect.orDie, Effect.flatMap(RolesOutcome.from)),
-              saveRole: (command) =>
-                venues
-                  .getByName(command.venueId)
-                  .saveRole(Schema.encodeSync(SaveRole)(command))
-                  .pipe(Effect.orDie, Effect.flatMap(SavedRoleOutcome.from)),
-              deleteRole: (command) =>
-                venues
-                  .getByName(command.venueId)
-                  .deleteRole(Schema.encodeSync(DeleteRole)(command))
-                  .pipe(Effect.orDie, Effect.flatMap(DeletedRoleOutcome.from)),
-              listMembers: (request) =>
-                venues
-                  .getByName(request.venueId)
-                  .listMembers(Schema.encodeSync(ListMembers)(request))
-                  .pipe(Effect.orDie, Effect.flatMap(MembersOutcome.from)),
-              changeMemberRole: (command) =>
-                venues
-                  .getByName(command.venueId)
-                  .changeMemberRole(
-                    Schema.encodeSync(ChangeMemberRole)(command)
-                  )
-                  .pipe(Effect.orDie, Effect.flatMap(MemberOutcome.from)),
-              removeMember: (command) =>
-                venues
-                  .getByName(command.venueId)
-                  .removeMember(Schema.encodeSync(RemoveMember)(command))
-                  .pipe(Effect.orDie, Effect.flatMap(MemberOutcome.from)),
-              leaveVenue: (command) =>
-                venues
-                  .getByName(command.venueId)
-                  .leaveVenue(Schema.encodeSync(LeaveVenue)(command))
-                  .pipe(Effect.orDie, Effect.flatMap(MemberOutcome.from)),
-              deleteVenue: (command) =>
-                venues
-                  .getByName(command.venueId)
-                  .deleteVenue(Schema.encodeSync(DeleteVenue)(command))
-                  .pipe(Effect.orDie, Effect.flatMap(DeletedVenueOutcome.from)),
-              handOverOwner: (command) =>
-                venues
-                  .getByName(command.venueId)
-                  .handOverOwner(Schema.encodeSync(HandOverOwner)(command))
-                  .pipe(Effect.orDie, Effect.flatMap(MemberOutcome.from)),
-            })
-          ),
-          Layer.provide(Auth.layer(authOptions)),
-          Layer.provide([Mailer.resend(mailerOptions), inviteSeal]),
-          Layer.provide(Guard.layer),
-          Layer.provide(Turnstile.layer(turnstileKeys)),
-          Layer.provide(
-            Layer.succeed(RateLimiter)({
-              allow: (key) =>
-                perAddress.limit({ key }).pipe(
-                  // The binding reads the Worker's env, so the context is only a type.
-                  Effect.provide(RuntimeContext.phantom),
-                  Effect.map((outcome) => outcome.success),
-                  // A broken limiter shouldn't stop sign-in. Turnstile and the
-                  // per-email and daily limits still apply.
-                  Effect.catchTag("RateLimitError", (failure) =>
-                    Effect.logWarning("The rate limiter failed", failure).pipe(
-                      Effect.as(true)
+            Layer.provide(Menu.layer),
+            Layer.provide(
+              Layer.succeed(Menu.MenuCommands)({
+                listMenu: (request) =>
+                  venues
+                    .getByName(request.venueId)
+                    .listMenu(Schema.encodeSync(ListMenu)(request))
+                    .pipe(Effect.orDie, Effect.flatMap(MenuOutcome.from)),
+                saveMenuCategory: (command) =>
+                  venues
+                    .getByName(command.venueId)
+                    .saveMenuCategory(
+                      Schema.encodeSync(SaveMenuCategory)(command)
                     )
-                  )
-                ),
-            })
-          ),
-          Layer.provide([
-            HttpPlatform.layer,
-            Etag.layer,
-            FetchHttpClient.layer,
-            SecureRandom.layerWebCrypto,
-            Digest.layerWebCrypto,
-          ]),
-          Layer.provide(sqlLayer)
+                    .pipe(
+                      Effect.orDie,
+                      Effect.flatMap(SavedMenuCategoryOutcome.from)
+                    ),
+                archiveMenuCategory: (command) =>
+                  venues
+                    .getByName(command.venueId)
+                    .archiveMenuCategory(
+                      Schema.encodeSync(ArchiveMenuCategory)(command)
+                    )
+                    .pipe(
+                      Effect.orDie,
+                      Effect.flatMap(ArchivedMenuCategoryOutcome.from)
+                    ),
+                reorderMenuCategories: (command) =>
+                  venues
+                    .getByName(command.venueId)
+                    .reorderMenuCategories(
+                      Schema.encodeSync(ReorderMenuCategories)(command)
+                    )
+                    .pipe(
+                      Effect.orDie,
+                      Effect.flatMap(OrderedMenuCategoriesOutcome.from)
+                    ),
+                saveMenuItem: (command) =>
+                  venues
+                    .getByName(command.venueId)
+                    .saveMenuItem(Schema.encodeSync(SaveMenuItem)(command))
+                    .pipe(
+                      Effect.orDie,
+                      Effect.flatMap(SavedMenuItemOutcome.from)
+                    ),
+                archiveMenuItem: (command) =>
+                  venues
+                    .getByName(command.venueId)
+                    .archiveMenuItem(
+                      Schema.encodeSync(ArchiveMenuItem)(command)
+                    )
+                    .pipe(
+                      Effect.orDie,
+                      Effect.flatMap(ArchivedMenuItemOutcome.from)
+                    ),
+                reorderMenuItems: (command) =>
+                  venues
+                    .getByName(command.venueId)
+                    .reorderMenuItems(
+                      Schema.encodeSync(ReorderMenuItems)(command)
+                    )
+                    .pipe(
+                      Effect.orDie,
+                      Effect.flatMap(OrderedMenuItemsOutcome.from)
+                    ),
+                setMenuItemAvailability: (command) =>
+                  venues
+                    .getByName(command.venueId)
+                    .setMenuItemAvailability(
+                      Schema.encodeSync(SetMenuItemAvailability)(command)
+                    )
+                    .pipe(
+                      Effect.orDie,
+                      Effect.flatMap(SavedMenuItemOutcome.from)
+                    ),
+              })
+            ),
+            Layer.provide(Rates.layer),
+            Layer.provide(
+              Layer.succeed(Rates.RateCommands)({
+                listRates: (request) =>
+                  venues
+                    .getByName(request.venueId)
+                    .listRates(Schema.encodeSync(ListRates)(request))
+                    .pipe(Effect.orDie, Effect.flatMap(RatesOutcome.from)),
+                saveRateRules: (command) =>
+                  venues
+                    .getByName(command.venueId)
+                    .saveRateRules(Schema.encodeSync(SaveRateRules)(command))
+                    .pipe(Effect.orDie, Effect.flatMap(SavedRatesOutcome.from)),
+                saveSpecialDate: (command) =>
+                  venues
+                    .getByName(command.venueId)
+                    .saveSpecialDate(
+                      Schema.encodeSync(SaveSpecialDate)(command)
+                    )
+                    .pipe(Effect.orDie, Effect.flatMap(SavedRatesOutcome.from)),
+                removeSpecialDate: (command) =>
+                  venues
+                    .getByName(command.venueId)
+                    .removeSpecialDate(
+                      Schema.encodeSync(RemoveSpecialDate)(command)
+                    )
+                    .pipe(Effect.orDie, Effect.flatMap(SavedRatesOutcome.from)),
+              })
+            ),
+            // The Board and its Reserved flags.
+            Layer.provide([
+              Sessions.layer.pipe(
+                Layer.provide(
+                  Layer.succeed(Sessions.SessionCommands)({
+                    readBoard: (request) =>
+                      venues
+                        .getByName(request.venueId)
+                        .readBoard(Schema.encodeSync(ReadBoard)(request))
+                        .pipe(Effect.orDie, Effect.flatMap(BoardOutcome.from)),
+                    startSession: (command) =>
+                      venues
+                        .getByName(command.venueId)
+                        .startSession(Schema.encodeSync(StartSession)(command))
+                        .pipe(
+                          Effect.orDie,
+                          Effect.flatMap(StartedSessionOutcome.from)
+                        ),
+                    moveSession: (command) =>
+                      venues
+                        .getByName(command.venueId)
+                        .moveSession(Schema.encodeSync(MoveSession)(command))
+                        .pipe(
+                          Effect.orDie,
+                          Effect.flatMap(MovedSessionOutcome.from)
+                        ),
+                    stopSession: (command) =>
+                      venues
+                        .getByName(command.venueId)
+                        .stopSession(Schema.encodeSync(StopSession)(command))
+                        .pipe(
+                          Effect.orDie,
+                          Effect.flatMap(StoppedSessionOutcome.from)
+                        ),
+                    readSessionTimes: (request) =>
+                      venues
+                        .getByName(request.venueId)
+                        .readSessionTimes(
+                          Schema.encodeSync(ReadSessionTimes)(request)
+                        )
+                        .pipe(
+                          Effect.orDie,
+                          Effect.flatMap(SessionTimesOutcome.from)
+                        ),
+                    overrideSessionTimes: (command) =>
+                      venues
+                        .getByName(command.venueId)
+                        .overrideSessionTimes(
+                          Schema.encodeSync(OverrideSessionTimes)(command)
+                        )
+                        .pipe(
+                          Effect.orDie,
+                          Effect.flatMap(SessionTimesOutcome.from)
+                        ),
+                  })
+                )
+              ),
+              Reservations.layer.pipe(
+                Layer.provide(
+                  Layer.succeed(Reservations.ReservationCommands)({
+                    reserveTable: (command) =>
+                      venues
+                        .getByName(command.venueId)
+                        .reserveTable(Schema.encodeSync(ReserveTable)(command))
+                        .pipe(
+                          Effect.orDie,
+                          Effect.flatMap(ReservedTableOutcome.from)
+                        ),
+                    clearReservation: (command) =>
+                      venues
+                        .getByName(command.venueId)
+                        .clearReservation(
+                          Schema.encodeSync(ClearReservation)(command)
+                        )
+                        .pipe(
+                          Effect.orDie,
+                          Effect.flatMap(ClearedReservationOutcome.from)
+                        ),
+                  })
+                )
+              ),
+              Orders.layer.pipe(
+                Layer.provide(
+                  Layer.succeed(Orders.OrderCommands)({
+                    readSessionOrders: (request) =>
+                      venues
+                        .getByName(request.venueId)
+                        .readSessionOrders(
+                          Schema.encodeSync(ReadSessionOrders)(request)
+                        )
+                        .pipe(
+                          Effect.orDie,
+                          Effect.flatMap(BillOrdersOutcome.from)
+                        ),
+                    addOrder: (command) =>
+                      venues
+                        .getByName(command.venueId)
+                        .addOrder(Schema.encodeSync(AddOrder)(command))
+                        .pipe(
+                          Effect.orDie,
+                          Effect.flatMap(BillOrdersOutcome.from)
+                        ),
+                    voidOrder: (command) =>
+                      venues
+                        .getByName(command.venueId)
+                        .voidOrder(Schema.encodeSync(VoidOrder)(command))
+                        .pipe(
+                          Effect.orDie,
+                          Effect.flatMap(BillOrdersOutcome.from)
+                        ),
+                    readCounterSaleOrders: (request) =>
+                      venues
+                        .getByName(request.venueId)
+                        .readCounterSaleOrders(
+                          Schema.encodeSync(ReadCounterSaleOrders)(request)
+                        )
+                        .pipe(
+                          Effect.orDie,
+                          Effect.flatMap(BillOrdersOutcome.from)
+                        ),
+                    addCounterSaleOrder: (command) =>
+                      venues
+                        .getByName(command.venueId)
+                        .addCounterSaleOrder(
+                          Schema.encodeSync(AddCounterSaleOrder)(command)
+                        )
+                        .pipe(
+                          Effect.orDie,
+                          Effect.flatMap(BillOrdersOutcome.from)
+                        ),
+                  })
+                )
+              ),
+              Bills.layer.pipe(
+                Layer.provide(
+                  Layer.succeed(Bills.BillCommands)({
+                    readSessionBill: (request) =>
+                      venues
+                        .getByName(request.venueId)
+                        .readSessionBill(
+                          Schema.encodeSync(ReadSessionBill)(request)
+                        )
+                        .pipe(
+                          Effect.orDie,
+                          Effect.flatMap(BillViewOutcome.from)
+                        ),
+                    readCounterSaleBill: (request) =>
+                      venues
+                        .getByName(request.venueId)
+                        .readCounterSaleBill(
+                          Schema.encodeSync(ReadCounterSaleBill)(request)
+                        )
+                        .pipe(
+                          Effect.orDie,
+                          Effect.flatMap(BillViewOutcome.from)
+                        ),
+                    applyDiscount: (command) =>
+                      venues
+                        .getByName(command.venueId)
+                        .applyDiscount(
+                          Schema.encodeSync(ApplyDiscount)(command)
+                        )
+                        .pipe(
+                          Effect.orDie,
+                          Effect.flatMap(BillViewOutcome.from)
+                        ),
+                    overrideOrder: (command) =>
+                      venues
+                        .getByName(command.venueId)
+                        .overrideOrder(
+                          Schema.encodeSync(OverrideOrder)(command)
+                        )
+                        .pipe(
+                          Effect.orDie,
+                          Effect.flatMap(BillViewOutcome.from)
+                        ),
+                    overrideLine: (command) =>
+                      venues
+                        .getByName(command.venueId)
+                        .overrideLine(Schema.encodeSync(OverrideLine)(command))
+                        .pipe(
+                          Effect.orDie,
+                          Effect.flatMap(BillViewOutcome.from)
+                        ),
+                    payBill: (command) =>
+                      venues
+                        .getByName(command.venueId)
+                        .payBill(Schema.encodeSync(PayBill)(command))
+                        .pipe(
+                          Effect.orDie,
+                          Effect.flatMap(BillViewOutcome.from)
+                        ),
+                  })
+                )
+              ),
+              BalancesOwed.layer.pipe(
+                Layer.provide(
+                  Layer.succeed(BalancesOwed.BalanceOwedCommands)({
+                    listBalancesOwed: (request) =>
+                      venues
+                        .getByName(request.venueId)
+                        .listBalancesOwed(
+                          Schema.encodeSync(ListBalancesOwed)(request)
+                        )
+                        .pipe(
+                          Effect.orDie,
+                          Effect.flatMap(BalancesOwedOutcome.from)
+                        ),
+                    collectBalanceOwed: (command) =>
+                      venues
+                        .getByName(command.venueId)
+                        .collectBalanceOwed(
+                          Schema.encodeSync(CollectBalanceOwed)(command)
+                        )
+                        .pipe(
+                          Effect.orDie,
+                          Effect.flatMap(BalanceOwedOutcome.from)
+                        ),
+                    writeOffBalanceOwed: (command) =>
+                      venues
+                        .getByName(command.venueId)
+                        .writeOffBalanceOwed(
+                          Schema.encodeSync(WriteOffBalanceOwed)(command)
+                        )
+                        .pipe(
+                          Effect.orDie,
+                          Effect.flatMap(BalanceOwedOutcome.from)
+                        ),
+                  })
+                )
+              ),
+              Reports.layer.pipe(
+                Layer.provide(
+                  Layer.succeed(Reports.ReportCommands)({
+                    readReportDays: (request) =>
+                      venues
+                        .getByName(request.venueId)
+                        .readReportDays(
+                          Schema.encodeSync(ReadReportDays)(request)
+                        )
+                        .pipe(
+                          Effect.orDie,
+                          Effect.flatMap(ReportDaysOutcome.from)
+                        ),
+                  })
+                )
+              ),
+              Corrections.layer.pipe(
+                Layer.provide(
+                  Layer.succeed(Corrections.CorrectionCommands)({
+                    listPaidBills: (request) =>
+                      venues
+                        .getByName(request.venueId)
+                        .listPaidBills(
+                          Schema.encodeSync(ListPaidBills)(request)
+                        )
+                        .pipe(
+                          Effect.orDie,
+                          Effect.flatMap(PaidBillsOutcome.from)
+                        ),
+                    correctBill: (command) =>
+                      venues
+                        .getByName(command.venueId)
+                        .correctBill(Schema.encodeSync(CorrectBill)(command))
+                        .pipe(
+                          Effect.orDie,
+                          Effect.flatMap(CorrectedBillOutcome.from)
+                        ),
+                  })
+                )
+              ),
+              CounterSales.layer.pipe(
+                Layer.provide(
+                  Layer.succeed(CounterSales.CounterSaleCommands)({
+                    startCounterSale: (command) =>
+                      venues
+                        .getByName(command.venueId)
+                        .startCounterSale(
+                          Schema.encodeSync(StartCounterSale)(command)
+                        )
+                        .pipe(
+                          Effect.orDie,
+                          Effect.flatMap(StartedCounterSaleOutcome.from)
+                        ),
+                    cancelCounterSale: (command) =>
+                      venues
+                        .getByName(command.venueId)
+                        .cancelCounterSale(
+                          Schema.encodeSync(CancelCounterSale)(command)
+                        )
+                        .pipe(
+                          Effect.orDie,
+                          Effect.flatMap(CancelledCounterSaleOutcome.from)
+                        ),
+                  })
+                )
+              ),
+            ]),
+            Layer.provide(Tables.layer),
+            Layer.provide(
+              Layer.succeed(Tables.TableCommands)({
+                listTables: (request) =>
+                  venues
+                    .getByName(request.venueId)
+                    .listTables(Schema.encodeSync(ListTables)(request))
+                    .pipe(Effect.orDie, Effect.flatMap(TablesOutcome.from)),
+                saveTableType: (command) =>
+                  venues
+                    .getByName(command.venueId)
+                    .saveTableType(Schema.encodeSync(SaveTableType)(command))
+                    .pipe(
+                      Effect.orDie,
+                      Effect.flatMap(SavedTableTypeOutcome.from)
+                    ),
+                archiveTableType: (command) =>
+                  venues
+                    .getByName(command.venueId)
+                    .archiveTableType(
+                      Schema.encodeSync(ArchiveTableType)(command)
+                    )
+                    .pipe(
+                      Effect.orDie,
+                      Effect.flatMap(ArchivedTableTypeOutcome.from)
+                    ),
+                saveTable: (command) =>
+                  venues
+                    .getByName(command.venueId)
+                    .saveTable(Schema.encodeSync(SaveTable)(command))
+                    .pipe(Effect.orDie, Effect.flatMap(SavedTableOutcome.from)),
+                archiveTable: (command) =>
+                  venues
+                    .getByName(command.venueId)
+                    .archiveTable(Schema.encodeSync(ArchiveTable)(command))
+                    .pipe(
+                      Effect.orDie,
+                      Effect.flatMap(ArchivedTableOutcome.from)
+                    ),
+                reorderTables: (command) =>
+                  venues
+                    .getByName(command.venueId)
+                    .reorderTables(Schema.encodeSync(ReorderTables)(command))
+                    .pipe(
+                      Effect.orDie,
+                      Effect.flatMap(OrderedTablesOutcome.from)
+                    ),
+              })
+            ),
+            Layer.provide(
+              Layer.succeed(Venues.VenueCommands)({
+                createVenue: (command) =>
+                  venues
+                    .getByName(command.venueId)
+                    .createVenue(Schema.encodeSync(CreateVenue)(command))
+                    .pipe(
+                      Effect.flatMap(Schema.decodeEffect(Venue)),
+                      // Create Venue is never refused, so any failure is a bug or an outage.
+                      Effect.orDie
+                    ),
+                createDemoVenue: (command) =>
+                  venues
+                    .getByName(command.venueId)
+                    .createDemoVenue(
+                      Schema.encodeSync(CreateDemoVenue)(command)
+                    )
+                    .pipe(
+                      Effect.flatMap(Schema.decodeEffect(DemoVenueSeeded)),
+                      // Never refused, so any failure is a bug or an outage.
+                      Effect.orDie
+                    ),
+                getSettings: (request) =>
+                  venues
+                    .getByName(request.venueId)
+                    .getSettings(Schema.encodeSync(ReadSettings)(request))
+                    .pipe(Effect.orDie, Effect.flatMap(fromSettingsOutcome)),
+                changeSettings: (command) =>
+                  venues
+                    .getByName(command.venueId)
+                    .changeSettings(Schema.encodeSync(ChangeSettings)(command))
+                    .pipe(Effect.orDie, Effect.flatMap(fromSettingsOutcome)),
+                inviteMember: (command) =>
+                  venues
+                    .getByName(command.venueId)
+                    .inviteMember(Schema.encodeSync(InviteMember)(command))
+                    .pipe(Effect.orDie, Effect.flatMap(InvitedOutcome.from)),
+                listInvites: (request) =>
+                  venues
+                    .getByName(request.venueId)
+                    .listInvites(Schema.encodeSync(ListInvites)(request))
+                    .pipe(
+                      Effect.orDie,
+                      Effect.flatMap(PendingInvitesOutcome.from)
+                    ),
+                revokeInvite: (command) =>
+                  venues
+                    .getByName(command.venueId)
+                    .revokeInvite(Schema.encodeSync(RevokeInvite)(command))
+                    .pipe(Effect.orDie, Effect.flatMap(RevokedOutcome.from)),
+                previewInvite: (request) =>
+                  venues
+                    .getByName(request.venueId)
+                    .previewInvite(Schema.encodeSync(PreviewInvite)(request))
+                    .pipe(Effect.orDie, Effect.flatMap(PreviewOutcome.from)),
+                acceptInvite: (command) =>
+                  venues
+                    .getByName(command.venueId)
+                    .acceptInvite(Schema.encodeSync(AcceptInvite)(command))
+                    .pipe(Effect.orDie, Effect.flatMap(JoinedOutcome.from)),
+                listRoles: (request) =>
+                  venues
+                    .getByName(request.venueId)
+                    .listRoles(Schema.encodeSync(ListRoles)(request))
+                    .pipe(Effect.orDie, Effect.flatMap(RolesOutcome.from)),
+                saveRole: (command) =>
+                  venues
+                    .getByName(command.venueId)
+                    .saveRole(Schema.encodeSync(SaveRole)(command))
+                    .pipe(Effect.orDie, Effect.flatMap(SavedRoleOutcome.from)),
+                deleteRole: (command) =>
+                  venues
+                    .getByName(command.venueId)
+                    .deleteRole(Schema.encodeSync(DeleteRole)(command))
+                    .pipe(
+                      Effect.orDie,
+                      Effect.flatMap(DeletedRoleOutcome.from)
+                    ),
+                listMembers: (request) =>
+                  venues
+                    .getByName(request.venueId)
+                    .listMembers(Schema.encodeSync(ListMembers)(request))
+                    .pipe(Effect.orDie, Effect.flatMap(MembersOutcome.from)),
+                changeMemberRole: (command) =>
+                  venues
+                    .getByName(command.venueId)
+                    .changeMemberRole(
+                      Schema.encodeSync(ChangeMemberRole)(command)
+                    )
+                    .pipe(Effect.orDie, Effect.flatMap(MemberOutcome.from)),
+                removeMember: (command) =>
+                  venues
+                    .getByName(command.venueId)
+                    .removeMember(Schema.encodeSync(RemoveMember)(command))
+                    .pipe(Effect.orDie, Effect.flatMap(MemberOutcome.from)),
+                leaveVenue: (command) =>
+                  venues
+                    .getByName(command.venueId)
+                    .leaveVenue(Schema.encodeSync(LeaveVenue)(command))
+                    .pipe(Effect.orDie, Effect.flatMap(MemberOutcome.from)),
+                deleteVenue: (command) =>
+                  venues
+                    .getByName(command.venueId)
+                    .deleteVenue(Schema.encodeSync(DeleteVenue)(command))
+                    .pipe(
+                      Effect.orDie,
+                      Effect.flatMap(DeletedVenueOutcome.from)
+                    ),
+                handOverOwner: (command) =>
+                  venues
+                    .getByName(command.venueId)
+                    .handOverOwner(Schema.encodeSync(HandOverOwner)(command))
+                    .pipe(Effect.orDie, Effect.flatMap(MemberOutcome.from)),
+              })
+            ),
+            Layer.provide(Auth.layer(authOptions)),
+            Layer.provide([Mailer.resend(mailerOptions), inviteSeal]),
+            Layer.provide(Guard.layer),
+            Layer.provide(Turnstile.layer(turnstileKeys)),
+            Layer.provide(
+              Layer.succeed(RateLimiter)({
+                allow: (key) =>
+                  perAddress.limit({ key }).pipe(
+                    // The binding reads the Worker's env, so the context is only a type.
+                    Effect.provide(RuntimeContext.phantom),
+                    Effect.map((outcome) => outcome.success),
+                    // A broken limiter shouldn't stop sign-in. Turnstile and the
+                    // per-email and daily limits still apply.
+                    Effect.catchTag("RateLimitError", (failure) =>
+                      Effect.logWarning(
+                        "The rate limiter failed",
+                        failure
+                      ).pipe(Effect.as(true))
+                    )
+                  ),
+              })
+            ),
+            Layer.provide([
+              HttpPlatform.layer,
+              Etag.layer,
+              FetchHttpClient.layer,
+              SecureRandom.layerWebCrypto,
+              Digest.layerWebCrypto,
+            ]),
+            Layer.provide(sqlLayer)
+          )
         )
       ),
     };

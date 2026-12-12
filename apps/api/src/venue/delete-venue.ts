@@ -13,6 +13,7 @@ import { DateTime, Effect, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { SqlClient, SqlSchema } from "effect/sql";
 
+import * as WideEvent from "../wide-event.ts";
 import { actorOf } from "./actors.ts";
 import {
   appendEvents,
@@ -70,7 +71,7 @@ const removeVenue = Effect.fn("VenueObject.removeVenue")(function* (command: {
     payload: {},
   });
 
-  yield* Effect.annotateLogsScoped({ event_id: event.id });
+  yield* WideEvent.annotate({ event_id: event.id });
 
   // Set first: if the object stops before the D1 rows are gone, the alarm
   // finishes the job.
@@ -101,7 +102,7 @@ export const deleteVenue = Effect.fn("VenueObject.deleteVenue")(function* (
 ) {
   const sql = yield* SqlClient.SqlClient;
 
-  yield* Effect.annotateLogsScoped({
+  yield* WideEvent.annotate({
     venue_id: command.venueId,
     actor_id: command.actorId,
     correlation_id: command.correlationId,
@@ -199,7 +200,7 @@ export const expireDemoVenue = Effect.fn("VenueObject.expireDemoVenue")(
   function* (command: ExpireDemoVenue) {
     const sql = yield* SqlClient.SqlClient;
 
-    yield* Effect.annotateLogsScoped({
+    yield* WideEvent.annotate({
       venue_id: command.venueId,
       correlation_id: command.correlationId,
       command: "ExpireDemoVenue",
@@ -235,7 +236,7 @@ export const expireDemoVenue = Effect.fn("VenueObject.expireDemoVenue")(
         sql`SELECT user_id FROM members WHERE role_id = ${ownerRoleId}`,
     })(undefined);
 
-    yield* Effect.annotateLogsScoped({ actor_id: owner.userId });
+    yield* WideEvent.annotate({ actor_id: owner.userId });
     yield* removeVenue({
       venueId: command.venueId,
       actorId: owner.userId,

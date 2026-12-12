@@ -14,6 +14,7 @@ import { SqlClient, SqlSchema } from "effect/sql";
 
 import type { PackedMessage } from "../events/message.ts";
 import { packMessages } from "../events/message.ts";
+import * as WideEvent from "../wide-event.ts";
 import {
   catchUpD1,
   EventRow,
@@ -239,7 +240,7 @@ export const sendEvents = Effect.fn("VenueObject.sendEvents")(function* () {
     message.body.events.map((event) => event.id)
   );
 
-  yield* Effect.annotateLogsScoped({
+  yield* WideEvent.annotate({
     venue_id: oldest.venueId,
     events: ids.length,
     messages: sending.length,
@@ -315,7 +316,7 @@ export const resendEvents = Effect.fn("VenueObject.resendEvents")(function* (
   const storage = yield* VenueStorage;
   const erased = yield* storage.erased;
 
-  yield* Effect.annotateLogsScoped({ venue_id: request.venueId });
+  yield* WideEvent.annotate({ venue_id: request.venueId });
 
   if (!erased && !(yield* nothingUnsent())) {
     const sql = yield* SqlClient.SqlClient;
