@@ -110,11 +110,13 @@ Real nights go wrong: a cashier forgets to press start, a customer pays with the
 
 ### Reports
 
-- Revenue per **Business day**, split into table time and food and drinks, with **Corrections**, **Balances owed**, **Write-offs** and **Tips** shown apart. A **Balance owed** shows as unpaid on the day its **Bill** closed. Collecting it later shows as collected on the day it is paid, not as new sales. A **Counter sale** counts as food and drinks.
-- A **Correction** shows on the **Business day** it counts toward, and the report lists the **Bills** it corrected.
+- "Reports" on the **Venue**'s page opens today's report. A **Member** with `view-today-report` sees today's **Business day** only; the Cashier **Role** starts with it. A **Member** with `view-all-reports` steps to the day before or after, picks a date, or picks a range of up to 31 days, and a range adds up per day and in total.
+- Revenue per **Business day**, split into table time and food and drinks, after the discount, then the discount, service charge, tax and total, with **Corrections**, **Balances owed**, collections, **Write-offs** and **Tips** shown apart. A **Balance owed** shows as unpaid on the day its **Bill** closed. Collecting it later shows as collected on the day it is paid, not as new sales. A **Counter sale** counts as food and drinks.
+- A **Correction** shows on the **Business day** it counts toward, and the report lists the **Bills** it corrected, each marked as corrected with its total after the newest **Correction** and a link to its **Receipt**. The report says which **Business day** **Corrections** count toward, as the **Venue setting** says now.
 - Table usage: hours played and **Sessions** per **Table**, from paid **Sessions**, on the **Business day** their **Bill** closed. The hours are the minutes played, after any **Override** of the times, not the minutes billed. A **Session** that moved counts on each **Table** it played on.
 - Best-selling **Menu items**: the quantity and amount of each, from paid **Bills**, at the price each **Order** was billed, before the discount. Voided **Orders** don't count.
 - Each **Role** has a **Permission** for today's report and one for any range.
+- The report page says it can lag a few seconds behind the **Board**, and "Refresh" reads it again.
 
 ### Leave
 

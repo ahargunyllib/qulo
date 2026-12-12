@@ -1,6 +1,7 @@
 import type { DateTime } from "effect";
-import { Option, Schema } from "effect";
+import { Option, Result, Schema } from "effect";
 
+import { BusinessDay } from "./business-day.ts";
 import type { Correction } from "./correction.ts";
 import type {
   BalanceOwedCollected,
@@ -8,8 +9,12 @@ import type {
   BillPaidV1,
 } from "./event.ts";
 import type { MenuItemId, MenuItemName } from "./menu.ts";
+import type { ActionOf } from "./policy.ts";
+import { can } from "./policy.ts";
 import { Rupiah } from "./pricing/money.ts";
 import { toEpochMinute } from "./pricing/time-pieces.ts";
+import type { Membership } from "./venue.ts";
+import { actorOfMembership } from "./venue.ts";
 
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
@@ -209,3 +214,166 @@ export const correctionTotalsOf = (
  */
 export const playedMinuteOf = (instant: DateTime.DateTime): number =>
   toEpochMinute(instant);
+
+/** Adds two Revenues, field by field: a day to a range's total. */
+export const addRevenue = (left: Revenue, right: Revenue): Revenue => ({
+  bills: left.bills + right.bills,
+  tableTime: left.tableTime + right.tableTime,
+  foodAndDrinks: left.foodAndDrinks + right.foodAndDrinks,
+  discount: left.discount + right.discount,
+  serviceCharge: left.serviceCharge + right.serviceCharge,
+  tax: left.tax + right.tax,
+  includedTax: left.includedTax + right.includedTax,
+  rounding: left.rounding + right.rounding,
+  total: left.total + right.total,
+  tips: left.tips + right.tips,
+  owedAtClose: left.owedAtClose + right.owedAtClose,
+  writtenOffAtClose: left.writtenOffAtClose + right.writtenOffAtClose,
+  collected: left.collected + right.collected,
+  writtenOffLater: left.writtenOffLater + right.writtenOffLater,
+});
+
+/** No Corrections: what a day without them has. */
+export const noCorrections: CorrectionTotals = correctionTotalsOf([]);
+
+/** Adds two CorrectionTotals, field by field: a day to a range's total. */
+export const addCorrectionTotals = (
+  left: CorrectionTotals,
+  right: CorrectionTotals
+): CorrectionTotals => ({
+  corrections: left.corrections + right.corrections,
+  refunds: left.refunds + right.refunds,
+  extraPayments: left.extraPayments + right.extraPayments,
+  methodChanges: left.methodChanges + right.methodChanges,
+  priceFixes: left.priceFixes + right.priceFixes,
+});
+
+/**
+ * The most Business days one report covers: a month. A range reads one row
+ * of revenue a day, and the rows of its paid Sessions, Menu items and
+ * Corrections, so a month stays a few thousand rows of D1.
+ */
+export const maxReportDays = 31;
+
+/**
+ * Why Business days can't be read as one report.
+ *
+ * - `not-a-day`: a day that isn't on the calendar, such as `2026-02-30`.
+ * - `ends-before-start`: the last day is before the first.
+ * - `too-long`: more than `maxReportDays` days.
+ */
+export const ReportRangeProblem = Schema.Literals([
+  "not-a-day",
+  "ends-before-start",
+  "too-long",
+]);
+
+export type ReportRangeProblem = typeof ReportRangeProblem.Type;
+
+/** What each ReportRangeProblem means, in the words the report page shows. */
+export const reportRangeProblemText = (problem: ReportRangeProblem): string => {
+  switch (problem) {
+    case "not-a-day": {
+      return "Pick a day that is on the calendar.";
+    }
+
+    case "ends-before-start": {
+      return "The last day must be on or after the first day.";
+    }
+
+    case "too-long": {
+      return `A report covers at most ${maxReportDays} days. Pick a shorter range.`;
+    }
+
+    default: {
+      return problem satisfies never;
+    }
+  }
+};
+
+const dayLength = 24 * 60 * 60 * 1000;
+
+/** Milliseconds since the epoch at the start of the day, if it is on the calendar. */
+const startOf = (day: BusinessDay): Option.Option<number> => {
+  const start = Date.parse(`${day}T00:00:00Z`);
+
+  // Date.parse rolls `2026-02-30` over to March: only a real day comes back.
+  return Number.isNaN(start) ||
+    new Date(start).toISOString().slice(0, 10) !== day
+    ? Option.none()
+    : Option.some(start);
+};
+
+/**
+ * Every Business day from `from` to `to`, both included, in order, as one
+ * report covers them: at most `maxReportDays`, and never a day that isn't
+ * on the calendar.
+ */
+export const reportDays = (days: {
+  readonly from: BusinessDay;
+  readonly to: BusinessDay;
+}): Result.Result<
+  readonly [BusinessDay, ...BusinessDay[]],
+  ReportRangeProblem
+> => {
+  const from = startOf(days.from);
+  const to = startOf(days.to);
+
+  if (Option.isNone(from) || Option.isNone(to)) {
+    return Result.fail("not-a-day");
+  }
+
+  const count = Math.round((to.value - from.value) / dayLength) + 1;
+
+  if (count < 1) {
+    return Result.fail("ends-before-start");
+  }
+
+  if (count > maxReportDays) {
+    return Result.fail("too-long");
+  }
+
+  const dayAt = (index: number) =>
+    BusinessDay.make(
+      new Date(from.value + index * dayLength).toISOString().slice(0, 10)
+    );
+
+  return Result.succeed([
+    dayAt(0),
+    ...Array.from({ length: count - 1 }, (_, index) => dayAt(index + 1)),
+  ]);
+};
+
+/**
+ * The `can()` action for a report of these Business days. Today's alone
+ * needs `view-today-report` or `view-all-reports`; any other day or range
+ * needs `view-all-reports`. Only the VenueObject knows today, from the
+ * Venue's time zone and cutoff.
+ */
+export const viewReport = (
+  days: { readonly from: BusinessDay; readonly to: BusinessDay },
+  today: BusinessDay
+): ActionOf<"ViewReport"> => ({
+  _tag: "ViewReport",
+  range: days.from === today && days.to === today ? "today" : "any",
+});
+
+/**
+ * Which reports a Membership may read: none, today's alone, or any day and
+ * range. The web app uses it only to choose what to show. The Worker and
+ * the VenueObject check again.
+ */
+export const reportAccess = (
+  membership: Membership
+): "none" | "today" | "any" => {
+  const actor = actorOfMembership(membership);
+  const venue = { demo: false };
+
+  if (can(actor, { _tag: "ViewReport", range: "any" }, venue).allowed) {
+    return "any";
+  }
+
+  return can(actor, { _tag: "ViewReport", range: "today" }, venue).allowed
+    ? "today"
+    : "none";
+};

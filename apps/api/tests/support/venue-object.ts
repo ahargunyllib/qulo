@@ -102,6 +102,8 @@ import type {
   SaveSpecialDate,
 } from "../../src/venue/rate-commands.ts";
 import * as Rates from "../../src/venue/rate-commands.ts";
+import type { ReadReportDays } from "../../src/venue/report-commands.ts";
+import * as Reports from "../../src/venue/report-commands.ts";
 import type {
   ClearReservation,
   ReserveTable,
@@ -480,6 +482,9 @@ export const makeVenueObject = (
       await run(
         Corrections.CorrectedBillOutcome.to(Corrections.correctBill(command))
       ),
+    /** The Business days a report covers, as the real object answers them. */
+    readReportDays: async (request: ReadReportDays) =>
+      await run(Reports.ReportDaysOutcome.to(Reports.readReportDays(request))),
     /** Each Counter sale call answers its encoded outcome, as the real object does. */
     startCounterSale: async (command: StartCounterSale) =>
       await run(

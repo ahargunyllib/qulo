@@ -1,17 +1,37 @@
-import { DateTime, Schema } from "effect";
+import { DateTime, Schema, Result } from "effect";
 import { describe, expect, it } from "vite-plus/test";
 
+import type { Permission } from "../src/index.ts";
 import {
+  addCorrectionTotals,
+  addRevenue,
   BalanceOwedCollected,
   BalanceOwedWrittenOff,
   BillPaidV1,
+  BusinessDay,
   correctionTotalsOf,
   itemSalesOf,
+  maxReportDays,
+  Membership,
+  noCorrections,
   noRevenue,
+  ownerRoleId,
+  ownerRoleName,
+  permissions,
   playedMinuteOf,
+  reportAccess,
+  reportDays,
+  reportRangeProblemText,
   revenueOfBillPaid,
   revenueOfCollection,
   revenueOfWriteOff,
+  RoleId,
+  RoleName,
+  starterRoles,
+  Venue,
+  VenueId,
+  VenueName,
+  viewReport,
 } from "../src/index.ts";
 
 const paidPayload = Schema.decodeUnknownSync(BillPaidV1.fields.payload);
@@ -289,5 +309,163 @@ describe(playedMinuteOf, () => {
     const end = playedMinuteOf(DateTime.makeUnsafe("2026-12-11T09:45:01Z"));
 
     expect(end - start).toBe(45);
+  });
+});
+
+describe(addRevenue, () => {
+  it("adds every field, so a range's total is the sum of its days", () => {
+    const friday = revenueOfBillPaid(paidPayload(paid));
+
+    const saturday = {
+      ...noRevenue,
+      collected: 5000,
+      tips: 2000,
+      rounding: -100,
+    };
+
+    expect(addRevenue(friday, saturday)).toStrictEqual({
+      ...friday,
+      tips: friday.tips + 2000,
+      rounding: friday.rounding - 100,
+      collected: 5000,
+    });
+    expect(addRevenue(noRevenue, friday)).toStrictEqual(friday);
+  });
+});
+
+describe(addCorrectionTotals, () => {
+  it("adds every kind, with price fixes that may be negative", () => {
+    expect(
+      addCorrectionTotals(
+        correctionTotalsOf([
+          { kind: "refund", amount: 4000 },
+          { kind: "price-fix", amount: -1000 },
+        ]),
+        correctionTotalsOf([
+          { kind: "extra-payment", amount: 2000 },
+          { kind: "payment-method", amount: 20_000 },
+          { kind: "price-fix", amount: -500 },
+        ])
+      )
+    ).toStrictEqual({
+      corrections: 5,
+      refunds: 4000,
+      extraPayments: 2000,
+      methodChanges: 20_000,
+      priceFixes: -1500,
+    });
+    expect(noCorrections).toStrictEqual(correctionTotalsOf([]));
+  });
+});
+
+const day = (value: string) => BusinessDay.make(value);
+
+describe(reportDays, () => {
+  it.each([
+    { from: "2026-12-11", to: "2026-12-11", days: ["2026-12-11"] },
+    {
+      from: "2026-12-30",
+      to: "2027-01-02",
+      days: ["2026-12-30", "2026-12-31", "2027-01-01", "2027-01-02"],
+    },
+    {
+      from: "2028-02-28",
+      to: "2028-03-01",
+      days: ["2028-02-28", "2028-02-29", "2028-03-01"],
+    },
+  ])("lists every day from $from to $to", ({ from, to, days }) => {
+    expect(reportDays({ from: day(from), to: day(to) })).toStrictEqual(
+      Result.succeed(days)
+    );
+  });
+
+  it("takes a month of 31 days, and no more", () => {
+    const month = reportDays({
+      from: day("2026-11-12"),
+      to: day("2026-12-12"),
+    });
+
+    expect(Result.map(month, (days) => days.length)).toStrictEqual(
+      Result.succeed(maxReportDays)
+    );
+    expect(
+      reportDays({ from: day("2026-11-11"), to: day("2026-12-12") })
+    ).toStrictEqual(Result.fail("too-long"));
+  });
+
+  it.each([
+    { from: "2026-12-12", to: "2026-12-11", problem: "ends-before-start" },
+    { from: "2026-02-29", to: "2026-03-01", problem: "not-a-day" },
+    { from: "2026-12-11", to: "2026-12-32", problem: "not-a-day" },
+    { from: "2026-13-01", to: "2026-13-01", problem: "not-a-day" },
+  ])("refuses $from to $to: $problem", ({ from, to, problem }) => {
+    expect(reportDays({ from: day(from), to: day(to) })).toStrictEqual(
+      Result.fail(problem)
+    );
+  });
+
+  it("explains each problem in plain words", () => {
+    expect(reportRangeProblemText("too-long")).toBe(
+      "A report covers at most 31 days. Pick a shorter range."
+    );
+  });
+});
+
+describe(viewReport, () => {
+  const today = day("2026-12-12");
+
+  it.each([
+    { from: "2026-12-12", to: "2026-12-12", range: "today" },
+    { from: "2026-12-11", to: "2026-12-11", range: "any" },
+    { from: "2026-12-11", to: "2026-12-12", range: "any" },
+    { from: "2026-12-13", to: "2026-12-13", range: "any" },
+  ])("asks for $range from $from to $to", ({ from, to, range }) => {
+    expect(viewReport({ from: day(from), to: day(to) }, today)).toStrictEqual({
+      _tag: "ViewReport",
+      range,
+    });
+  });
+});
+
+describe(reportAccess, () => {
+  const venue = new Venue({
+    id: VenueId.make("venue-1"),
+    name: VenueName.make("Rack & Roll"),
+    createdAt: DateTime.makeUnsafe("2026-12-12T00:00:00Z"),
+  });
+
+  const memberWith = (...held: readonly Permission[]) =>
+    new Membership({
+      venue,
+      role: { id: RoleId.make("role-1"), name: RoleName.make("Floor lead") },
+      permissions: held,
+    });
+
+  const cashier =
+    starterRoles.find((found) => found.name === "Cashier")?.permissions ?? [];
+
+  it.each([
+    {
+      who: "the Owner",
+      membership: new Membership({
+        venue,
+        role: { id: ownerRoleId, name: ownerRoleName },
+        permissions,
+      }),
+      access: "any",
+    },
+    { who: "a Cashier", membership: memberWith(...cashier), access: "today" },
+    {
+      who: "a Member with view-all-reports alone",
+      membership: memberWith("view-all-reports"),
+      access: "any",
+    },
+    {
+      who: "a Member with neither",
+      membership: memberWith("start-sessions"),
+      access: "none",
+    },
+  ])("gives $who $access", ({ membership, access }) => {
+    expect(reportAccess(membership)).toBe(access);
   });
 });

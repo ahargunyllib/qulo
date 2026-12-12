@@ -1678,6 +1678,82 @@ select.input {
   }
 }
 
+/* Reports, per Business day. On a tablet the cards sit two by two; the
+   per-day table scrolls sideways on a narrow screen rather than squeeze
+   its numbers. */
+
+.shell-main:has(.report) {
+  width: min(100%, 64rem);
+}
+
+.report-range {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.5rem 1rem;
+}
+
+.report-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+  align-items: start;
+  gap: 1rem;
+}
+
+.report-total {
+  border-top: 2px solid var(--text);
+  font-weight: 700;
+}
+
+.report-subtitle {
+  margin: 0.5rem 0 0;
+  font-size: 1rem;
+}
+
+.report-badge {
+  padding: 0.125rem 0.5rem;
+  border-radius: 999px;
+  background: var(--warning-bg);
+  color: var(--text);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.report-scroll {
+  overflow-x: auto;
+}
+
+.report-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.report-table th,
+.report-table td {
+  padding: 0.5rem 0.75rem;
+  border-top: 1px solid var(--line);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.report-table th:first-child {
+  text-align: left;
+}
+
+.report-table thead th {
+  border-top: 0;
+  color: var(--text-muted);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.report-table tfoot th,
+.report-table tfoot td {
+  border-top: 2px solid var(--text);
+  font-weight: 700;
+}
+
 /* Dead letters, on the operator page: what failed, a badge for whether it
    was replayed, and the last error as the consumer recorded it. */
 

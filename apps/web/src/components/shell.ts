@@ -16,6 +16,7 @@ import { VenueMenuPage } from "../pages/venue-menu.ts";
 import { VenuePackagesPage } from "../pages/venue-packages.ts";
 import { VenuePaidBillsPage } from "../pages/venue-paid-bills.ts";
 import { VenueRatesPage } from "../pages/venue-rates.ts";
+import { VenueReportsPage } from "../pages/venue-reports.ts";
 import { VenueRolesPage } from "../pages/venue-roles.ts";
 import { VenueSettingsPage } from "../pages/venue-settings.ts";
 import { VenueTablesPage } from "../pages/venue-tables.ts";
@@ -85,6 +86,11 @@ const pageFor = (
         }),
       VenuePaidBills: ({ params }) =>
         VenuePaidBillsPage(h, {
+          key: params.venueId,
+          props: { venueId: params.venueId },
+        }),
+      VenueReports: ({ params }) =>
+        VenueReportsPage(h, {
           key: params.venueId,
           props: { venueId: params.venueId },
         }),
