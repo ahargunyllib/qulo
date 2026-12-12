@@ -22,12 +22,12 @@ flowchart TB
 
   tablet -- "Commands" --> api
   api -- "RPC" --> venue
-  venue -. "live Board over WebSocket" .-> tablet
+  tablet <-. "live Board over WebSocket" .-> venue
   venue -- "alarm sends unsent Events" --> queue
   queue --> consumer
   consumer --> d1
   api -- "reads reports, receipts" --> d1
-  cron --> venue
+  cron -- "wakes, expires demos" --> venue
 ```
 
 - **Each Venue is one Durable Object.** Every write to a Venue is a Command that its `VenueObject` handles one at a time, so two cashiers can never start the same table twice. It writes the new state and the Events that describe the change in one SQLite transaction ([ADR 0002](./docs/adr/0002-one-durable-object-per-venue.md)).
