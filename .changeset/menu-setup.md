@@ -1,5 +1,0 @@
----
-"api": minor
----
-
-Set up the Menu. Any Member opens `/venues/:venueId/menu` from the Venue page when their Role can use it. A Member with `manage-menu` adds, renames, reorders and archives Menu categories, and adds, edits, reorders and archives Menu items. A Menu item has a name, one Menu category, a price in whole rupiah up to Rp100,000,000, and an "available" toggle. A Member with `set-menu-availability`, such as a Cashier, marks a Menu item sold out or available again. Names hold up to 40 characters and are unique among the active Menu categories, and among all the active Menu items of the Venue, without case. Archiving keeps the row, so past Orders will still name the item. A Menu category with active Menu items can't be archived, and the refusal names them. A new Venue starts with no Menu. `can()` checks every Command in the Worker and again in the VenueObject, which writes `MenuCategorySaved.v1`, `MenuCategoryArchived.v1`, `MenuCategoriesReordered.v1`, `MenuItemSaved.v1`, `MenuItemArchived.v1`, `MenuItemsReordered.v1` and `MenuItemAvailabilityChanged.v1`, and nothing for a change that changes nothing. The Menu has no D1 copy.
