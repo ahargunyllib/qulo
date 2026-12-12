@@ -20,7 +20,7 @@ How the parts talk is in [docs/architecture.md](docs/architecture.md). The order
 
 - `vp run ready` is the check: format, lint, types, unused code (knip) and tests. CI runs the same command.
 - Every pull request has a changeset (`vp run changeset`, or `--empty`) and a Conventional Commits title: `type(scope)!: what changed`.
-- Every green push to `main` deploys production. Merged D1 migrations (`apps/api/migrations`), merged VenueObject migrations (`apps/api/venue-migrations`) and merged Event versions are append-only. See [docs/engineering/releases.md](docs/engineering/releases.md).
+- Every green push to `main` deploys production. Merged D1 migrations (`apps/api/migrations`), merged VenueObject migrations (`apps/api/venue-migrations`) and merged Event versions (`apps/api/event-schemas`) are append-only. See [docs/engineering/releases.md](docs/engineering/releases.md).
 
 ## Code
 

@@ -29,7 +29,7 @@ jobs:
       - run: vp install --frozen-lockfile
       - name: Format, lint, types, unused code, and tests
         run: vp run ready
-      - name: Merged migrations are append-only
+      - name: Merged migrations and Event schemas are append-only
         env:
           BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
         run: |
@@ -37,6 +37,11 @@ jobs:
           changed=$(git diff --name-only --diff-filter=MDR "$BASE" HEAD -- apps/api/migrations apps/api/venue-migrations)
           if [ -n "$changed" ]; then
             echo "::error::Migrations are append-only. Add a new migration instead of changing: $changed"
+            exit 1
+          fi
+          changed=$(git diff --name-only --diff-filter=MDR "$BASE" HEAD -- apps/api/event-schemas)
+          if [ -n "$changed" ]; then
+            echo "::error::Merged Event versions never change. Add the next version instead of changing: $changed"
             exit 1
           fi
 

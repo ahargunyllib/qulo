@@ -1,0 +1,424 @@
+{
+  "dialect": "draft-2020-12",
+  "schema": {
+    "type": "object",
+    "properties": {
+      "type": {
+        "type": "string",
+        "enum": [
+          "VenueSettingsChanged.v1"
+        ]
+      },
+      "id": {
+        "type": "string",
+        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+        "format": "uuid"
+      },
+      "venueId": {
+        "type": "string"
+      },
+      "actorId": {
+        "type": "string"
+      },
+      "correlationId": {
+        "type": "string"
+      },
+      "occurredAt": {
+        "type": "string"
+      },
+      "payload": {
+        "type": "object",
+        "properties": {
+          "changed": {
+            "type": "object",
+            "properties": {
+              "timeZone": {
+                "type": "string"
+              },
+              "businessDayCutoff": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1439
+              },
+              "roundingStep": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 60
+              },
+              "roundingDirection": {
+                "type": "string",
+                "enum": [
+                  "up",
+                  "nearest",
+                  "down"
+                ]
+              },
+              "graceMinutes": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 59
+              },
+              "minimumCharge": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "minimumChargeAppliesTo": {
+                "type": "string",
+                "enum": [
+                  "open-sessions",
+                  "all-sessions"
+                ]
+              },
+              "packageOvertime": {
+                "type": "string",
+                "enum": [
+                  "rate-rules",
+                  "package-rate"
+                ]
+              },
+              "packageOnMove": {
+                "type": "string",
+                "enum": [
+                  "keeps-counting",
+                  "same-type-only",
+                  "ends-at-move"
+                ]
+              },
+              "packageWarningMinutes": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 60
+              },
+              "serviceCharge": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 10000
+              },
+              "serviceChargeAppliesTo": {
+                "type": "string",
+                "enum": [
+                  "table-and-orders",
+                  "table",
+                  "orders"
+                ]
+              },
+              "tax": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 10000
+              },
+              "pricesIncludeTax": {
+                "type": "boolean"
+              },
+              "taxIncludesServiceCharge": {
+                "type": "boolean"
+              },
+              "totalRounding": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "none"
+                    ]
+                  },
+                  {
+                    "type": "number",
+                    "enum": [
+                      100
+                    ]
+                  },
+                  {
+                    "type": "number",
+                    "enum": [
+                      500
+                    ]
+                  },
+                  {
+                    "type": "number",
+                    "enum": [
+                      1000
+                    ]
+                  }
+                ]
+              },
+              "paymentMethods": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+                  "minLength": 1,
+                  "maxLength": 30
+                },
+                "minItems": 1,
+                "maxItems": 12
+              },
+              "correctionsCountToward": {
+                "type": "string",
+                "enum": [
+                  "correction-day",
+                  "bill-day"
+                ]
+              },
+              "receiptName": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+                    "minLength": 1,
+                    "maxLength": 80
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "receiptAddress": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "receiptTaxId": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+                    "minLength": 1,
+                    "maxLength": 40
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "receiptFooter": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "additionalProperties": true
+          },
+          "previous": {
+            "type": "object",
+            "properties": {
+              "timeZone": {
+                "type": "string"
+              },
+              "businessDayCutoff": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1439
+              },
+              "roundingStep": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 60
+              },
+              "roundingDirection": {
+                "type": "string",
+                "enum": [
+                  "up",
+                  "nearest",
+                  "down"
+                ]
+              },
+              "graceMinutes": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 59
+              },
+              "minimumCharge": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "minimumChargeAppliesTo": {
+                "type": "string",
+                "enum": [
+                  "open-sessions",
+                  "all-sessions"
+                ]
+              },
+              "packageOvertime": {
+                "type": "string",
+                "enum": [
+                  "rate-rules",
+                  "package-rate"
+                ]
+              },
+              "packageOnMove": {
+                "type": "string",
+                "enum": [
+                  "keeps-counting",
+                  "same-type-only",
+                  "ends-at-move"
+                ]
+              },
+              "packageWarningMinutes": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 60
+              },
+              "serviceCharge": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 10000
+              },
+              "serviceChargeAppliesTo": {
+                "type": "string",
+                "enum": [
+                  "table-and-orders",
+                  "table",
+                  "orders"
+                ]
+              },
+              "tax": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 10000
+              },
+              "pricesIncludeTax": {
+                "type": "boolean"
+              },
+              "taxIncludesServiceCharge": {
+                "type": "boolean"
+              },
+              "totalRounding": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "none"
+                    ]
+                  },
+                  {
+                    "type": "number",
+                    "enum": [
+                      100
+                    ]
+                  },
+                  {
+                    "type": "number",
+                    "enum": [
+                      500
+                    ]
+                  },
+                  {
+                    "type": "number",
+                    "enum": [
+                      1000
+                    ]
+                  }
+                ]
+              },
+              "paymentMethods": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+                  "minLength": 1,
+                  "maxLength": 30
+                },
+                "minItems": 1,
+                "maxItems": 12
+              },
+              "correctionsCountToward": {
+                "type": "string",
+                "enum": [
+                  "correction-day",
+                  "bill-day"
+                ]
+              },
+              "receiptName": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+                    "minLength": 1,
+                    "maxLength": 80
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "receiptAddress": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "receiptTaxId": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+                    "minLength": 1,
+                    "maxLength": 40
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "receiptFooter": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "changed",
+          "previous"
+        ],
+        "additionalProperties": true
+      }
+    },
+    "required": [
+      "type",
+      "id",
+      "venueId",
+      "actorId",
+      "correlationId",
+      "occurredAt",
+      "payload"
+    ],
+    "additionalProperties": true
+  },
+  "definitions": {}
+}
