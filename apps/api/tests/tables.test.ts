@@ -806,6 +806,33 @@ describe("Reorder Tables", () => {
     await expect(names()).resolves.toStrictEqual(["3", "1", "4", "5"]);
   });
 
+  it("reorders the Tables right after one is archived", async () => {
+    const { reorder, ids, names, archiveTable, venueObject } =
+      await venueOfAna();
+
+    const [one, two, three, four] = await ids();
+
+    await archiveTable(String(one));
+
+    // 3 keeps the middle place, but not its stored position.
+    const reordered = await reorder([four, three, two].map(String));
+
+    expect(reordered.status).toBe(200);
+    await expect(names()).resolves.toStrictEqual(["4", "3", "2"]);
+    expect(
+      venueObject.sqlite
+        .prepare(
+          "SELECT name, position FROM tables WHERE archived_at IS NULL ORDER BY position"
+        )
+        .all()
+        .map((row) => ({ ...row }))
+    ).toStrictEqual([
+      { name: "4", position: 0 },
+      { name: "3", position: 1 },
+      { name: "2", position: 2 },
+    ]);
+  });
+
   it("writes nothing for the same order", async () => {
     const { reorder, ids, events } = await venueOfAna();
 
