@@ -13,7 +13,7 @@ catalog:
   "@effect/platform-node": 4.2.1
   "@effect/sql-d1": 4.2.1
   "@effect/sql-sqlite-do": 4.2.1
-  "@effect/tsgo": ^0.74.1
+  "@effect/tsgo": ^0.76.0
   "@qulo/api": workspace:*
   "@qulo/domain": workspace:*
   "@types/node": ^24
@@ -21,16 +21,16 @@ catalog:
   effect: 4.2.1
   effect-solutions: ^0.5.3
   knip: ^6.50.0
-  oxfmt: 0.81.0
+  oxfmt: 0.82.0
   # Exact: @effect/tsgo patches only the oxlint versions it lists. Bump with the lint-toolchain group.
-  oxlint: 1.96.0
+  oxlint: 1.97.0
   oxlint-tsgolint: ^7.0.2009
   typescript: ^7.0.2
   ultracite: 8.3.2
   uqr: ^0.1.3
   # Must match the vite-plus-core version that vite-plus pins (Dependabot leaves it alone).
   vite: npm:@voidzero-dev/vite-plus-core@8.4.0
-  vite-plus: 1.9.0
+  vite-plus: 1.10.0
 overrides:
   vite@*: "catalog:"
 peerDependencyRules:
