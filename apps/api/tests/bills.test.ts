@@ -343,6 +343,65 @@ const venueOfAna = async () => {
     return decodeBill(await response.json());
   };
 
+  /** Changes an Order's price or quantity, as it comes. */
+  const sendOrderOverride = async (
+    orderId: string,
+    body: {
+      readonly unitPrice?: unknown;
+      readonly quantity?: unknown;
+      readonly reason?: unknown;
+    },
+    cookie = ana
+  ) => await app.call(`${base}/orders/${orderId}/override`, { cookie, body });
+
+  /** An Override of an Order that must go through: the Bill it answers. */
+  const orderOverridden = async (
+    orderId: string,
+    change: { readonly unitPrice: number; readonly quantity: number },
+    reason = "Happy hour"
+  ) => {
+    const response = await sendOrderOverride(orderId, { ...change, reason });
+
+    expect(response.status).toBe(200);
+
+    return decodeBill(await response.json());
+  };
+
+  /** Changes a Line's amount, as it comes. */
+  const sendLineOverride = async (
+    billId: string,
+    body: {
+      readonly line?: unknown;
+      readonly amount?: unknown;
+      readonly reason?: unknown;
+    },
+    cookie = ana
+  ) => await app.call(`${base}/bills/${billId}/lines`, { cookie, body });
+
+  /** An Override of a Line that must go through: the Bill it answers. */
+  const lineOverridden = async (
+    billId: string,
+    line: { readonly kind: string; readonly segmentId?: string },
+    amount: number,
+    reason = "The light was out"
+  ) => {
+    const response = await sendLineOverride(billId, { line, amount, reason });
+
+    expect(response.status).toBe(200);
+
+    return decodeBill(await response.json());
+  };
+
+  /** Fixes a Session's times, which prices a stopped one again. */
+  const timesFixed = async (sessionId: string, changes: readonly unknown[]) => {
+    const response = await app.call(`${base}/sessions/${sessionId}/times`, {
+      cookie: ana,
+      body: { changes, reason: "Forgot to stop" },
+    });
+
+    expect(response.status).toBe(200);
+  };
+
   return {
     app,
     ana,
@@ -364,6 +423,11 @@ const venueOfAna = async () => {
     board,
     sendDiscount,
     discounted,
+    sendOrderOverride,
+    orderOverridden,
+    sendLineOverride,
+    lineOverridden,
+    timesFixed,
     tea,
     coffee,
   };
@@ -650,12 +714,17 @@ describe("reading a Bill", () => {
   });
 });
 
-/** The discount Events a Venue wrote, oldest first, as stored. */
-const discountEventsOf = (venueObject: {
-  readonly sqlite: {
-    readonly prepare: (query: string) => { readonly all: () => unknown[] };
-  };
-}) =>
+/** The Events of a kind a Venue wrote, oldest first, as stored. */
+const eventsLike = (
+  venueObject: {
+    readonly sqlite: {
+      readonly prepare: (query: string) => {
+        readonly all: (...params: string[]) => unknown[];
+      };
+    };
+  },
+  types: readonly string[]
+) =>
   Schema.decodeUnknownSync(
     Schema.Array(
       Schema.Struct({
@@ -668,10 +737,19 @@ const discountEventsOf = (venueObject: {
   )(
     venueObject.sqlite
       .prepare(
-        "SELECT type, actor_id, occurred_at, payload FROM events WHERE type LIKE 'Discount%' ORDER BY id"
+        `SELECT type, actor_id, occurred_at, payload FROM events
+         WHERE type IN (SELECT value FROM json_each(?)) ORDER BY id`
       )
-      .all()
+      .all(JSON.stringify(types))
   );
+
+/** The discount Events a Venue wrote, oldest first, as stored. */
+const discountEventsOf = (venueObject: Parameters<typeof eventsLike>[0]) =>
+  eventsLike(venueObject, ["DiscountApplied.v1", "DiscountRemoved.v1"]);
+
+/** The Override Events of Lines and Orders a Venue wrote, oldest first. */
+const overrideEventsOf = (venueObject: Parameters<typeof eventsLike>[0]) =>
+  eventsLike(venueObject, ["OrderOverridden.v1", "LineOverridden.v1"]);
 
 describe("a discount on a Bill", () => {
   it("takes a percentage off a stopped Session's Bill, then service charge and tax", async () => {
@@ -1017,5 +1095,784 @@ describe("a discount on a Bill", () => {
     expect(running.discount).toStrictEqual(Option.some({ amount: 5000 }));
     expect(billEstimateAt(read, running, read.now).total).toBe(shown.total);
     expect(shown.total).toBe(28_050);
+  });
+});
+
+/**
+ * The Line views that can have this kind. Table time, the Package and the
+ * Minimum charge share one view, so `Extract` alone would find none.
+ */
+type LineOfKind<Kind extends BillLineView["kind"]> =
+  BillLineView extends infer Line
+    ? Line extends { readonly kind: infer Kinds }
+      ? Kind extends Kinds
+        ? Line
+        : never
+      : never
+    : never;
+
+/** The Bill's Line of this kind, which must be there. */
+const lineOf = <Kind extends BillLineView["kind"]>(
+  shown: BillView,
+  kind: Kind
+): LineOfKind<Kind> => {
+  const found = shown.lines.find(
+    (line): line is LineOfKind<Kind> => line.kind === kind
+  );
+
+  if (found === undefined) {
+    throw new Error(`The Bill has no ${kind} Line`);
+  }
+
+  return found;
+};
+
+/** Each table time Line's Segment, in time order. */
+const segmentsOf = (shown: BillView) =>
+  shown.lines.flatMap((line) =>
+    line.kind === "table-time" ? Option.toArray(line.segmentId) : []
+  );
+
+describe("an Override of an Order", () => {
+  it("changes its price and quantity, and keeps the copied ones", async () => {
+    const { app, base, ana, started, ordered, orderOverridden, board, tea } =
+      await venueOfAna();
+
+    const session = await started("1");
+    const { orders } = await ordered(session, tea.id, 2);
+    const orderId = orders[0]?.orderId ?? "";
+
+    const changed = await orderOverridden(orderId, {
+      unitPrice: 6000,
+      quantity: 3,
+    });
+
+    expect(lineOf(changed, "order")).toStrictEqual({
+      kind: "order",
+      orderId,
+      label: "Iced tea",
+      amount: 18_000,
+      quantity: 3,
+      unitPrice: 6000,
+      recorded: Option.some({ unitPrice: 8000, quantity: 2 }),
+    });
+    expect(changed.orders).toBe(18_000);
+
+    const response = await app.call(
+      `${base}/sessions/${session.sessionId}/orders`,
+      { cookie: ana }
+    );
+
+    const listed = decodeOrders(await response.json());
+
+    expect(listed).toMatchObject({
+      orders: [
+        {
+          unitPrice: 6000,
+          quantity: 3,
+          amount: 18_000,
+          recorded: Option.some({ unitPrice: 8000, quantity: 2 }),
+        },
+      ],
+      total: 18_000,
+    });
+
+    const shown = await board();
+
+    const running = Option.getOrThrow(
+      shown.tables[0]?.session ?? Option.none()
+    );
+
+    expect(running.ordersTotal).toBe(18_000);
+  });
+
+  it("says who, when, before, after and why", async () => {
+    const { started, ordered, orderOverridden, venueObject, tea } =
+      await venueOfAna();
+
+    const session = await started("1");
+    const { billId, orders } = await ordered(session, tea.id, 2);
+    const orderId = orders[0]?.orderId ?? "";
+
+    venueObject.clock.advance(5);
+
+    const changed = await orderOverridden(
+      orderId,
+      { unitPrice: 6000, quantity: 3 },
+      " Happy hour "
+    );
+
+    const [made] = changed.overrides;
+
+    expect(made).toMatchObject({
+      kind: "order",
+      orderId,
+      name: "Iced tea",
+      recorded: { unitPrice: 8000, quantity: 2 },
+      previous: { unitPrice: 8000, quantity: 2 },
+      unitPrice: 6000,
+      quantity: 3,
+      reason: "Happy hour",
+      actorName: Option.some("ana@example.com"),
+    });
+    expect(DateTime.formatIso(made?.overriddenAt ?? DateTime.nowUnsafe())).toBe(
+      utc("09:05")
+    );
+
+    const events = overrideEventsOf(venueObject);
+
+    expect(events).toStrictEqual([
+      {
+        type: "OrderOverridden.v1",
+        actor_id: made?.actorId,
+        occurred_at: utc("09:05"),
+        payload: {
+          orderId,
+          billId,
+          sessionId: session.sessionId,
+          menuItemId: tea.id,
+          name: "Iced tea",
+          recorded: { unitPrice: 8000, quantity: 2 },
+          previous: { unitPrice: 8000, quantity: 2 },
+          unitPrice: 6000,
+          quantity: 3,
+          reason: "Happy hour",
+        },
+      },
+    ]);
+  });
+
+  it("is no longer marked once an Override puts the copied price back", async () => {
+    const { started, ordered, orderOverridden, venueObject, tea } =
+      await venueOfAna();
+
+    const session = await started("1");
+    const { orders } = await ordered(session, tea.id, 2);
+    const orderId = orders[0]?.orderId ?? "";
+
+    await orderOverridden(
+      orderId,
+      { unitPrice: 0, quantity: 2 },
+      "On the house"
+    );
+
+    const back = await orderOverridden(
+      orderId,
+      { unitPrice: 8000, quantity: 2 },
+      "Given by mistake"
+    );
+
+    expect(lineOf(back, "order")).toMatchObject({
+      amount: 16_000,
+      recorded: Option.none(),
+    });
+    expect(back.overrides.map((made) => made.reason)).toStrictEqual([
+      "On the house",
+      "Given by mistake",
+    ]);
+    expect(overrideEventsOf(venueObject)[1]?.payload).toMatchObject({
+      recorded: { unitPrice: 8000, quantity: 2 },
+      previous: { unitPrice: 0, quantity: 2 },
+      unitPrice: 8000,
+      quantity: 2,
+    });
+  });
+
+  it("changes a Counter sale's Order, and its food and drinks on the Board", async () => {
+    const { newSale, ordered, orderOverridden, changeSettings, board, coffee } =
+      await venueOfAna();
+
+    await changeSettings({ serviceCharge: 1000 });
+
+    const sale = await newSale();
+    const { orders } = await ordered(sale, coffee.id);
+
+    const changed = await orderOverridden(orders[0]?.orderId ?? "", {
+      unitPrice: 10_000,
+      quantity: 1,
+    });
+
+    expect(linesOf(changed)).toStrictEqual([
+      "order Coffee 10000",
+      "service-charge Service charge 10% 1000",
+    ]);
+    expect(changed.total).toBe(11_000);
+
+    const shown = await board();
+
+    expect(shown.counterSales[0]?.ordersTotal).toBe(10_000);
+  });
+
+  it("voids at the price in force", async () => {
+    const { started, ordered, orderOverridden, voided, venueObject, tea } =
+      await venueOfAna();
+
+    const session = await started("1");
+    const { orders } = await ordered(session, tea.id, 2);
+    const orderId = orders[0]?.orderId ?? "";
+
+    await orderOverridden(orderId, { unitPrice: 6000, quantity: 3 });
+    await voided(orderId);
+
+    expect(
+      eventsLike(venueObject, ["OrderVoided.v1"])[0]?.payload
+    ).toMatchObject({ unitPrice: 6000, quantity: 3 });
+  });
+
+  it("refuses a voided Order, the price in force, or an unknown Order, and writes nothing", async () => {
+    const {
+      started,
+      ordered,
+      voided,
+      sendOrderOverride,
+      venueObject,
+      tea,
+      coffee,
+    } = await venueOfAna();
+
+    const session = await started("1");
+    await ordered(session, tea.id, 2);
+    const withCoffee = await ordered(session, coffee.id);
+    const teaId = withCoffee.orders[0]?.orderId ?? "";
+    const coffeeId = coffeeOf(withCoffee);
+
+    await voided(coffeeId);
+
+    const body = { unitPrice: 1000, quantity: 1, reason: "Happy hour" };
+    const isVoided = await sendOrderOverride(coffeeId, body);
+
+    const same = await sendOrderOverride(teaId, {
+      ...body,
+      unitPrice: 8000,
+      quantity: 2,
+    });
+
+    const unknown = await sendOrderOverride("no-such-order", body);
+
+    expect([isVoided.status, same.status, unknown.status]).toStrictEqual([
+      409, 409, 404,
+    ]);
+    expect([
+      await tagOf(isVoided),
+      await tagOf(same),
+      await tagOf(unknown),
+    ]).toStrictEqual([
+      "OrderAlreadyVoided",
+      "OverrideUnchanged",
+      "OrderNotFound",
+    ]);
+    expect(overrideEventsOf(venueObject)).toStrictEqual([]);
+  });
+
+  it.each([
+    { why: "a quantity of 0", body: { quantity: 0 } },
+    { why: "a negative price", body: { unitPrice: -1 } },
+    { why: "no reason", body: { reason: undefined } },
+    { why: "a 201-character reason", body: { reason: "x".repeat(201) } },
+  ])("refuses $why with a 400", async ({ body }) => {
+    const { started, ordered, sendOrderOverride, tea } = await venueOfAna();
+    const session = await started("1");
+    const { orders } = await ordered(session, tea.id);
+
+    const response = await sendOrderOverride(orders[0]?.orderId ?? "", {
+      unitPrice: 6000,
+      quantity: 1,
+      reason: "Happy hour",
+      ...body,
+    });
+
+    expect(response.status).toBe(400);
+  });
+
+  it("needs override-orders, which a Cashier starts without", async () => {
+    const { memberWith, grant, started, ordered, sendOrderOverride, tea } =
+      await venueOfAna();
+
+    const budi = await memberWith("budi@example.com", "Cashier");
+    const session = await started("1");
+    const { orders } = await ordered(session, tea.id);
+    const orderId = orders[0]?.orderId ?? "";
+    const body = { unitPrice: 6000, quantity: 1, reason: "Happy hour" };
+
+    const refused = await sendOrderOverride(orderId, body, budi);
+
+    grant("Cashier", ["override-orders"]);
+
+    const allowed = await sendOrderOverride(orderId, body, budi);
+
+    expect([refused.status, allowed.status]).toStrictEqual([403, 200]);
+    await expect(refused.json()).resolves.toMatchObject({
+      _tag: "NotAllowed",
+      reason: "missing-permission",
+    });
+  });
+
+  it("refuses a User who isn't a Member with a 404", async () => {
+    const { signIn, started, ordered, sendOrderOverride, tea } =
+      await venueOfAna();
+
+    const session = await started("1");
+    const { orders } = await ordered(session, tea.id);
+    const eko = await signIn("eko@example.com");
+
+    const response = await sendOrderOverride(
+      orders[0]?.orderId ?? "",
+      { unitPrice: 6000, quantity: 1, reason: "Happy hour" },
+      eko
+    );
+
+    expect(response.status).toBe(404);
+    await expect(tagOf(response)).resolves.toBe("VenueNotFound");
+  });
+});
+
+describe("an Override of a Line", () => {
+  it("changes a table time Line of a stopped Session, and works out service charge, tax and rounding again", async () => {
+    const { session, changeSettings, bill, lineOverridden, venueObject } =
+      await movedAndStopped();
+
+    await changeSettings({
+      serviceCharge: 1000,
+      tax: 1100,
+      totalRounding: 1000,
+    });
+
+    const before = await bill(session);
+    const [, onV1 = ""] = segmentsOf(before);
+    const line = { kind: "table-time", segmentId: onV1 };
+
+    venueObject.clock.advance(5);
+
+    const changed = await lineOverridden(
+      before.billId,
+      line,
+      40_000,
+      "The light over V1 was out"
+    );
+
+    // Rp81,000 is Rp8,100 of service charge, and Rp89,100 is Rp9,801 of
+    // tax: Rp98,901 rounds to Rp99,000.
+    expect(linesOf(changed)).toStrictEqual([
+      "table-time Table time 25000 on 1",
+      "table-time Table time 40000 on V1",
+      "order Iced tea 16000",
+      "service-charge Service charge 10% 8100",
+      "tax Tax 11% 9801",
+      "total-rounding Rounding 99",
+    ]);
+    expect(
+      changed.lines.map((one) =>
+        "recordedAmount" in one ? Option.getOrNull(one.recordedAmount) : null
+      )
+    ).toStrictEqual([null, 55_000, null, null, null, null]);
+    expect(changed).toMatchObject({
+      tableTime: 65_000,
+      total: 99_000,
+      overrides: [
+        {
+          kind: "line",
+          line,
+          recorded: 55_000,
+          previous: 55_000,
+          amount: 40_000,
+          droppedAt: Option.none(),
+          reason: "The light over V1 was out",
+          actorName: Option.some("ana@example.com"),
+        },
+      ],
+    });
+
+    const [event] = overrideEventsOf(venueObject);
+
+    expect(event).toStrictEqual({
+      type: "LineOverridden.v1",
+      actor_id: changed.overrides[0]?.actorId,
+      occurred_at: utc("10:40"),
+      payload: {
+        billId: before.billId,
+        sessionId: session.sessionId,
+        line,
+        recorded: 55_000,
+        previous: 55_000,
+        amount: 40_000,
+        reason: "The light over V1 was out",
+      },
+    });
+
+    const again = await bill(session);
+
+    expect({ ...again, pricedAt: changed.pricedAt }).toStrictEqual(changed);
+  });
+
+  it("skips the Minimum charge at 0", async () => {
+    const {
+      changeSettings,
+      started,
+      stopped,
+      bill,
+      lineOverridden,
+      venueObject,
+    } = await venueOfAna();
+
+    await changeSettings({ minimumCharge: 50_000 });
+
+    const session = await started("1");
+
+    venueObject.clock.advance(60);
+    await stopped(session.sessionId);
+
+    const { billId } = await bill(session);
+
+    const skipped = await lineOverridden(
+      billId,
+      { kind: "minimum-charge" },
+      0,
+      "Regular customer"
+    );
+
+    expect(linesOf(skipped)).toStrictEqual([
+      "table-time Table time 30000 on 1",
+      "minimum-charge Minimum charge 0",
+    ]);
+    expect(lineOf(skipped, "minimum-charge").recordedAmount).toStrictEqual(
+      Option.some(20_000)
+    );
+    expect(skipped.total).toBe(30_000);
+    expect(overrideEventsOf(venueObject)[0]?.payload).toMatchObject({
+      line: { kind: "minimum-charge" },
+      recorded: 20_000,
+      previous: 20_000,
+      amount: 0,
+    });
+  });
+
+  it.each([
+    {
+      appliesTo: "open-sessions" as const,
+      before: ["package Package 25000"],
+      skip: 404,
+      after: ["package Package 25000"],
+    },
+    {
+      appliesTo: "all-sessions" as const,
+      before: ["package Package 25000", "minimum-charge Minimum charge 15000"],
+      skip: 200,
+      after: ["package Package 25000", "minimum-charge Minimum charge 0"],
+    },
+  ])(
+    "skips the Minimum charge of a Package session only when it applies to $appliesTo",
+    async ({ appliesTo, before, skip, after }) => {
+      const {
+        changeSettings,
+        newPackage,
+        started,
+        stopped,
+        bill,
+        sendLineOverride,
+        venueObject,
+      } = await venueOfAna();
+
+      await changeSettings({
+        minimumCharge: 40_000,
+        minimumChargeAppliesTo: appliesTo,
+      });
+
+      const made = await newPackage();
+      const session = await started("1", made.id);
+
+      venueObject.clock.advance(30);
+      await stopped(session.sessionId);
+
+      const shown = await bill(session);
+
+      expect(linesOf(shown)).toStrictEqual(before);
+
+      const response = await sendLineOverride(shown.billId, {
+        line: { kind: "minimum-charge" },
+        amount: 0,
+        reason: "Regular customer",
+      });
+
+      expect(response.status).toBe(skip);
+      expect(linesOf(await bill(session))).toStrictEqual(after);
+    }
+  );
+
+  it("changes a Package Line", async () => {
+    const { newPackage, started, stopped, bill, lineOverridden, venueObject } =
+      await venueOfAna();
+
+    const made = await newPackage();
+    const session = await started("1", made.id);
+
+    venueObject.clock.advance(30);
+    await stopped(session.sessionId);
+
+    const { billId } = await bill(session);
+
+    const changed = await lineOverridden(
+      billId,
+      { kind: "package" },
+      20_000,
+      "Promo price"
+    );
+
+    expect(linesOf(changed)).toStrictEqual(["package Package 20000"]);
+    expect(lineOf(changed, "package").recordedAmount).toStrictEqual(
+      Option.some(25_000)
+    );
+  });
+
+  it("is dropped when a fix of the times prices table time again, and can be made again", async () => {
+    const { started, stopped, bill, lineOverridden, timesFixed, venueObject } =
+      await venueOfAna();
+
+    const session = await started("1");
+
+    venueObject.clock.advance(60);
+    await stopped(session.sessionId);
+
+    const shown = await bill(session);
+    const line = { kind: "table-time", segmentId: segmentsOf(shown)[0] ?? "" };
+
+    await lineOverridden(shown.billId, line, 20_000);
+    venueObject.clock.advance(5);
+    await timesFixed(session.sessionId, [
+      { segmentId: session.segmentId, edge: "end", at: utc("09:30") },
+    ]);
+
+    const repriced = await bill(session);
+
+    expect(linesOf(repriced)).toStrictEqual([
+      "table-time Table time 15000 on 1",
+    ]);
+    expect(lineOf(repriced, "table-time").recordedAmount).toStrictEqual(
+      Option.none()
+    );
+    expect(
+      repriced.overrides.map((made) =>
+        made.kind === "line"
+          ? Option.map(made.droppedAt, DateTime.formatIso)
+          : Option.none()
+      )
+    ).toStrictEqual([Option.some(utc("10:05"))]);
+
+    const again = await lineOverridden(shown.billId, line, 10_000);
+
+    expect(linesOf(again)).toStrictEqual(["table-time Table time 10000 on 1"]);
+    expect(again.overrides).toMatchObject([
+      { amount: 20_000 },
+      {
+        recorded: 15_000,
+        previous: 15_000,
+        amount: 10_000,
+        droppedAt: Option.none(),
+      },
+    ]);
+  });
+
+  it("shows its history to any Member, even one whose Role holds no Permission", async () => {
+    const {
+      memberWith,
+      grant,
+      started,
+      stopped,
+      bill,
+      lineOverridden,
+      venueObject,
+    } = await venueOfAna();
+
+    const budi = await memberWith("budi@example.com", "Cashier");
+
+    grant("Cashier", []);
+
+    const session = await started("1");
+
+    venueObject.clock.advance(60);
+    await stopped(session.sessionId);
+
+    const shown = await bill(session);
+
+    await lineOverridden(
+      shown.billId,
+      { kind: "table-time", segmentId: segmentsOf(shown)[0] ?? "" },
+      25_000
+    );
+
+    const seen = await bill(session, budi);
+
+    expect(seen.overrides).toMatchObject([
+      { amount: 25_000, actorName: Option.some("ana@example.com") },
+    ]);
+  });
+
+  it("refuses a Line the Bill hasn't got, a running Session, or the amount in force, and writes nothing", async () => {
+    const {
+      started,
+      stopped,
+      newSale,
+      ordered,
+      bill,
+      sendLineOverride,
+      venueObject,
+      tea,
+    } = await venueOfAna();
+
+    const running = await started("2");
+    const runningBill = await bill(running);
+    const session = await started("1");
+
+    venueObject.clock.advance(60);
+    await stopped(session.sessionId);
+
+    const { billId } = await bill(session);
+    const sale = await newSale();
+
+    await ordered(sale, tea.id);
+
+    const send = async (
+      to: string,
+      line: { readonly kind: string; readonly segmentId?: string },
+      amount = 1000
+    ) => await sendLineOverride(to, { line, amount, reason: "Light was out" });
+
+    const ownSegment = { kind: "table-time", segmentId: session.segmentId };
+
+    const answers = [
+      await send(runningBill.billId, {
+        kind: "table-time",
+        segmentId: running.segmentId,
+      }),
+      await send(sale.billId, ownSegment),
+      await send(billId, { kind: "package" }),
+      await send(billId, { kind: "minimum-charge" }),
+      await send(billId, { kind: "table-time", segmentId: running.segmentId }),
+      await send(billId, ownSegment, 30_000),
+      await send("no-such-bill", ownSegment),
+    ];
+
+    expect(answers.map((answer) => answer.status)).toStrictEqual([
+      409, 404, 404, 404, 404, 409, 404,
+    ]);
+    await expect(Promise.all(answers.map(tagOf))).resolves.toStrictEqual([
+      "LineNotPriced",
+      "LineNotFound",
+      "LineNotFound",
+      "LineNotFound",
+      "LineNotFound",
+      "OverrideUnchanged",
+      "BillNotFound",
+    ]);
+    expect(overrideEventsOf(venueObject)).toStrictEqual([]);
+  });
+
+  it.each([
+    { why: "a negative amount", body: { amount: -1 } },
+    { why: "part of a rupiah", body: { amount: 0.5 } },
+    { why: "an Order as a Line", body: { line: { kind: "order" } } },
+    { why: "no reason", body: { reason: undefined } },
+    { why: "a 201-character reason", body: { reason: "x".repeat(201) } },
+  ])("refuses $why with a 400", async ({ body }) => {
+    const { started, stopped, bill, sendLineOverride, venueObject } =
+      await venueOfAna();
+
+    const session = await started("1");
+
+    venueObject.clock.advance(60);
+    await stopped(session.sessionId);
+
+    const { billId } = await bill(session);
+
+    const response = await sendLineOverride(billId, {
+      line: { kind: "table-time", segmentId: session.segmentId },
+      amount: 1000,
+      reason: "Light was out",
+      ...body,
+    });
+
+    expect(response.status).toBe(400);
+  });
+
+  it("needs override-lines, which a Cashier starts without", async () => {
+    const {
+      memberWith,
+      grant,
+      started,
+      stopped,
+      bill,
+      sendLineOverride,
+      venueObject,
+    } = await venueOfAna();
+
+    const budi = await memberWith("budi@example.com", "Cashier");
+    const session = await started("1");
+
+    venueObject.clock.advance(60);
+    await stopped(session.sessionId);
+
+    const { billId } = await bill(session);
+
+    const body = {
+      line: { kind: "table-time", segmentId: session.segmentId },
+      amount: 1000,
+      reason: "Light was out",
+    };
+
+    const refused = await sendLineOverride(billId, body, budi);
+
+    grant("Cashier", ["override-lines"]);
+
+    const allowed = await sendLineOverride(billId, body, budi);
+
+    expect([refused.status, allowed.status]).toStrictEqual([403, 200]);
+    await expect(refused.json()).resolves.toMatchObject({
+      _tag: "NotAllowed",
+      reason: "missing-permission",
+    });
+  });
+});
+
+describe("an Override once the Bill is paid", () => {
+  it("is refused, even for the Owner: it is a Correction", async () => {
+    const {
+      started,
+      stopped,
+      ordered,
+      sendOrderOverride,
+      sendLineOverride,
+      venueObject,
+      tea,
+    } = await venueOfAna();
+
+    const session = await started("1");
+    const { billId, orders } = await ordered(session, tea.id);
+
+    venueObject.clock.advance(60);
+    await stopped(session.sessionId);
+    // Checkout (#84) sets it.
+    venueObject.sqlite
+      .prepare("UPDATE bills SET paid_at = ? WHERE id = ?")
+      .run(utc("10:30"), billId);
+
+    const order = await sendOrderOverride(orders[0]?.orderId ?? "", {
+      unitPrice: 1000,
+      quantity: 1,
+      reason: "Too late",
+    });
+
+    const line = await sendLineOverride(billId, {
+      line: { kind: "table-time", segmentId: session.segmentId },
+      amount: 1000,
+      reason: "Too late",
+    });
+
+    expect([order.status, line.status]).toStrictEqual([403, 403]);
+    await expect(
+      Promise.all([order.json(), line.json()])
+    ).resolves.toMatchObject([
+      { _tag: "NotAllowed", reason: "bill-paid" },
+      { _tag: "NotAllowed", reason: "bill-paid" },
+    ]);
+    expect(overrideEventsOf(venueObject)).toStrictEqual([]);
   });
 });

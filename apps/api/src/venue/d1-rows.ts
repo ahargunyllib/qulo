@@ -103,6 +103,9 @@ export const hasD1Rows = Match.type<VenueEvent>().pipe(
     // The discount lives only in the VenueObject, on its Bill.
     "DiscountApplied.v1": () => false,
     "DiscountRemoved.v1": () => false,
+    // Overrides live only in the VenueObject, beside their Bill.
+    "OrderOverridden.v1": () => false,
+    "LineOverridden.v1": () => false,
   })
 );
 
@@ -304,6 +307,8 @@ export const layer = Layer.effect(
         "CounterSaleCancelled.v1": () => [],
         "DiscountApplied.v1": () => [],
         "DiscountRemoved.v1": () => [],
+        "OrderOverridden.v1": () => [],
+        "LineOverridden.v1": () => [],
       })
     );
 

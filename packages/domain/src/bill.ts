@@ -1,11 +1,18 @@
 import { Option, Schema } from "effect";
 import type { DateTime } from "effect";
 
-import { computeBill } from "./pricing/bill.ts";
-import type { Bill, Discount, Line, Order } from "./pricing/bill.ts";
+import { OrderId, OrderPrice } from "./order.ts";
+import { computeBill, noLineAmounts } from "./pricing/bill.ts";
+import type {
+  Bill,
+  Discount,
+  Line,
+  LineAmounts,
+  Order,
+} from "./pricing/bill.ts";
 import { BasisPoints, Rupiah } from "./pricing/money.ts";
 import type { PricingSettings } from "./pricing/settings.ts";
-import { lineView, TableTimeLineView } from "./session.ts";
+import { lineView, SegmentId, TableTimeLineView } from "./session.ts";
 import type { SessionKind, SessionSegment } from "./session.ts";
 import type { TableName } from "./table.ts";
 
@@ -32,12 +39,14 @@ export interface ShowBillInput {
   /** The Venue's pricing settings in force when the Bill is shown. */
   readonly settings: PricingSettings;
   readonly billFor: BillFor;
-  /** Every Order on the Bill, voided ones too. */
+  /** Every Order on the Bill, voided ones too, at its price in force. */
   readonly orders: readonly Order[];
   /** The discount on the Bill, as given: a percentage or an amount. */
   readonly discount: Option.Option<Discount>;
   /** When a running Session's table time counts until: the server's now. */
   readonly until: DateTime.Utc;
+  /** The Line Overrides in force, from `lineAmountsOf`. None without any. */
+  readonly lineAmounts?: LineAmounts;
 }
 
 /**
@@ -48,7 +57,10 @@ export interface ShowBillInput {
  * them. A running Session's are an estimate up to `until`, with the settings
  * in force, as the Board's estimate is. The Orders, discount, service
  * charge, tax and total rounding follow the settings in force until the Bill
- * is paid. An amount of discount stops at the subtotal (P9).
+ * is paid. An amount of discount stops at the subtotal (P9). Line and
+ * Order Overrides put their amounts in place of the recorded ones, and the
+ * Minimum charge, discount, service charge, tax and total rounding are
+ * worked out from the amounts in force.
  */
 export const showBill = (input: ShowBillInput): Bill => {
   const { billFor } = input;
@@ -71,16 +83,35 @@ export const showBill = (input: ShowBillInput): Bill => {
         : [],
     orders: input.orders,
     discount: input.discount,
+    lineAmounts: input.lineAmounts ?? noLineAmounts,
   });
 };
 
-/** An Order the Bill charges for: its name, quantity and copied price. */
+/**
+ * An Order the Bill charges for: its name, and the quantity and price in
+ * force. `recorded` is the quantity and price it copied, when an Override
+ * changed them, so the Bill marks it as changed.
+ */
 export const OrderLineView = Schema.Struct({
   kind: Schema.Literal("order"),
+  orderId: OrderId,
   label: Schema.String,
   amount: Rupiah,
   quantity: Schema.Int,
   unitPrice: Rupiah,
+  recorded: Schema.OptionFromNullOr(OrderPrice),
+});
+
+/**
+ * Table time, the Package or the Minimum charge, as `TableTimeLineView`
+ * shows them, with what names the Line for an Override: a table time
+ * Line's Segment. `recordedAmount` is what pricing worked out, when a Line
+ * Override put `amount` in its place, so the Bill marks it as changed.
+ */
+export const BillTableTimeLineView = Schema.Struct({
+  ...TableTimeLineView.fields,
+  segmentId: Schema.OptionFromNullOr(SegmentId),
+  recordedAmount: Schema.OptionFromNullOr(Rupiah),
 });
 
 /**
@@ -131,7 +162,7 @@ export const TotalRoundingLineView = Schema.Struct({
  * are plain (P13), and the UI builds richer text from the details.
  */
 export const BillLineView = Schema.Union([
-  TableTimeLineView,
+  BillTableTimeLineView,
   OrderLineView,
   DiscountLineView,
   ServiceChargeLineView,
@@ -142,40 +173,72 @@ export const BillLineView = Schema.Union([
 export type BillLineView = typeof BillLineView.Type;
 
 /**
+ * What names a Bill's Lines: the Table and the id of each Segment, in time
+ * order, and each Order, in the order the Bill was priced with, voided ones
+ * too.
+ */
+export interface BillLineNames {
+  readonly tableNames: readonly TableName[];
+  readonly segmentIds: readonly SegmentId[];
+  readonly orders: readonly {
+    readonly orderId: OrderId;
+    readonly recorded: Option.Option<OrderPrice>;
+  }[];
+}
+
+/**
  * A Line in the shape the API sends, or none for a voided Order: it stays
  * in the Orders, struck through, and the Bill doesn't charge for it. A
- * table time Line prices one Segment, and `tableNames` names the Table of
- * each Segment, in time order.
+ * table time Line prices one Segment, named by its place in time order.
+ * An Order Line is the Order at the same place in `names.orders`.
  */
 const billLineView = (
   line: Line,
-  tableNames: readonly TableName[]
+  index: number,
+  names: BillLineNames
 ): readonly BillLineView[] => {
   switch (line.kind) {
     case "table-time": {
       return [
         {
           ...lineView(line),
-          tableName: Option.fromNullishOr(tableNames[line.segment]),
+          tableName: Option.fromNullishOr(names.tableNames[line.segment]),
+          segmentId: Option.fromNullishOr(names.segmentIds[line.segment]),
+          recordedAmount: line.recordedAmount,
         },
       ];
     }
 
     case "package":
     case "minimum-charge": {
-      return [lineView(line)];
+      return [
+        {
+          ...lineView(line),
+          segmentId: Option.none(),
+          recordedAmount: line.recordedAmount,
+        },
+      ];
     }
 
     case "order": {
+      const order = names.orders[index];
+
+      // The Orders are the ones the Bill was priced with, so this is a bug.
+      if (order === undefined) {
+        throw new Error(`No Order for Line ${index} of the Bill`);
+      }
+
       return line.voided
         ? []
         : [
             {
               kind: line.kind,
+              orderId: order.orderId,
               label: line.label,
               amount: line.amount,
               quantity: line.quantity,
               unitPrice: line.unitPrice,
+              recorded: order.recorded,
             },
           ];
     }
@@ -229,11 +292,21 @@ const billLineView = (
 
 /**
  * A Bill's Lines in the shape the API sends, in the Bill's order, without
- * voided Orders. `tableNames` names the Table of each Segment, in time
- * order, so a Session that moved names the Table of each table time Line.
+ * voided Orders. `names` names the Table of each Segment, in time order, so
+ * a Session that moved names the Table of each table time Line, and the
+ * Segment and Order each Line is, for an Override.
  */
 export const billLineViews = (
   bill: Pick<Bill, "lines">,
-  tableNames: readonly TableName[]
-): readonly BillLineView[] =>
-  bill.lines.flatMap((line) => billLineView(line, tableNames));
+  names: BillLineNames
+): readonly BillLineView[] => {
+  const orderLines = bill.lines.filter((line) => line.kind === "order");
+
+  return bill.lines.flatMap((line) =>
+    billLineView(
+      line,
+      line.kind === "order" ? orderLines.indexOf(line) : -1,
+      names
+    )
+  );
+};

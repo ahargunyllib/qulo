@@ -12,6 +12,8 @@ import {
   BillLineView,
   billLineViews,
   computeBill,
+  OrderId,
+  SegmentId,
   showBill,
   TableName,
   TotalRounding,
@@ -507,7 +509,15 @@ describe("showBill with a discount", () => {
 });
 
 describe(billLineViews, () => {
-  const names = [TableName.make("3"), TableName.make("VIP 1")];
+  /** What names the moved Session's Lines, and each Order of `food`. */
+  const names = {
+    tableNames: [TableName.make("3"), TableName.make("VIP 1")],
+    segmentIds: [SegmentId.make("segment-3"), SegmentId.make("segment-v1")],
+    orders: ["tea", "noodles", "coffee"].map((id) => ({
+      orderId: OrderId.make(id),
+      recorded: Option.none(),
+    })),
+  };
 
   it("names each Segment's Table and leaves voided Orders out", () => {
     const views = billLineViews(
@@ -532,11 +542,68 @@ describe(billLineViews, () => {
     ).toStrictEqual(["3", "VIP 1"]);
     expect(views.find((line) => line.kind === "order")).toStrictEqual({
       kind: "order",
+      orderId: "tea",
       label: "Iced tea",
       amount: 16_000,
       quantity: 2,
       unitPrice: 8000,
+      recorded: Option.none(),
     });
+  });
+
+  it("names each table time Line's Segment and each Order, for an Override", () => {
+    const views = billLineViews(
+      shown(
+        {},
+        {
+          lineAmounts: {
+            tableTime: new Map([[1, 50_000]]),
+            package: Option.none(),
+            minimumCharge: Option.none(),
+          },
+        }
+      ),
+      {
+        ...names,
+        orders: names.orders.map((named) =>
+          named.orderId === "noodles"
+            ? {
+                ...named,
+                recorded: Option.some({ unitPrice: 30_000, quantity: 1 }),
+              }
+            : named
+        ),
+      }
+    );
+
+    const changes = (line: (typeof views)[number]) => {
+      if (line.kind === "table-time") {
+        return [
+          line.kind,
+          Option.getOrNull(line.segmentId),
+          line.amount,
+          Option.getOrNull(line.recordedAmount),
+        ];
+      }
+
+      if (line.kind === "order") {
+        return [
+          line.kind,
+          line.orderId,
+          line.amount,
+          Option.getOrNull(line.recorded),
+        ];
+      }
+
+      return [line.kind];
+    };
+
+    expect(views.map(changes)).toStrictEqual([
+      ["table-time", "segment-3", 28_333, null],
+      ["table-time", "segment-v1", 50_000, 55_000],
+      ["order", "tea", 16_000, null],
+      ["order", "noodles", 25_000, { unitPrice: 30_000, quantity: 1 }],
+    ]);
   });
 
   it("keeps a discount and the rounding as negative amounts", () => {
@@ -550,7 +617,14 @@ describe(billLineViews, () => {
       discount: Option.some({ amount: 1200 }),
     });
 
-    const views = billLineViews(bill, []);
+    const views = billLineViews(bill, {
+      tableNames: [],
+      segmentIds: [],
+      orders: food.map((_, index) => ({
+        orderId: OrderId.make(`order-${index}`),
+        recorded: Option.none(),
+      })),
+    });
 
     expect(views.slice(2)).toStrictEqual([
       {

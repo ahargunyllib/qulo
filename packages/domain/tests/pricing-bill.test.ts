@@ -665,6 +665,7 @@ describe("Package sessions", () => {
       amount: 50_000,
       minutes: 60,
       packageMinutes: 120,
+      recordedAmount: Option.none(),
     });
   });
 });

@@ -1,5 +1,6 @@
 import { Schema } from "effect";
 
+import { LineAmount, LineRef } from "./bill-overrides.ts";
 import { BusinessDayCutoff } from "./business-day.ts";
 import { CounterSaleLabel } from "./counter-sale.ts";
 import { DiscountReason } from "./discount.ts";
@@ -15,6 +16,7 @@ import {
   BillId,
   OrderId,
   OrderNote,
+  OrderPrice,
   OrderQuantity,
   VoidReason,
 } from "./order.ts";
@@ -697,6 +699,52 @@ export const DiscountRemoved = makeEvent("DiscountRemoved.v1", {
 
 export type DiscountRemoved = typeof DiscountRemoved.Type;
 
+/**
+ * A Member made an Override of an Order on an unpaid Bill, at `occurredAt`
+ * by the server clock, with a `reason`: `unitPrice` and `quantity` are the
+ * new ones in force. `recorded` is the price and quantity the Order copied
+ * when it was added, which never change, and `previous` the ones in force
+ * before, as copied or as an earlier Override left them. `menuItemId` and
+ * `name` are the Order's, so a report reads it without the Order.
+ * `sessionId` is the Session whose Bill it is, and empty for a Counter
+ * sale.
+ */
+export const OrderOverridden = makeEvent("OrderOverridden.v1", {
+  orderId: OrderId,
+  billId: BillId,
+  sessionId: Schema.OptionFromNullOr(SessionId),
+  menuItemId: MenuItemId,
+  name: MenuItemName,
+  recorded: OrderPrice,
+  previous: OrderPrice,
+  unitPrice: MenuItemPrice,
+  quantity: OrderQuantity,
+  reason: OverrideReason,
+});
+
+export type OrderOverridden = typeof OrderOverridden.Type;
+
+/**
+ * A Member made an Override of a Line of a stopped Session's unpaid Bill,
+ * at `occurredAt` by the server clock, with a `reason`: `line` names the
+ * table time of one Segment, the Package or the Minimum charge, and
+ * `amount` is the new one in force. 0 on the Minimum charge skips it.
+ * `recorded` is what pricing worked out for the Line then, and `previous`
+ * the amount in force before. An Override of the Session's times that
+ * prices table time again drops every Line Override made before it.
+ */
+export const LineOverridden = makeEvent("LineOverridden.v1", {
+  billId: BillId,
+  sessionId: SessionId,
+  line: LineRef,
+  recorded: Rupiah,
+  previous: Rupiah,
+  amount: LineAmount,
+  reason: OverrideReason,
+});
+
+export type LineOverridden = typeof LineOverridden.Type;
+
 /** Every Event a Venue writes. */
 export const VenueEvent = Schema.Union([
   VenueCreatedV1,
@@ -740,6 +788,8 @@ export const VenueEvent = Schema.Union([
   CounterSaleCancelled,
   DiscountApplied,
   DiscountRemoved,
+  OrderOverridden,
+  LineOverridden,
 ]);
 
 export type VenueEvent = typeof VenueEvent.Type;

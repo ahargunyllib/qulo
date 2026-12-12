@@ -65,3 +65,21 @@ export class ApplyDiscount extends UiHttpApi.CommandService<ApplyDiscount>()(
     invalidates: () => [billTag],
   }
 ) {}
+
+/**
+ * Changes a Line's amount on a stopped Session's unpaid Bill, such as 0 to
+ * skip the Minimum charge, with a reason, for a Member with
+ * `override-lines`. Every Bill read reloads. Fails with `VenueNotFound`,
+ * `NotAllowed`, `BillNotFound`, `LineNotFound`, `LineNotPriced` or
+ * `OverrideUnchanged`.
+ */
+export class OverrideLine extends UiHttpApi.CommandService<OverrideLine>()(
+  "web/api/OverrideLine",
+  {
+    api: Api,
+    client: ApiClient,
+    group: "bills",
+    endpoint: "overrideLine",
+    invalidates: () => [billTag],
+  }
+) {}

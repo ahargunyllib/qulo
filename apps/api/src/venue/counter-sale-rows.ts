@@ -2,6 +2,8 @@ import { BillId, CounterSaleLabel, Rupiah, Timestamp } from "@qulo/domain";
 import { Effect, Option, Schema } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
 
+import { amountInForce, newestOverride } from "./order-rows.ts";
+
 const CounterSaleRow = Schema.Struct({
   id: BillId,
   label: Schema.NullOr(CounterSaleLabel),
@@ -93,8 +95,8 @@ const OpenCounterSaleRow = Schema.Struct({
 
 /**
  * The newest `limit` open Counter sales, newest first: not paid and not
- * cancelled. Each comes with what its Orders that aren't voided cost, and
- * how many there are, in one grouped read over the partial index.
+ * cancelled. Each comes with what its Orders that aren't voided cost, at
+ * their prices in force, and how many there are, in one grouped read over the partial index.
  */
 export const loadOpenCounterSales = Effect.fn(
   "VenueObject.loadOpenCounterSales"
@@ -106,7 +108,7 @@ export const loadOpenCounterSales = Effect.fn(
     Result: OpenCounterSaleRow,
     execute: (count) => sql`
       SELECT b.id, b.label, b.opened_at,
-             COALESCE(SUM(o.quantity * o.unit_price), 0) AS orders_total,
+             COALESCE(SUM(${amountInForce(sql)}), 0) AS orders_total,
              COUNT(o.id) AS billed_orders
       FROM (
         SELECT id, label, opened_at FROM bills
@@ -114,6 +116,7 @@ export const loadOpenCounterSales = Effect.fn(
         ORDER BY id DESC LIMIT ${count}
       ) b
       LEFT JOIN orders o ON o.bill_id = b.id AND o.voided_at IS NULL
+      ${newestOverride(sql)}
       GROUP BY b.id, b.label, b.opened_at
       ORDER BY b.id DESC`,
   })(limit);

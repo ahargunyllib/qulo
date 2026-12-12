@@ -72,7 +72,7 @@ Use these words in code, events, the UI and docs. When a word under _Avoid_ show
 
 **Menu category**: A named group of **Menu items**, such as Drinks or Food. Each **Venue** keeps its own list, in its own order. One with active **Menu items** can't be archived. _Avoid_: Category (alone, in code), section, Table type (that groups **Tables**)
 
-**Order**: One **Menu item** with a quantity and an optional note, added to a **Bill**: a **Session**'s, or a **Counter sale**. The name and price are copied when the **Order** is added. A voided **Order** stays on record, struck through with its reason, but is not billed. _Avoid_: Line item, cart item
+**Order**: One **Menu item** with a quantity and an optional note, added to a **Bill**: a **Session**'s, or a **Counter sale**. The name and price are copied when the **Order** is added, and an **Override** can change the price and quantity later. A voided **Order** stays on record, struck through with its reason, but is not billed. _Avoid_: Line item, cart item
 
 **Counter sale**: A **Bill** with **Orders** and no **Table** or **Session**, for food and drinks bought at the counter, such as a drink for someone watching. It has an optional label, such as "Bar, Budi", and waits in "Awaiting payment" until it is paid. Table time and the **Minimum charge** never apply to it. One that owes nothing, with no **Orders** or only voided ones, can be cancelled. _Avoid_: Walk-in order, takeaway, tab
 
@@ -92,7 +92,7 @@ Use these words in code, events, the UI and docs. When a word under _Avoid_ show
 
 **Tip**: Money paid above a **Bill** that the customer leaves for the **Venue** instead of taking change. _Avoid_: Gratuity, overpayment (that is either change or a **Tip**)
 
-**Override**: A change, with a reason, to something Qulo recorded or worked out, such as a **Session**'s start time or a **Line**'s amount. Only a **Member** whose **Role** has the matching **Permission** can make one. The recorded value stays: the one in force after an **Override** is the effective one, such as a **Session**'s effective start. _Avoid_: Manual edit, adjustment, hack
+**Override**: A change, with a reason, to something Qulo recorded or worked out, such as a **Session**'s start time or a **Line**'s amount. Only a **Member** whose **Role** has the matching **Permission** can make one. The recorded value stays: the one in force after an **Override** is the effective one, such as a **Session**'s effective start. Fixing a **Session**'s times prices its table time again and drops the **Overrides** of its **Lines**. After the **Bill** is paid, a fix is a **Correction**. _Avoid_: Manual edit, adjustment, hack
 
 **Correction**: A change to a paid **Bill**, added as new **Lines** with a reason. The **Lines** that were paid never change. _Avoid_: Amendment, revision, edit
 

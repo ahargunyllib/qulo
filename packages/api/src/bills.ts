@@ -3,9 +3,17 @@ import {
   BillId,
   BillLineView,
   DiscountInput,
+  LineOverrideInput,
+  LineRef,
+  MenuItemName,
+  OrderId,
+  OrderOverrideInput,
+  OrderPrice,
+  OverrideReason,
   Rupiah,
   SessionId,
   Timestamp,
+  UserId,
   VenueId,
 } from "@qulo/domain";
 import { Schema } from "effect";
@@ -17,6 +25,7 @@ import * as HttpApiGroup from "effect/http-api/HttpApiGroup";
 import { RequireAuth } from "./auth.ts";
 import { SessionNotFound } from "./board.ts";
 import { CounterSaleNotFound } from "./counter-sales.ts";
+import { OrderAlreadyVoided, OrderNotFound } from "./orders.ts";
 import { ExplainInvalidRequest, NotAllowed, VenueNotFound } from "./venues.ts";
 
 /**
@@ -40,6 +49,84 @@ export class DiscountUnchanged extends Schema.TaggedError<DiscountUnchanged>()(
 ) {}
 
 /**
+ * The Bill has no such Line: a Package on an Open session, a Minimum charge
+ * that doesn't apply, an unknown Segment, or any table time on a Counter
+ * sale.
+ */
+export class LineNotFound extends Schema.TaggedError<LineNotFound>()(
+  "LineNotFound",
+  {},
+  { httpApiStatus: HttpStatus.fromLiteral("NotFound") }
+) {}
+
+/**
+ * The Session still plays, so its table time is an estimate, not a price.
+ * Its Lines can change once it stops.
+ */
+export class LineNotPriced extends Schema.TaggedError<LineNotPriced>()(
+  "LineNotPriced",
+  {},
+  { httpApiStatus: HttpStatus.fromLiteral("Conflict") }
+) {}
+
+/**
+ * The Line or the Order already has this amount or price, so nothing
+ * changed. Someone else may have changed it first.
+ */
+export class OverrideUnchanged extends Schema.TaggedError<OverrideUnchanged>()(
+  "OverrideUnchanged",
+  {},
+  { httpApiStatus: HttpStatus.fromLiteral("Conflict") }
+) {}
+
+/** Who made an Override, when by the server clock, and why. */
+const overrideMade = {
+  overriddenAt: Timestamp,
+  actorId: UserId,
+  /** Their name, or email without one. Empty for a deleted account. */
+  actorName: Schema.OptionFromNullOr(Schema.String),
+  reason: OverrideReason,
+};
+
+/**
+ * An Override of a Line: `recorded` is what pricing worked out then,
+ * `previous` the amount in force before, and `amount` the new one.
+ * `droppedAt` is when an Override of the Session's times priced table time
+ * again, which dropped it. Empty while it is in force, or was replaced by
+ * a newer one.
+ */
+export const LineOverrideView = Schema.Struct({
+  kind: Schema.Literal("line"),
+  line: LineRef,
+  recorded: Rupiah,
+  previous: Rupiah,
+  amount: Rupiah,
+  droppedAt: Schema.OptionFromNullOr(Timestamp),
+  ...overrideMade,
+});
+
+/**
+ * An Override of an Order: `recorded` is the price and quantity it copied
+ * when it was added, `previous` the ones in force before, and `unitPrice`
+ * and `quantity` the new ones.
+ */
+export const OrderOverrideView = Schema.Struct({
+  kind: Schema.Literal("order"),
+  orderId: OrderId,
+  name: MenuItemName,
+  recorded: OrderPrice,
+  previous: OrderPrice,
+  unitPrice: Rupiah,
+  quantity: Schema.Int,
+  ...overrideMade,
+});
+
+/** One Override on a Bill, of a Line or of an Order. */
+export const BillOverride = Schema.Union([LineOverrideView, OrderOverrideView]);
+
+export type BillOverride = typeof BillOverride.Type;
+
+/**
  * A Bill as Qulo shows it before it is paid: every Line, priced by
  * `showBill` from what the Venue keeps and the Venue settings in force at
  * `pricedAt`, by the server clock. `sessionId` is the Session the Bill is
@@ -52,6 +139,10 @@ export class DiscountUnchanged extends Schema.TaggedError<DiscountUnchanged>()(
  * food and drinks, both before discount. The total adds every Line but tax
  * that prices already include. `discount` is the discount as a Member gave
  * it, with why, and its Line is what it takes off (P9).
+ *
+ * Each Line shows the amount in force. A Line or an Order that an Override
+ * changed carries what was recorded, and `overrides` is every Override
+ * made on the Bill, oldest first, for any Member who may see it.
  */
 export const BillView = Schema.Struct({
   billId: BillId,
@@ -63,6 +154,7 @@ export const BillView = Schema.Struct({
   tableTime: Rupiah,
   orders: Rupiah,
   total: Rupiah,
+  overrides: Schema.Array(BillOverride),
 });
 
 export type BillView = typeof BillView.Type;
@@ -70,8 +162,9 @@ export type BillView = typeof BillView.Type;
 /**
  * Bills: a Session's, Playing, Time's up or awaiting payment, and an open
  * Counter sale's. Any Member reads them, as they read the Board. Giving,
- * changing or taking off a discount needs `apply-discounts`, until the Bill
- * is paid.
+ * changing or taking off a discount needs `apply-discounts`, an Override of
+ * an Order `override-orders`, and an Override of a Line `override-lines`,
+ * until the Bill is paid.
  */
 export class BillsApiGroup extends HttpApiGroup.make("bills")
   .add(
@@ -102,6 +195,43 @@ export class BillsApiGroup extends HttpApiGroup.make("bills")
       payload: DiscountInput,
       success: BillView,
       error: [VenueNotFound, NotAllowed, BillNotFound, DiscountUnchanged],
+    })
+  )
+  .add(
+    // Changes an Order's price or quantity on an unpaid Bill, with a
+    // reason. Answers the Bill.
+    HttpApiEndpoint.post(
+      "overrideOrder",
+      "/:venueId/orders/:orderId/override",
+      {
+        params: { venueId: VenueId, orderId: OrderId },
+        payload: OrderOverrideInput,
+        success: BillView,
+        error: [
+          VenueNotFound,
+          NotAllowed,
+          OrderNotFound,
+          OrderAlreadyVoided,
+          OverrideUnchanged,
+        ],
+      }
+    )
+  )
+  .add(
+    // Changes a Line's amount on a stopped Session's unpaid Bill, such as
+    // 0 to skip the Minimum charge, with a reason. Answers the Bill.
+    HttpApiEndpoint.post("overrideLine", "/:venueId/bills/:billId/lines", {
+      params: { venueId: VenueId, billId: BillId },
+      payload: LineOverrideInput,
+      success: BillView,
+      error: [
+        VenueNotFound,
+        NotAllowed,
+        BillNotFound,
+        LineNotFound,
+        LineNotPriced,
+        OverrideUnchanged,
+      ],
     })
   )
   // Report every invalid value, not only the first.

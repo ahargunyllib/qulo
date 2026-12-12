@@ -15,6 +15,10 @@ import {
   ApplyDiscount,
   applyDiscount,
   BillViewOutcome,
+  OverrideLine,
+  overrideLine,
+  OverrideOrder,
+  overrideOrder,
   ReadCounterSaleBill,
   readCounterSaleBill,
   ReadSessionBill,
@@ -273,6 +277,10 @@ const decodeReadCounterSaleBill =
   Schema.decodeUnknownEffect(ReadCounterSaleBill);
 
 const decodeApplyDiscount = Schema.decodeUnknownEffect(ApplyDiscount);
+
+const decodeOverrideOrder = Schema.decodeUnknownEffect(OverrideOrder);
+
+const decodeOverrideLine = Schema.decodeUnknownEffect(OverrideLine);
 
 const decodeOverrideSessionTimes =
   Schema.decodeUnknownEffect(OverrideSessionTimes);
@@ -899,6 +907,24 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
           decodeApplyDiscount(command).pipe(
             Effect.orDie,
             Effect.flatMap(applyDiscount),
+            BillViewOutcome.to,
+            afterCall,
+            Effect.provide(services)
+          ),
+        /** Changes an Order's price or quantity, and answers the Bill. */
+        overrideOrder: (command: typeof OverrideOrder.Encoded) =>
+          decodeOverrideOrder(command).pipe(
+            Effect.orDie,
+            Effect.flatMap(overrideOrder),
+            BillViewOutcome.to,
+            afterCall,
+            Effect.provide(services)
+          ),
+        /** Changes a Line's amount, and answers the Bill. */
+        overrideLine: (command: typeof OverrideLine.Encoded) =>
+          decodeOverrideLine(command).pipe(
+            Effect.orDie,
+            Effect.flatMap(overrideLine),
             BillViewOutcome.to,
             afterCall,
             Effect.provide(services)

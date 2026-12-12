@@ -1,6 +1,7 @@
 import type { OrderView } from "@qulo/domain";
 import {
   BillId,
+  orderPriceInForce,
   MenuItemId,
   MenuItemName,
   OrderId,
@@ -48,6 +49,8 @@ const OrderRow = Schema.Struct({
   voidedAt: Schema.NullOr(Timestamp),
   voidedBy: Schema.NullOr(UserId),
   voidReason: Schema.NullOr(VoidReason),
+  overrideUnitPrice: Schema.NullOr(Rupiah),
+  overrideQuantity: Schema.NullOr(OrderQuantity),
 });
 
 /** An Order as its row keeps it, with the Bill it is on. */
@@ -55,25 +58,52 @@ export interface StoredOrder extends OrderView {
   readonly billId: BillId;
 }
 
-const orderOf = (row: typeof OrderRow.Type): OrderView => ({
-  orderId: row.id,
-  menuItemId: row.menuItemId,
-  name: row.name,
-  unitPrice: row.unitPrice,
-  quantity: row.quantity,
-  amount: row.quantity * row.unitPrice,
-  note: Option.fromNullishOr(row.note),
-  addedAt: row.addedAt,
-  addedBy: row.addedBy,
-  voided:
-    row.voidedAt === null || row.voidedBy === null || row.voidReason === null
+const orderOf = (row: typeof OrderRow.Type): OrderView => {
+  const price = orderPriceInForce(
+    { unitPrice: row.unitPrice, quantity: row.quantity },
+    row.overrideUnitPrice === null || row.overrideQuantity === null
       ? Option.none()
       : Option.some({
-          voidedAt: row.voidedAt,
-          voidedBy: row.voidedBy,
-          reason: row.voidReason,
-        }),
-});
+          unitPrice: row.overrideUnitPrice,
+          quantity: row.overrideQuantity,
+        })
+  );
+
+  return {
+    orderId: row.id,
+    menuItemId: row.menuItemId,
+    name: row.name,
+    unitPrice: price.unitPrice,
+    quantity: price.quantity,
+    recorded: price.recorded,
+    amount: price.quantity * price.unitPrice,
+    note: Option.fromNullishOr(row.note),
+    addedAt: row.addedAt,
+    addedBy: row.addedBy,
+    voided:
+      row.voidedAt === null || row.voidedBy === null || row.voidReason === null
+        ? Option.none()
+        : Option.some({
+            voidedAt: row.voidedAt,
+            voidedBy: row.voidedBy,
+            reason: row.voidReason,
+          }),
+  };
+};
+
+/**
+ * Joins each Order `o` to its newest Override `v`, if it has one: the
+ * price and quantity in force (ADR 0009).
+ */
+export const newestOverride = (sql: SqlClient.SqlClient) => sql`
+  LEFT JOIN order_overrides v ON v.event_id = (
+    SELECT event_id FROM order_overrides
+    WHERE order_id = o.id ORDER BY event_id DESC LIMIT 1
+  )`;
+
+/** What an Order `o` joined by `newestOverride` costs, at its price in force. */
+export const amountInForce = (sql: SqlClient.SqlClient) =>
+  sql`COALESCE(v.quantity * v.unit_price, o.quantity * o.unit_price)`;
 
 /**
  * Opens a Session's Bill. Start Session calls it inside its transaction, so
@@ -125,7 +155,10 @@ export const loadBill = Effect.fn("VenueObject.loadBill")(function* (
   return billOf(row);
 });
 
-/** A Bill's Orders, voided ones too, in the order they were added. */
+/**
+ * A Bill's Orders, voided ones too, in the order they were added, each at
+ * its price in force.
+ */
 export const loadOrdersOf = Effect.fn("VenueObject.loadOrdersOf")(function* (
   billId: BillId
 ) {
@@ -135,16 +168,19 @@ export const loadOrdersOf = Effect.fn("VenueObject.loadOrdersOf")(function* (
     Request: BillId,
     Result: OrderRow,
     execute: (id) => sql`
-      SELECT id, bill_id, menu_item_id, name, unit_price, quantity, note,
-             added_at, added_by, voided_at, voided_by, void_reason
-      FROM orders WHERE bill_id = ${id}
-      ORDER BY id`,
+      SELECT o.id, o.bill_id, o.menu_item_id, o.name, o.unit_price,
+             o.quantity, o.note, o.added_at, o.added_by, o.voided_at,
+             o.voided_by, o.void_reason, v.unit_price AS override_unit_price,
+             v.quantity AS override_quantity
+      FROM orders o ${newestOverride(sql)}
+      WHERE o.bill_id = ${id}
+      ORDER BY o.id`,
   })(billId);
 
   return rows.map(orderOf);
 });
 
-/** One Order, voided or not, if the Venue has it. */
+/** One Order, voided or not, at its price in force, if the Venue has it. */
 export const loadOrder = Effect.fn("VenueObject.loadOrder")(function* (
   orderId: OrderId
 ) {
@@ -154,9 +190,12 @@ export const loadOrder = Effect.fn("VenueObject.loadOrder")(function* (
     Request: OrderId,
     Result: OrderRow,
     execute: (id) => sql`
-      SELECT id, bill_id, menu_item_id, name, unit_price, quantity, note,
-             added_at, added_by, voided_at, voided_by, void_reason
-      FROM orders WHERE id = ${id}`,
+      SELECT o.id, o.bill_id, o.menu_item_id, o.name, o.unit_price,
+             o.quantity, o.note, o.added_at, o.added_by, o.voided_at,
+             o.voided_by, o.void_reason, v.unit_price AS override_unit_price,
+             v.quantity AS override_quantity
+      FROM orders o ${newestOverride(sql)}
+      WHERE o.id = ${id}`,
   })(orderId);
 
   return Option.map(row, (found): StoredOrder => ({
@@ -167,7 +206,8 @@ export const loadOrder = Effect.fn("VenueObject.loadOrder")(function* (
 
 /**
  * Food and drinks of each of these Sessions: what their Orders that aren't
- * voided cost, by Session. A Session with none is left out.
+ * voided cost at their prices in force, by Session. A Session with none is
+ * left out.
  */
 export const loadOrdersTotals = Effect.fn("VenueObject.loadOrdersTotals")(
   function* (sessionIds: readonly SessionId[]) {
@@ -181,8 +221,8 @@ export const loadOrdersTotals = Effect.fn("VenueObject.loadOrdersTotals")(
       Request: Schema.Array(SessionId),
       Result: Schema.Struct({ sessionId: SessionId, total: Rupiah }),
       execute: (ids) => sql`
-        SELECT b.session_id, SUM(o.quantity * o.unit_price) AS total
-        FROM orders o JOIN bills b ON b.id = o.bill_id
+        SELECT b.session_id, SUM(${amountInForce(sql)}) AS total
+        FROM orders o JOIN bills b ON b.id = o.bill_id ${newestOverride(sql)}
         WHERE b.session_id IN ${sql.in(ids)} AND o.voided_at IS NULL
         GROUP BY b.session_id`,
     })(sessionIds);
