@@ -1,6 +1,6 @@
 import { Option, Schema, SchemaTransformation } from "effect";
 
-import { MenuItemId, MenuItemName } from "./menu.ts";
+import { MenuItemId, MenuItemName, MenuItemPrice } from "./menu.ts";
 import type { ActionOf } from "./policy.ts";
 import { can } from "./policy.ts";
 import type { Order } from "./pricing/bill.ts";
@@ -80,6 +80,41 @@ export const OrderInput = Schema.Struct({
 
 export type OrderInput = typeof OrderInput.Type;
 
+/**
+ * What an Order charges for: its price each and its quantity. An Order
+ * copies them when it is added, and an Override of the Order puts new ones
+ * in their place.
+ */
+export const OrderPrice = Schema.Struct({
+  unitPrice: MenuItemPrice,
+  quantity: OrderQuantity,
+});
+
+export type OrderPrice = typeof OrderPrice.Type;
+
+/** Whether two Order prices are the same. */
+export const sameOrderPrice = (a: OrderPrice, b: OrderPrice) =>
+  a.unitPrice === b.unitPrice && a.quantity === b.quantity;
+
+/**
+ * An Order's price in force: the newest Override's, or the one copied when
+ * it was added. `recorded` is the copied one when the price in force
+ * differs from it, so the Bill marks the Order as changed.
+ */
+export const orderPriceInForce = (
+  copied: OrderPrice,
+  override: Option.Option<OrderPrice>
+) => {
+  const inForce = Option.getOrElse(override, () => copied);
+
+  return {
+    ...inForce,
+    recorded: sameOrderPrice(inForce, copied)
+      ? Option.none<OrderPrice>()
+      : Option.some(copied),
+  };
+};
+
 /** Who voided an Order, when by the server clock, and why. */
 export const OrderVoid = Schema.Struct({
   voidedAt: Timestamp,
@@ -90,8 +125,10 @@ export const OrderVoid = Schema.Struct({
 /**
  * An Order on a Bill. `name` and `unitPrice` are the Menu item's when the
  * Order was added, so editing or archiving the Menu item later never
- * changes it. `amount` is the quantity times the price. A voided Order
- * stays on record, with who voided it and why, and isn't billed.
+ * changes it. `unitPrice` and `quantity` are the ones in force, after any
+ * Override of the Order, and `recorded` the ones it copied, when an
+ * Override changed them. `amount` is the quantity times the price. A voided
+ * Order stays on record, with who voided it and why, and isn't billed.
  */
 export const OrderView = Schema.Struct({
   orderId: OrderId,
@@ -99,6 +136,7 @@ export const OrderView = Schema.Struct({
   name: MenuItemName,
   unitPrice: Rupiah,
   quantity: OrderQuantity,
+  recorded: Schema.OptionFromNullOr(OrderPrice),
   amount: Rupiah,
   note: Schema.OptionFromNullOr(OrderNote),
   addedAt: Timestamp,
@@ -108,7 +146,7 @@ export const OrderView = Schema.Struct({
 
 export type OrderView = typeof OrderView.Type;
 
-/** An Order as the pricing engine prices it on the Bill. */
+/** An Order as the pricing engine prices it on the Bill, at its price in force. */
 export const pricedOrder = (order: OrderView): Order => ({
   label: order.name,
   quantity: order.quantity,

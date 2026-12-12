@@ -27,6 +27,8 @@ import * as Mailer from "./mail/mailer.ts";
 import {
   ApplyDiscount,
   BillViewOutcome,
+  OverrideLine,
+  OverrideOrder,
   ReadCounterSaleBill,
   ReadSessionBill,
 } from "./venue/bill-commands.ts";
@@ -554,6 +556,16 @@ export default Cloudflare.Worker(
                     venues
                       .getByName(command.venueId)
                       .applyDiscount(Schema.encodeSync(ApplyDiscount)(command))
+                      .pipe(Effect.orDie, Effect.flatMap(BillViewOutcome.from)),
+                  overrideOrder: (command) =>
+                    venues
+                      .getByName(command.venueId)
+                      .overrideOrder(Schema.encodeSync(OverrideOrder)(command))
+                      .pipe(Effect.orDie, Effect.flatMap(BillViewOutcome.from)),
+                  overrideLine: (command) =>
+                    venues
+                      .getByName(command.venueId)
+                      .overrideLine(Schema.encodeSync(OverrideLine)(command))
                       .pipe(Effect.orDie, Effect.flatMap(BillViewOutcome.from)),
                 })
               )

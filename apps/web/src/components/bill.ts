@@ -1,4 +1,4 @@
-import type { BillView } from "@qulo/api";
+import type { BillOverride, BillView } from "@qulo/api";
 import type { BillDiscount, BillLineView, Discount } from "@qulo/domain";
 import {
   amountFromText,
@@ -6,7 +6,13 @@ import {
   discountReasonMaxLength,
   DiscountReasonInput,
   formatPercent,
+  LineRef,
+  OrderId,
+  orderLimits,
+  overrideReasonMaxLength,
+  OverrideReasonInput,
   percentFromText,
+  sameLine,
   SessionId,
   VenueId,
 } from "@qulo/domain";
@@ -19,7 +25,9 @@ import {
   ApplyDiscount,
   GetCounterSaleBill,
   GetSessionBill,
+  OverrideLine,
 } from "../api/bills.ts";
+import { OverrideOrder } from "../api/orders.ts";
 import { rupiahText } from "./rate-windows.ts";
 
 /** Minutes as people say them: "45 min", "1 h", "1 h 17 min". */
@@ -133,6 +141,173 @@ const discountDetail = (
         : `“${reason}”`,
   });
 
+const decodeOverrideReason = Schema.decodeUnknownOption(OverrideReasonInput);
+
+/** A refused Override, in plain words. */
+const overrideProblemText = (failure: { readonly _tag: string }) => {
+  if (
+    Option.exists(
+      decodeDenial(failure),
+      (denied) => denied.reason === "bill-paid"
+    )
+  ) {
+    return "This Bill is paid. Only a Correction can change it now.";
+  }
+
+  switch (failure._tag) {
+    case "NotAllowed": {
+      return "Your Role can’t make this change. Ask your Venue’s Owner.";
+    }
+
+    case "BillNotFound":
+    case "OrderNotFound": {
+      return "This Bill is gone. Reload the Board.";
+    }
+
+    case "LineNotFound": {
+      return "This Bill has no such Line any more. It may have been priced again.";
+    }
+
+    case "LineNotPriced": {
+      return "This Session is still playing, so its table time is an estimate. Stop it first.";
+    }
+
+    case "OrderAlreadyVoided": {
+      return "Someone voided this Order, so the Bill doesn’t charge it.";
+    }
+
+    case "OverrideUnchanged": {
+      return "Nothing changed: it already has this amount. Someone may have changed it first.";
+    }
+
+    case "InvalidRequest": {
+      return `Check the amounts, in whole rupiah, and keep the reason to ${overrideReasonMaxLength} characters.`;
+    }
+
+    default: {
+      return "That didn’t go through. Check your internet connection and try again.";
+    }
+  }
+};
+
+/** What the panel calls a Line that an Override can change, for its form. */
+const lineKey = (line: LineRef) =>
+  line.kind === "table-time" ? `table-time:${line.segmentId}` : line.kind;
+
+/** An Order's place in the panel's forms. */
+const orderKey = (orderId: string) => `order:${orderId}`;
+
+/**
+ * What a Line is called on this Bill, such as "Table time, Table V1", for
+ * the history and for a dropped Override.
+ */
+const lineName = (bill: BillView, line: LineRef) => {
+  switch (line.kind) {
+    case "table-time": {
+      const found = bill.lines.find(
+        (one) =>
+          one.kind === "table-time" &&
+          Option.contains(one.segmentId, line.segmentId)
+      );
+
+      return Option.match(
+        Option.flatMap(Option.fromUndefinedOr(found), (one) =>
+          one.kind === "table-time" ? one.tableName : Option.none()
+        ),
+        {
+          onNone: () => "Table time",
+          onSome: (name) => `Table time, Table ${name}`,
+        }
+      );
+    }
+
+    case "package": {
+      return "Package";
+    }
+
+    case "minimum-charge": {
+      return "Minimum charge";
+    }
+
+    default: {
+      return line satisfies never;
+    }
+  }
+};
+
+type LineOverrideView = Extract<BillOverride, { readonly kind: "line" }>;
+
+/**
+ * The Line Overrides an Override of the times dropped, the newest of each
+ * Line, when none was made again after it.
+ */
+const droppedOverrides = (bill: BillView): readonly LineOverrideView[] => {
+  const lineOverrides = bill.overrides.filter(
+    (made): made is LineOverrideView => made.kind === "line"
+  );
+
+  return lineOverrides.filter(
+    (made, index) =>
+      Option.isSome(made.droppedAt) &&
+      !lineOverrides
+        .slice(index + 1)
+        .some((later) => sameLine(later.line, made.line))
+  );
+};
+
+/** The Override in force on a Line, if any: the newest one not dropped. */
+const lineOverrideOf = (bill: BillView, line: LineRef) =>
+  Option.fromUndefinedOr(
+    bill.overrides.findLast(
+      (made): made is LineOverrideView =>
+        made.kind === "line" &&
+        sameLine(made.line, line) &&
+        Option.isNone(made.droppedAt)
+    )
+  );
+
+/** The newest Override of an Order, if any. */
+const orderOverrideOf = (bill: BillView, orderId: string) =>
+  Option.fromUndefinedOr(
+    bill.overrides.findLast(
+      (made) => made.kind === "order" && made.orderId === orderId
+    )
+  );
+
+/** A quantity as a person types it: a whole number from 1 to 99. */
+/** A reason in quotes, or nothing. */
+const quoted = (reason: Option.Option<string>) =>
+  Option.match(reason, { onNone: () => "", onSome: (why) => ` “${why}”` });
+
+/** One Override, in words: what it changed, from what to what. */
+const overrideText = (bill: BillView, made: BillOverride) => {
+  if (made.kind === "order") {
+    return `${made.name}: ${made.previous.quantity} × ${rupiahText(
+      made.previous.unitPrice
+    )} to ${made.quantity} × ${rupiahText(made.unitPrice)}`;
+  }
+
+  const worked =
+    made.recorded === made.previous
+      ? ""
+      : ` (Qulo worked out ${rupiahText(made.recorded)})`;
+
+  return `${lineName(bill, made.line)}: ${rupiahText(
+    made.previous
+  )} to ${rupiahText(made.amount)}${worked}`;
+};
+
+const quantityFromText = (text: string) => {
+  const trimmed = text.trim();
+  const quantity = Number(trimmed);
+
+  return /^\d{1,2}$/u.test(trimmed) &&
+    quantity >= 1 &&
+    quantity <= orderLimits.quantity
+    ? Option.some(quantity)
+    : Option.none();
+};
+
 /** Whose Bill the panel shows: a Session's, or a Counter sale's. */
 export const BillOf = Schema.Union([
   Schema.TaggedStruct("Session", { sessionId: Schema.String }),
@@ -154,6 +329,29 @@ export const BillMessage = UiSchema.TaggedEnum({
   PressedRemoveDiscount: { billId: Schema.String },
   Saved: { text: Schema.String },
   NotSaved: { text: Schema.String },
+  /** Opens the form that changes a Line's amount, with the amount in force. */
+  PressedChangeLine: { key: Schema.String, amount: Schema.String },
+  /** Opens the form that changes an Order, with its price and quantity. */
+  PressedChangeOrder: {
+    orderId: Schema.String,
+    unitPrice: Schema.String,
+    quantity: Schema.String,
+  },
+  ChangedAmount: { value: Schema.String },
+  ChangedUnitPrice: { value: Schema.String },
+  ChangedQuantity: { value: Schema.String },
+  ChangedOverrideReason: { value: Schema.String },
+  PressedCancelChange: {},
+  /** Saves the Line's new amount, or 0 to skip the Minimum charge. */
+  PressedSaveLine: {
+    billId: Schema.String,
+    line: LineRef,
+    name: Schema.String,
+    skip: Schema.Boolean,
+  },
+  PressedSaveOrder: { orderId: Schema.String, name: Schema.String },
+  /** Shows or hides every Override on the Bill. */
+  PressedHistory: {},
 });
 
 const Message = BillMessage;
@@ -181,6 +379,10 @@ export const BillPanelNoDeps = Html.component({
     timeZone: Schema.String,
     /** Whether the Member may give discounts: `apply-discounts`. */
     canDiscount: Schema.Boolean,
+    /** Whether the Member may change Orders: `override-orders`. */
+    canOverrideOrders: Schema.Boolean,
+    /** Whether the Member may change Lines: `override-lines`. */
+    canOverrideLines: Schema.Boolean,
   }),
   model: Schema.Struct({
     details: Schema.Boolean,
@@ -192,6 +394,14 @@ export const BillPanelNoDeps = Html.component({
     saving: Schema.Boolean,
     problem: Schema.NullOr(Schema.String),
     notice: Schema.NullOr(Schema.String),
+    /** The Line or Order whose change form is open, by `lineKey` or `orderKey`. */
+    changing: Schema.NullOr(Schema.String),
+    amount: Schema.String,
+    unitPrice: Schema.String,
+    quantity: Schema.String,
+    overrideReason: Schema.String,
+    /** Whether every Override on the Bill shows. */
+    history: Schema.Boolean,
   }),
   message: BillMessage,
   queries: {
@@ -231,12 +441,19 @@ export const BillPanelNoDeps = Html.component({
     saving: false,
     problem: null,
     notice: null,
+    changing: null,
+    amount: "",
+    unitPrice: "",
+    quantity: "",
+    overrideReason: "",
+    history: false,
   }),
   update: {
     PressedDetails: ($) => $.evolve({ details: !$.model.details }),
     PressedDiscount: ($, { kind, value }) =>
       $.evolve({
         discounting: true,
+        changing: null,
         kind,
         value,
         reason: "",
@@ -321,8 +538,136 @@ export const BillPanelNoDeps = Html.component({
       );
     },
     Saved: ($, { text }) =>
-      $.evolve({ saving: false, discounting: false, reason: "", notice: text }),
+      $.evolve({
+        saving: false,
+        discounting: false,
+        changing: null,
+        reason: "",
+        overrideReason: "",
+        notice: text,
+      }),
     NotSaved: ($, { text }) => $.evolve({ saving: false, problem: text }),
+    PressedChangeLine: ($, { key, amount }) =>
+      $.evolve({
+        changing: key,
+        amount,
+        overrideReason: "",
+        discounting: false,
+        problem: null,
+        notice: null,
+      }),
+    PressedChangeOrder: ($, { orderId, unitPrice, quantity }) =>
+      $.evolve({
+        changing: orderKey(orderId),
+        unitPrice,
+        quantity,
+        overrideReason: "",
+        discounting: false,
+        problem: null,
+        notice: null,
+      }),
+    ChangedAmount: ($, { value }) => $.evolve({ amount: value, problem: null }),
+    ChangedUnitPrice: ($, { value }) =>
+      $.evolve({ unitPrice: value, problem: null }),
+    ChangedQuantity: ($, { value }) =>
+      $.evolve({ quantity: value, problem: null }),
+    ChangedOverrideReason: ($, { value }) =>
+      $.evolve({ overrideReason: value, problem: null }),
+    PressedCancelChange: ($) => $.evolve({ changing: null, problem: null }),
+    PressedSaveLine: ($, { billId, line, name, skip }) => {
+      if ($.model.saving) {
+        return $.model;
+      }
+
+      const amount = skip ? Option.some(0) : amountFromText($.model.amount);
+
+      if (Option.isNone(amount)) {
+        return $.evolve({
+          problem: "Enter an amount in whole rupiah, like 25000 or 25.000.",
+        });
+      }
+
+      const reason = decodeOverrideReason($.model.overrideReason);
+
+      if (Option.isNone(reason)) {
+        return $.evolve({
+          problem: `Write why, in up to ${overrideReasonMaxLength} characters. Qulo keeps the reason.`,
+        });
+      }
+
+      return $.evolve({ saving: true, problem: null, notice: null }).run(
+        OverrideLine.make({
+          params: {
+            venueId: VenueId.make($.props.venueId),
+            billId: BillId.make(billId),
+          },
+          payload: { line, amount: amount.value, reason: reason.value },
+        }).pipe(
+          Command.match({
+            onSuccess: () =>
+              Message.Saved({
+                text: skip
+                  ? "Skipped the Minimum charge."
+                  : `Changed ${name} to ${rupiahText(amount.value)}.`,
+              }),
+            onFailure: (failure) =>
+              Message.NotSaved({ text: overrideProblemText(failure) }),
+          })
+        )
+      );
+    },
+    PressedSaveOrder: ($, { orderId, name }) => {
+      if ($.model.saving) {
+        return $.model;
+      }
+
+      const unitPrice = amountFromText($.model.unitPrice);
+      const quantity = quantityFromText($.model.quantity);
+
+      if (Option.isNone(unitPrice)) {
+        return $.evolve({
+          problem: "Enter the price each in whole rupiah, like 8000 or 8.000.",
+        });
+      }
+
+      if (Option.isNone(quantity)) {
+        return $.evolve({
+          problem: `Enter a quantity from 1 to ${orderLimits.quantity}. To take an Order off, void it.`,
+        });
+      }
+
+      const reason = decodeOverrideReason($.model.overrideReason);
+
+      if (Option.isNone(reason)) {
+        return $.evolve({
+          problem: `Write why, in up to ${overrideReasonMaxLength} characters. Qulo keeps the reason.`,
+        });
+      }
+
+      return $.evolve({ saving: true, problem: null, notice: null }).run(
+        OverrideOrder.make({
+          params: {
+            venueId: VenueId.make($.props.venueId),
+            orderId: OrderId.make(orderId),
+          },
+          payload: {
+            unitPrice: unitPrice.value,
+            quantity: quantity.value,
+            reason: reason.value,
+          },
+        }).pipe(
+          Command.match({
+            onSuccess: () =>
+              Message.Saved({
+                text: `Changed ${name} to ${quantity.value} × ${rupiahText(unitPrice.value)}.`,
+              }),
+            onFailure: (failure) =>
+              Message.NotSaved({ text: overrideProblemText(failure) }),
+          })
+        )
+      );
+    },
+    PressedHistory: ($) => $.evolve({ history: !$.model.history }),
   },
   view: (h, model) => {
     const time = timeIn(DateTime.zoneMakeNamedUnsafe(h.props.timeZone));
@@ -331,30 +676,312 @@ export const BillPanelNoDeps = Html.component({
      * One row: a label, a detail under it, and the amount on the right,
      * then any notes, such as how table time was priced.
      */
+    const unchanged = { changed: null, control: null };
+
     const row = (
       kind: string,
       label: string,
       detail: string | null,
       amount: string,
-      notes: readonly string[] = []
+      notes: readonly string[] = [],
+      change: {
+        /** What an Override changed, such as "Qulo worked out Rp55,000". */
+        readonly changed: string | null;
+        /** The button that opens the change form, or the form. */
+        readonly control: ReturnType<typeof changeControl> | null;
+      } = unchanged
     ) =>
       h.li
         .class("bill-line")
         .attr("data-kind", kind)
+        .attr("data-changed", change.changed === null ? undefined : "true")
         .children(
           h.span.class("bill-label").children(label),
           h.span.class("money bill-amount").children(amount),
           detail === null
             ? null
             : h.span.class("muted bill-detail").children(detail),
-          ...notes.map((note) => h.p.class("muted bill-piece").children(note))
+          ...notes.map((note) => h.p.class("muted bill-piece").children(note)),
+          change.changed === null
+            ? null
+            : h.p
+                .class("bill-piece bill-changed")
+                .children(
+                  h.span.class("board-fixed").children("Changed"),
+                  ` ${change.changed}`
+                ),
+          change.control
         );
 
+    /**
+     * The form that changes a Line's amount: the new amount and why. The
+     * Minimum charge can also be skipped.
+     */
+    const lineForm = (
+      bill: BillView,
+      line: LineRef,
+      name: string,
+      recorded: number
+    ) => {
+      const formId = `change-${lineKey(line)}`;
+      const disabled = model.saving ? "" : undefined;
+
+      return h.form
+        .class("stack-tight bill-piece bill-change-form")
+        .attrs({ novalidate: "", "aria-label": `Change ${name}` })
+        .on(
+          "submit",
+          Message.PressedSaveLine({
+            billId: bill.billId,
+            line,
+            name,
+            skip: false,
+          }),
+          { preventDefault: true }
+        )
+        .children(
+          h.label
+            .class("field-label")
+            .attr("for", `${formId}-amount`)
+            .children(`New amount for ${name}`),
+          h.div.class("discount-value").children(
+            h.span.class("muted").attr("aria-hidden", "true").children("Rp"),
+            h.input
+              .class("input money")
+              .attrs({
+                id: `${formId}-amount`,
+                type: "text",
+                inputmode: "numeric",
+                autocomplete: "off",
+                "aria-describedby": `${formId}-hint`,
+                disabled,
+              })
+              .value(model.amount)
+              .on("input", ({ value }) => Message.ChangedAmount({ value }))
+          ),
+          h.p
+            .class("muted field-hint")
+            .attr("id", `${formId}-hint`)
+            .children(
+              `Qulo worked out ${rupiahText(recorded)}. Service charge, tax and rounding follow the new amount.`
+            ),
+          h.label
+            .class("field-label")
+            .attr("for", `${formId}-reason`)
+            .children("Why?"),
+          h.input
+            .class("input")
+            .attrs({
+              id: `${formId}-reason`,
+              type: "text",
+              maxlength: String(overrideReasonMaxLength),
+              placeholder:
+                line.kind === "minimum-charge"
+                  ? "Regular customer"
+                  : "The light over the table was out",
+              autocomplete: "off",
+              disabled,
+            })
+            .value(model.overrideReason)
+            .on("input", ({ value }) =>
+              Message.ChangedOverrideReason({ value })
+            ),
+          h.div.class("order-form-actions").children(
+            h.button
+              .class("button button-primary")
+              .attrs({ type: "submit", disabled })
+              .children(model.saving ? "Saving…" : "Save change"),
+            line.kind === "minimum-charge"
+              ? h.button
+                  .class("button")
+                  .attrs({ type: "button", disabled })
+                  .on(
+                    "click",
+                    Message.PressedSaveLine({
+                      billId: bill.billId,
+                      line,
+                      name,
+                      skip: true,
+                    })
+                  )
+                  .children("Skip it")
+              : null,
+            h.button
+              .class("button button-quiet")
+              .attrs({ type: "button", disabled })
+              .on("click", Message.PressedCancelChange())
+              .children("Cancel")
+          )
+        );
+    };
+
+    /** The form that changes an Order's price each and quantity, and why. */
+    const orderForm = (
+      line: Extract<BillLineView, { readonly kind: "order" }>
+    ) => {
+      const formId = `change-${orderKey(line.orderId)}`;
+      const disabled = model.saving ? "" : undefined;
+
+      return h.form
+        .class("stack-tight bill-piece bill-change-form")
+        .attrs({ novalidate: "", "aria-label": `Change ${line.label}` })
+        .on(
+          "submit",
+          Message.PressedSaveOrder({ orderId: line.orderId, name: line.label }),
+          { preventDefault: true }
+        )
+        .children(
+          h.div.class("bill-change-order").children(
+            h.div.class("stack-tight").children(
+              h.label
+                .class("field-label")
+                .attr("for", `${formId}-price`)
+                .children("Price each"),
+              h.div.class("discount-value").children(
+                h.span
+                  .class("muted")
+                  .attr("aria-hidden", "true")
+                  .children("Rp"),
+                h.input
+                  .class("input money")
+                  .attrs({
+                    id: `${formId}-price`,
+                    type: "text",
+                    inputmode: "numeric",
+                    autocomplete: "off",
+                    disabled,
+                  })
+                  .value(model.unitPrice)
+                  .on("input", ({ value }) =>
+                    Message.ChangedUnitPrice({ value })
+                  )
+              )
+            ),
+            h.div.class("stack-tight").children(
+              h.label
+                .class("field-label")
+                .attr("for", `${formId}-quantity`)
+                .children("Quantity"),
+              h.input
+                .class("input money order-quantity")
+                .attrs({
+                  id: `${formId}-quantity`,
+                  type: "text",
+                  inputmode: "numeric",
+                  autocomplete: "off",
+                  disabled,
+                })
+                .value(model.quantity)
+                .on("input", ({ value }) => Message.ChangedQuantity({ value }))
+            )
+          ),
+          h.p.class("muted field-hint").children(
+            Option.match(line.recorded, {
+              onNone: () =>
+                `Ordered as ${line.quantity} × ${rupiahText(line.unitPrice)}. To take it off the Bill, void it.`,
+              onSome: (copied) =>
+                `Ordered as ${copied.quantity} × ${rupiahText(copied.unitPrice)}. To take it off the Bill, void it.`,
+            })
+          ),
+          h.label
+            .class("field-label")
+            .attr("for", `${formId}-reason`)
+            .children("Why?"),
+          h.input
+            .class("input")
+            .attrs({
+              id: `${formId}-reason`,
+              type: "text",
+              maxlength: String(overrideReasonMaxLength),
+              placeholder: "Happy hour price",
+              autocomplete: "off",
+              disabled,
+            })
+            .value(model.overrideReason)
+            .on("input", ({ value }) =>
+              Message.ChangedOverrideReason({ value })
+            ),
+          h.div.class("order-form-actions").children(
+            h.button
+              .class("button button-primary")
+              .attrs({ type: "submit", disabled })
+              .children(model.saving ? "Saving…" : "Save change"),
+            h.button
+              .class("button button-quiet")
+              .attrs({ type: "button", disabled })
+              .on("click", Message.PressedCancelChange())
+              .children("Cancel")
+          )
+        );
+    };
+
+    /** The "Change" button of a Line or an Order, or its open form. */
+    const changeControl = (
+      key: string,
+      name: string,
+      open: () => ReturnType<typeof lineForm>,
+      pressed: Parameters<typeof h.button.on>[1]
+    ) =>
+      model.changing === key
+        ? open()
+        : h.button
+            .class("button button-quiet bill-change")
+            .attrs({ type: "button", "aria-label": `Change ${name}` })
+            .on("click", pressed)
+            .children("Change");
+
+    /**
+     * What an Override of a Line changed, for the Line: what Qulo worked
+     * out, and why.
+     */
+    const lineChange = (
+      bill: BillView,
+      line: Extract<
+        BillLineView,
+        { readonly kind: "table-time" | "package" | "minimum-charge" }
+      >,
+      ref: LineRef,
+      name: string,
+      canChange: boolean
+    ) => ({
+      changed: Option.match(line.recordedAmount, {
+        onNone: () => null,
+        onSome: (recorded) =>
+          `Qulo worked out ${rupiahText(recorded)}.${quoted(
+            Option.map(lineOverrideOf(bill, ref), (made) => made.reason)
+          )}`,
+      }),
+      control: canChange
+        ? changeControl(
+            lineKey(ref),
+            name,
+            () =>
+              lineForm(
+                bill,
+                ref,
+                name,
+                Option.getOrElse(line.recordedAmount, () => line.amount)
+              ),
+            Message.PressedChangeLine({
+              key: lineKey(ref),
+              amount: String(line.amount),
+            })
+          )
+        : null,
+    });
+
     const lineView = (
+      bill: BillView,
       line: BillLineView,
       moved: boolean,
       given: Option.Option<BillDiscount>
     ) => {
+      // Only a stopped Session's table time is priced, so only it changes.
+      const canChangeLines =
+        h.props.canOverrideLines &&
+        !bill.estimate &&
+        Option.isSome(bill.sessionId);
+
       switch (line.kind) {
         case "table-time": {
           const label = moved
@@ -383,7 +1010,21 @@ export const BillPanelNoDeps = Html.component({
                       piece.billedMinutes
                     )} at ${rupiahText(piece.hourlyRate)} an hour`
                 )
-              : []
+              : [],
+            Option.match(line.segmentId, {
+              onNone: () => unchanged,
+              onSome: (segmentId) => {
+                const ref: LineRef = { kind: "table-time", segmentId };
+
+                return lineChange(
+                  bill,
+                  line,
+                  ref,
+                  lineName(bill, ref),
+                  canChangeLines
+                );
+              },
+            })
           );
         }
 
@@ -392,16 +1033,35 @@ export const BillPanelNoDeps = Html.component({
             line.kind,
             line.label,
             `${minutesText(line.minutes)} of play`,
-            rupiahText(line.amount)
+            rupiahText(line.amount),
+            [],
+            lineChange(
+              bill,
+              line,
+              { kind: "package" },
+              "the Package",
+              canChangeLines
+            )
           );
         }
 
         case "minimum-charge": {
+          const skipped =
+            line.amount === 0 && Option.isSome(line.recordedAmount);
+
           return row(
             line.kind,
             line.label,
-            "Tops table time up to the minimum",
-            rupiahText(line.amount)
+            skipped ? "Skipped" : "Tops table time up to the minimum",
+            rupiahText(line.amount),
+            [],
+            lineChange(
+              bill,
+              line,
+              { kind: "minimum-charge" },
+              "the Minimum charge",
+              canChangeLines
+            )
           );
         }
 
@@ -410,7 +1070,34 @@ export const BillPanelNoDeps = Html.component({
             line.kind,
             line.label,
             `${line.quantity} × ${rupiahText(line.unitPrice)}`,
-            rupiahText(line.amount)
+            rupiahText(line.amount),
+            [],
+            {
+              changed: Option.match(line.recorded, {
+                onNone: () => null,
+                onSome: (copied) =>
+                  `Ordered as ${copied.quantity} × ${rupiahText(
+                    copied.unitPrice
+                  )}.${quoted(
+                    Option.map(
+                      orderOverrideOf(bill, line.orderId),
+                      (made) => made.reason
+                    )
+                  )}`,
+              }),
+              control: h.props.canOverrideOrders
+                ? changeControl(
+                    orderKey(line.orderId),
+                    line.label,
+                    () => orderForm(line),
+                    Message.PressedChangeOrder({
+                      orderId: line.orderId,
+                      unitPrice: String(line.unitPrice),
+                      quantity: String(line.quantity),
+                    })
+                  )
+                : null,
+            }
           );
         }
 
@@ -576,10 +1263,10 @@ export const BillPanelNoDeps = Html.component({
      */
     const discountArea = (bill: BillView) =>
       h.div.class("stack-tight bill-discount").children(
-        model.notice === null
+        !model.discounting || model.notice === null
           ? null
           : h.p.class("notice").attr("role", "status").children(model.notice),
-        model.problem === null
+        !model.discounting || model.problem === null
           ? null
           : h.p.class("alert").attr("role", "alert").children(model.problem),
         model.discounting
@@ -624,7 +1311,29 @@ export const BillPanelNoDeps = Html.component({
       const charges = bill.lines.filter((line) => !played.includes(line));
       const hasPieces = bill.lines.some((line) => line.kind === "table-time");
 
+      const dropped = droppedOverrides(bill);
+
       return h.div.class("stack-tight bill").children(
+        ...dropped.map((made) =>
+          h.p
+            .class("notice")
+            .attr("role", "status")
+            .children(
+              `The times were fixed at ${Option.match(made.droppedAt, {
+                onNone: () => "",
+                onSome: time,
+              })}, so Qulo priced table time again and dropped the change to ${lineName(
+                bill,
+                made.line
+              )} (${rupiahText(made.amount)}). Make it again if it still applies.`
+            )
+        ),
+        model.discounting || model.problem === null
+          ? null
+          : h.p.class("alert").attr("role", "alert").children(model.problem),
+        model.discounting || model.notice === null
+          ? null
+          : h.p.class("notice").attr("role", "status").children(model.notice),
         h.p
           .class("muted bill-status")
           .children(
@@ -636,7 +1345,7 @@ export const BillPanelNoDeps = Html.component({
           ? h.p.class("muted").children("Nothing to pay yet.")
           : null,
         h.ul.class("bill-lines").children(
-          ...played.map((line) => lineView(line, moved, bill.discount)),
+          ...played.map((line) => lineView(bill, line, moved, bill.discount)),
           charges.length > 0
             ? row(
                 "subtotal",
@@ -645,7 +1354,7 @@ export const BillPanelNoDeps = Html.component({
                 rupiahText(bill.tableTime + bill.orders)
               )
             : null,
-          ...charges.map((line) => lineView(line, moved, bill.discount)),
+          ...charges.map((line) => lineView(bill, line, moved, bill.discount)),
           h.li
             .class("bill-line bill-total")
             .attr("data-kind", "total")
@@ -670,9 +1379,55 @@ export const BillPanelNoDeps = Html.component({
                   : "Show how table time was priced"
               )
           : null,
+        bill.overrides.length > 0
+          ? h.button
+              .class("button button-quiet bill-details")
+              .attrs({
+                type: "button",
+                "aria-expanded": model.history ? "true" : "false",
+              })
+              .on("click", Message.PressedHistory())
+              .children(
+                model.history
+                  ? "Hide changes"
+                  : `Show changes (${bill.overrides.length})`
+              )
+          : null,
+        model.history ? historyView(bill) : null,
         h.props.canDiscount ? discountArea(bill) : null
       );
     };
+
+    /** Every Override on the Bill, oldest first: when, who, what and why. */
+    const historyView = (bill: BillView) =>
+      h.ul
+        .class("bill-history")
+        .children(
+          ...bill.overrides.map((made) =>
+            h.li
+              .class("stack-tight")
+              .children(
+                h.p.children(overrideText(bill, made)),
+                h.p
+                  .class("muted")
+                  .children(
+                    `${time(made.overriddenAt)} · ${Option.getOrElse(
+                      made.actorName,
+                      () => "A former Member"
+                    )} · “${made.reason}”`
+                  ),
+                made.kind === "line" && Option.isSome(made.droppedAt)
+                  ? h.p
+                      .class("muted")
+                      .children(
+                        `Dropped when the times were fixed at ${time(
+                          made.droppedAt.value
+                        )}.`
+                      )
+                  : null
+              )
+          )
+        );
 
     const loaded = {
       onInitial: () => h.p.class("loading").children("Loading the Bill…"),
@@ -694,6 +1449,8 @@ export const BillPanelNoDeps = Html.component({
 
 export const BillPanel = BillPanelNoDeps.pipe(
   Component.provide(ApplyDiscount.layer),
+  Component.provide(OverrideLine.layer),
+  Component.provide(OverrideOrder.layer),
   Component.provide(GetSessionBill.layer),
   Component.provide(GetCounterSaleBill.layer)
 );

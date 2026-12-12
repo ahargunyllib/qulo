@@ -78,6 +78,12 @@ export const boardEffectOf = Match.type<VenueEvent>().pipe(
     // A Playing Table's card shows the Bill so far, after the discount.
     "DiscountApplied.v1": () => "board" as const,
     "DiscountRemoved.v1": () => "board" as const,
+    // The card and the "Awaiting payment" row show food and drinks at the
+    // prices in force.
+    "OrderOverridden.v1": () => "board" as const,
+    // Only a stopped Session's Lines change, and the "Awaiting payment" row
+    // shows its table time as priced.
+    "LineOverridden.v1": () => "none" as const,
   })
 );
 

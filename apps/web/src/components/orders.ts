@@ -413,6 +413,15 @@ export const OrdersPanelNoDeps = Html.component({
             onNone: () => null,
             onSome: (note) => h.p.class("muted order-note").children(note),
           }),
+          Option.match(order.recorded, {
+            onNone: () => null,
+            onSome: (copied) =>
+              h.p
+                .class("muted order-note")
+                .children(
+                  `Changed from ${copied.quantity} × ${rupiahText(copied.unitPrice)}`
+                ),
+          }),
           voided === undefined
             ? null
             : h.p

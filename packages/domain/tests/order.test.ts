@@ -172,6 +172,7 @@ const order = (
     name: "Iced tea",
     unitPrice,
     quantity,
+    recorded: null,
     amount: quantity * unitPrice,
     note: null,
     addedAt: "2026-12-12T09:00:00.000Z",

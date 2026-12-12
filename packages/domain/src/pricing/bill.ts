@@ -65,6 +65,26 @@ export const Discount = Schema.Union([
 
 export type Discount = typeof Discount.Type;
 
+/**
+ * Amounts that Overrides put on Lines in place of the ones pricing works
+ * out (ADR 0009). The Minimum charge is worked out from the table time in
+ * force, and the discount, service charge, tax and total rounding from
+ * every amount in force.
+ */
+export interface LineAmounts {
+  /** By the table time Line's Segment: its place in time order, from 0. */
+  readonly tableTime: ReadonlyMap<number, number>;
+  readonly package: Option.Option<number>;
+  readonly minimumCharge: Option.Option<number>;
+}
+
+/** No Line Overrides: every Line at the amount pricing works out. */
+export const noLineAmounts: LineAmounts = {
+  tableTime: new Map(),
+  package: Option.none(),
+  minimumCharge: Option.none(),
+};
+
 /** Everything a Bill is priced from. */
 export interface BillInput {
   /**
@@ -91,6 +111,11 @@ export interface BillInput {
   readonly segments: readonly Segment[];
   readonly orders: readonly Order[];
   readonly discount: Option.Option<Discount>;
+  /**
+   * Line Overrides in force. None prices every Line as worked out, as the
+   * stop and the Board's estimate do.
+   */
+  readonly lineAmounts?: LineAmounts;
 }
 
 /** A Bill with a Session, the only kind that has table time. */
@@ -122,6 +147,11 @@ export interface TableTimeLine {
   readonly minutes: number;
   readonly billedMinutes: number;
   readonly pieces: readonly PricedPiece[];
+  /**
+   * What pricing worked out, when a Line Override put `amount` in its
+   * place. None without one.
+   */
+  readonly recordedAmount: Option.Option<number>;
 }
 
 export interface PackageLine {
@@ -132,6 +162,8 @@ export interface PackageLine {
   readonly minutes: number;
   /** Minutes the Package holds. */
   readonly packageMinutes: number;
+  /** The Package's price, when a Line Override put `amount` in its place. */
+  readonly recordedAmount: Option.Option<number>;
 }
 
 /** What the Minimum charge adds on top of table time. */
@@ -140,8 +172,13 @@ export interface MinimumChargeLine {
   readonly label: string;
   readonly amount: number;
   readonly minimumCharge: Rupiah;
-  /** Table time before the Minimum charge. */
+  /** Table time before the Minimum charge, as in force. */
   readonly tableTime: number;
+  /**
+   * The top-up pricing worked out, when a Line Override put `amount` in its
+   * place, such as 0 to skip the Minimum charge.
+   */
+  readonly recordedAmount: Option.Option<number>;
 }
 
 export interface OrderLine {
@@ -439,6 +476,7 @@ const tableTimeLines = (
       minutes: sum(pieces.map((piece) => piece.minutes)),
       billedMinutes: sum(pieces.map((piece) => piece.billedMinutes)),
       pieces,
+      recordedAmount: Option.none(),
     };
   });
 
@@ -454,6 +492,7 @@ const packageLines = (
           amount: input.session.package.price,
           minutes: packageCovers(spans, input.session.package, input),
           packageMinutes: input.session.package.minutes,
+          recordedAmount: Option.none(),
         },
       ]
     : [];
@@ -476,27 +515,56 @@ const minimumChargeLines = (
           amount: minimumCharge - tableTime,
           minimumCharge,
           tableTime,
+          recordedAmount: Option.none(),
         },
       ]
     : [];
 };
 
-/** Steps 1 to 4: the Lines for table time. */
+/** A Line at the amount an Override put in its place, if there is one. */
+const overridden = <L extends TableTimeLine | PackageLine | MinimumChargeLine>(
+  line: L,
+  amount: Option.Option<number>
+): L =>
+  Option.match(amount, {
+    onNone: () => line,
+    onSome: (inForce) => ({
+      ...line,
+      amount: inForce,
+      recordedAmount: Option.some(line.amount),
+    }),
+  });
+
+/**
+ * Steps 1 to 4: the Lines for table time, each at the amount an Override
+ * put in its place, if any. The Minimum charge tops up the table time in
+ * force.
+ */
 const tableLines = (input: SessionBillInput): readonly Line[] => {
+  const amounts = input.lineAmounts ?? noLineAmounts;
   const spans = playedSpans(input);
   const billed = roundSpans(billableSpans(input, spans), input.settings);
 
   const timeLines: readonly Line[] = [
-    ...packageLines(input, spans),
+    ...packageLines(input, spans).map((line) =>
+      overridden(line, amounts.package)
+    ),
     ...tableTimeLines(
       billed,
       input.session.kind === "open" ? "Table time" : "Overtime"
+    ).map((line) =>
+      overridden(
+        line,
+        Option.fromUndefinedOr(amounts.tableTime.get(line.segment))
+      )
     ),
   ];
 
   return [
     ...timeLines,
-    ...minimumChargeLines(input, sum(timeLines.map((line) => line.amount))),
+    ...minimumChargeLines(input, sum(timeLines.map((line) => line.amount))).map(
+      (line) => overridden(line, amounts.minimumCharge)
+    ),
   ];
 };
 

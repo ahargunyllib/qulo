@@ -442,6 +442,8 @@ export const BoardViewNoDeps = Html.component({
     canAddOrders: Schema.Boolean,
     canVoidOrders: Schema.Boolean,
     canApplyDiscounts: Schema.Boolean,
+    canOverrideOrders: Schema.Boolean,
+    canOverrideLines: Schema.Boolean,
     canSetMenuAvailability: Schema.Boolean,
     canManageRates: Schema.Boolean,
     canManageTables: Schema.Boolean,
@@ -1484,6 +1486,8 @@ export const BoardViewNoDeps = Html.component({
               bill,
               timeZone: DateTime.zoneToString(read.timeZone),
               canDiscount: h.props.canApplyDiscounts,
+              canOverrideOrders: h.props.canOverrideOrders,
+              canOverrideLines: h.props.canOverrideLines,
             },
           })
         );

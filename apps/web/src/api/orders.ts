@@ -72,3 +72,21 @@ export class VoidOrder extends UiHttpApi.CommandService<VoidOrder>()(
     invalidates: () => [GetSessionOrders, GetCounterSaleOrders, billTag],
   }
 ) {}
+
+/**
+ * Changes an Order's price or quantity on an unpaid Bill, with a reason,
+ * for a Member with `override-orders`. The Orders and every Bill read
+ * reload, and the live Board pushes the new food and drinks total. Fails
+ * with `VenueNotFound`, `NotAllowed`, `OrderNotFound`, `OrderAlreadyVoided`
+ * or `OverrideUnchanged`.
+ */
+export class OverrideOrder extends UiHttpApi.CommandService<OverrideOrder>()(
+  "web/api/OverrideOrder",
+  {
+    api: Api,
+    client: ApiClient,
+    group: "bills",
+    endpoint: "overrideOrder",
+    invalidates: () => [GetSessionOrders, GetCounterSaleOrders, billTag],
+  }
+) {}

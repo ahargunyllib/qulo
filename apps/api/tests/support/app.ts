@@ -386,6 +386,16 @@ export const makeApp = (options: AppOptions = {}) => {
                 async () =>
                   await venueObject(command.venueId).applyDiscount(command)
               ).pipe(Effect.flatMap(BillViewOutcome.from)),
+            overrideOrder: (command) =>
+              Effect.promise(
+                async () =>
+                  await venueObject(command.venueId).overrideOrder(command)
+              ).pipe(Effect.flatMap(BillViewOutcome.from)),
+            overrideLine: (command) =>
+              Effect.promise(
+                async () =>
+                  await venueObject(command.venueId).overrideLine(command)
+              ).pipe(Effect.flatMap(BillViewOutcome.from)),
           })
         )
       ),

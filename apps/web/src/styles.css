@@ -1504,6 +1504,43 @@ select.input {
   min-height: var(--tap);
 }
 
+/* An Override on a Bill: a "Changed" badge with what Qulo worked out and
+   why, a "Change" button, the change form under the Line, and the list of
+   every change. */
+
+.bill-changed .board-fixed {
+  display: inline-block;
+  margin-right: 0.25rem;
+}
+
+.bill-change {
+  grid-column: 1 / -1;
+  justify-self: start;
+  width: auto;
+  min-height: var(--tap);
+}
+
+.bill-change-form {
+  padding: 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 0.5rem;
+}
+
+.bill-change-order {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+}
+
+.bill-history {
+  display: grid;
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-variant-numeric: tabular-nums;
+}
+
 /* The discount form under a Bill: percentage or amount side by side, then
    the number with its unit, and why. */
 

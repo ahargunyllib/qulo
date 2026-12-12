@@ -8,6 +8,8 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   ApplyDiscount,
+  OverrideLine,
+  OverrideOrder,
   ReadCounterSaleBill,
   ReadSessionBill,
 } from "../src/venue/bill-commands.ts";
@@ -203,6 +205,12 @@ const createRackAndRoll = (correlationId: string) =>
     ],
   });
 
+/** The Session on Table 4, awaiting payment. */
+const stoppedSessionId = (world: World) =>
+  world.idOf(
+    "SELECT s.session_id AS id FROM segments s JOIN tables t ON t.id = s.table_id WHERE t.name = '4'"
+  );
+
 /**
  * Rack & Roll, set up so every Command has something to act on. Ana is the
  * Owner and Budi a Cashier. Cici has a pending Invite. Regular has Tables 1
@@ -210,7 +218,8 @@ const createRackAndRoll = (correlationId: string) =>
  * Role has no holders. A Session runs on Table 1 since 30 minutes ago, and
  * Table 2 is Reserved. The Menu has Drinks, with Iced tea and Coffee, and
  * Seasonal, with no Menu items. The Session's Bill has one Coffee. A
- * Counter sale, "Bar", is open with no Orders.
+ * Counter sale, "Bar", is open with no Orders. A Session on Table 4 played
+ * 30 minutes and is awaiting payment.
  */
 const rackAndRoll = async (): Promise<World> => {
   const world = blankWorld();
@@ -287,6 +296,15 @@ const rackAndRoll = async (): Promise<World> => {
     )
   );
   done(
+    await venue.startSession(
+      Schema.decodeSync(StartSession)({
+        ...base,
+        tableId: idOf("SELECT id FROM tables WHERE name = '4'"),
+        packageId: null,
+      })
+    )
+  );
+  done(
     await venue.reserveTable(
       Schema.decodeSync(ReserveTable)({
         ...base,
@@ -349,6 +367,15 @@ const rackAndRoll = async (): Promise<World> => {
   );
 
   venue.clock.advance(30);
+
+  done(
+    await venue.stopSession(
+      Schema.decodeSync(StopSession)({
+        ...base,
+        sessionId: stoppedSessionId(world),
+      })
+    )
+  );
 
   return world;
 };
@@ -974,6 +1001,41 @@ const cases = {
           ),
           discount: { percent: 1000 },
           reason: "Regular customer",
+        })
+      ),
+  },
+  overrideOrder: {
+    call: async (world, correlationId) =>
+      await world.venue.overrideOrder(
+        Schema.decodeSync(OverrideOrder)({
+          ...asAna,
+          correlationId,
+          orderId: world.idOf("SELECT id FROM orders"),
+          unitPrice: 10_000,
+          quantity: 1,
+          reason: "Happy hour price",
+        })
+      ),
+  },
+  overrideLine: {
+    call: async (world, correlationId) =>
+      await world.venue.overrideLine(
+        Schema.decodeSync(OverrideLine)({
+          ...asAna,
+          correlationId,
+          billId: world.idOf(
+            "SELECT id FROM bills WHERE session_id = ?",
+            stoppedSessionId(world)
+          ),
+          line: {
+            kind: "table-time",
+            segmentId: world.idOf(
+              "SELECT id FROM segments WHERE session_id = ?",
+              stoppedSessionId(world)
+            ),
+          },
+          amount: 10_000,
+          reason: "The light over Table 4 was out",
         })
       ),
   },
