@@ -725,16 +725,16 @@ CPU time in ms, median / max. Worker and `VenueObject` are separate invocations.
 
 ### Numbers after #74
 
-Measured on 12 December 2026 between 11:50 and 12:20 UTC, on commit `181a970` (#125). The method is the same as above, except for the **Venue**: a Demo venue from "Try the demo", grown to 36 **Tables** with 30 playing and no **Board** open. Cron deletes it when the demo ends. CPU time in ms, median / max.
+Measured on 12 December 2026 between 11:50 and 12:20 UTC, on commit `181a970` (#125). The method is the same as above, except for the **Venue**: a Demo venue from "Try the demo", grown to 36 **Tables** with 30 playing and no **Board** open. Cron deletes it when the demo ends. We ran the set three times. CPU time in ms, median / max: a range gives the lowest and highest of the three runs, and `n` is for the first run. The after-idle column and the clear-reservation row are from the first run only.
 
 | Path | n | Worker | `VenueObject` | After idle: Worker / `VenueObject` |
 | --- | --- | --- | --- | --- |
-| Read the auth session (`GET /api/auth/me`) | 14 | 5 / 8 | – | 58, and 206 / – |
-| Read Board, 30 playing | 15 / 15 | 9 / 17 | 6 / 9 | 77 / 86, and 75 / 90 |
-| Open the **Board** WebSocket | 15 / 8 | 65 / 244 | 6 / 16 | 80 / 90 |
-| Start an Open session, no **Board** open | 7 / 6 | 8 / 13 | 4 / 8 | 76 / 64 |
-| Stop a **Session**, no **Board** open | 15 | 9 / 13 | 5 / 9 | – |
-| Reserve a **Table**, no **Board** open | 6 / 7 | 9.5 / 11 | 4 / 5 | – |
+| Read the auth session (`GET /api/auth/me`) | 14 | 5–8 / 7–21 | – | 58, and 206 / – |
+| Read Board, 30 playing | 15 / 15 | 9–12 / 13–25 | 6–7 / 9–24 | 77 / 86, and 75 / 90 |
+| Open the **Board** WebSocket | 15 / 8 | 65–85 / 150–244 | 6–7 / 16–26 | 80 / 90 |
+| Start an Open session, no **Board** open | 7 / 6 | 8–12 / 13–18 | 4 / 8–13 | 76 / 64 |
+| Stop a **Session**, no **Board** open | 15 | 9–12 / 13–19 | 5–6 / 8–9 | – |
+| Reserve a **Table**, no **Board** open | 6 / 7 | 9.5–10 / 11–16 | 3–4 / 5 | – |
 | Clear a reservation, no **Board** open | 9 / 8 | 9 / 10 | 3 / 4 | – |
 
 The first request after the deploy, a `GET /api/auth/me` on a new isolate, cost 78 ms, and the first Board read on the woken `VenueObject` 108 ms.
@@ -766,9 +766,9 @@ Profiled in `alchemy dev` the same way, on a new isolate (#75). One sample per p
 
 ### What is left
 
-- **A new isolate or a woken `VenueObject`** costs 58 to 90 ms in production, against a 10 ms limit. Most of it is building the Worker's layers and router, and the `VenueObject`'s, on the first event, and compiling the code that runs for the first time. Cutting it far would mean building each `HttpApi` group only when a request needs it, which changes how `worker.ts` builds its layers.
+- **A new isolate or a woken `VenueObject`** costs 58 to 206 ms in the Worker and 64 to 108 ms in the `VenueObject` in production, against a 10 ms limit. Most of it is building the Worker's layers and router, and the `VenueObject`'s, on the first event, and compiling the code that runs for the first time. Cutting it far would mean building each `HttpApi` group only when a request needs it, which changes how `worker.ts` builds its layers.
 - **Opening a Board WebSocket** pays the new-isolate cost about half the time, for the reason above.
-- **The Worker's warm requests** cost 8 to 9.5 ms at the median on a **Venue** route and up to 17 ms. What's left is the Effect runtime, alchemy's per-event bridge, D1's binding code and three D1 reads: the auth session, the membership and the **Venue**'s facts. The `VenueObject` checks the membership again from its own tables. Dropping the Worker's check would change the two-layer permission check, so that is a design decision, not a performance fix.
+- **The Worker's warm requests** cost 8 to 12 ms at the median on a **Venue** route and up to 25 ms, so a warm median can still go over the 10 ms limit. What's left is the Effect runtime, alchemy's per-event bridge, D1's binding code and three D1 reads: the auth session, the membership and the **Venue**'s facts. The `VenueObject` checks the membership again from its own tables. Dropping the Worker's check would change the two-layer permission check, so that is a design decision, not a performance fix.
 
 ### Measure again
 
