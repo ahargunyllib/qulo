@@ -100,6 +100,9 @@ export const hasD1Rows = Match.type<VenueEvent>().pipe(
     // A Counter sale is a Bill, which lives only in the VenueObject.
     "CounterSaleStarted.v1": () => false,
     "CounterSaleCancelled.v1": () => false,
+    // The discount lives only in the VenueObject, on its Bill.
+    "DiscountApplied.v1": () => false,
+    "DiscountRemoved.v1": () => false,
   })
 );
 
@@ -299,6 +302,8 @@ export const layer = Layer.effect(
         "OrderVoided.v1": () => [],
         "CounterSaleStarted.v1": () => [],
         "CounterSaleCancelled.v1": () => [],
+        "DiscountApplied.v1": () => [],
+        "DiscountRemoved.v1": () => [],
       })
     );
 

@@ -2,6 +2,7 @@ import { Schema } from "effect";
 
 import { BusinessDayCutoff } from "./business-day.ts";
 import { CounterSaleLabel } from "./counter-sale.ts";
+import { DiscountReason } from "./discount.ts";
 import { InviteId } from "./invite.ts";
 import {
   MenuCategoryId,
@@ -19,6 +20,7 @@ import {
 } from "./order.ts";
 import { PackageId, PackageName } from "./package.ts";
 import { Permission } from "./permission.ts";
+import { Discount } from "./pricing/bill.ts";
 import { Rupiah } from "./pricing/money.ts";
 import { PackageTerms } from "./pricing/package.ts";
 import {
@@ -663,6 +665,38 @@ export const CounterSaleCancelled = makeEvent("CounterSaleCancelled.v1", {
 
 export type CounterSaleCancelled = typeof CounterSaleCancelled.Type;
 
+/**
+ * A Member gave a discount on an unpaid Bill, or changed it, at
+ * `occurredAt` by the server clock, with a `reason`. `discount` is the new
+ * one as given, a percentage in basis points or an amount in rupiah, and
+ * `previous` the one it replaced, empty when the Bill had none. Pricing
+ * caps an amount at the subtotal (P9), so the Bill's discount Line may take
+ * off less. `sessionId` is the Session whose Bill it is, and empty for a
+ * Counter sale.
+ */
+export const DiscountApplied = makeEvent("DiscountApplied.v1", {
+  billId: BillId,
+  sessionId: Schema.OptionFromNullOr(SessionId),
+  discount: Discount,
+  previous: Schema.OptionFromNullOr(Discount),
+  reason: DiscountReason,
+});
+
+export type DiscountApplied = typeof DiscountApplied.Type;
+
+/**
+ * A Member took the discount off an unpaid Bill, at `occurredAt` by the
+ * server clock, with a `reason`. `previous` is the discount it had.
+ */
+export const DiscountRemoved = makeEvent("DiscountRemoved.v1", {
+  billId: BillId,
+  sessionId: Schema.OptionFromNullOr(SessionId),
+  previous: Discount,
+  reason: DiscountReason,
+});
+
+export type DiscountRemoved = typeof DiscountRemoved.Type;
+
 /** Every Event a Venue writes. */
 export const VenueEvent = Schema.Union([
   VenueCreatedV1,
@@ -704,6 +738,8 @@ export const VenueEvent = Schema.Union([
   OrderVoided,
   CounterSaleStarted,
   CounterSaleCancelled,
+  DiscountApplied,
+  DiscountRemoved,
 ]);
 
 export type VenueEvent = typeof VenueEvent.Type;

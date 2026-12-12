@@ -20,6 +20,7 @@ import { Context, DateTime, Effect, Option, Ref, Schema, Struct } from "effect";
 import { SqlClient } from "effect/sql";
 
 import { actorOf } from "./actors.ts";
+import { loadSessionDiscounts } from "./bill-rows.ts";
 import type { BoardSnapshot } from "./board-cache.ts";
 import { BoardCache, takePending } from "./board-cache.ts";
 import {
@@ -113,6 +114,9 @@ const loadBoardSnapshot = Effect.fn("VenueObject.loadBoardSnapshot")(
         const ordersTotalOf = (sessionId: SessionId) =>
           ordersTotals.get(sessionId) ?? 0;
 
+        // The discount on each running Session's Bill, for its Bill so far.
+        const discounts = yield* loadSessionDiscounts([...sessions.keys()]);
+
         const running = new Map(
           segments.flatMap((segment) =>
             segment.endedAt === null
@@ -164,6 +168,7 @@ const loadBoardSnapshot = Effect.fn("VenueObject.loadBoardSnapshot")(
                     startedAt: own[0]?.startedAt ?? found.startedAt,
                     timesOverridden: own.some((one) => one.overridden),
                     ordersTotal: ordersTotalOf(found.id),
+                    discount: Option.fromUndefinedOr(discounts.get(found.id)),
                     pricedAs: found.kind,
                     segments: own.map((one) => ({
                       tableTypeId: one.tableTypeId,

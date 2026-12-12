@@ -12,6 +12,7 @@ import { SecureRandom } from "effect/crypto";
 import { afterEach } from "vite-plus/test";
 
 import type {
+  ApplyDiscount,
   ReadCounterSaleBill,
   ReadSessionBill,
 } from "../../src/venue/bill-commands.ts";
@@ -403,6 +404,8 @@ export const makeVenueObject = (d1: ReturnType<typeof makeDatabase>) => {
       await run(Bills.BillViewOutcome.to(Bills.readSessionBill(request))),
     readCounterSaleBill: async (request: ReadCounterSaleBill) =>
       await run(Bills.BillViewOutcome.to(Bills.readCounterSaleBill(request))),
+    applyDiscount: async (command: ApplyDiscount) =>
+      await run(Bills.BillViewOutcome.to(Bills.applyDiscount(command))),
     /** Each Counter sale call answers its encoded outcome, as the real object does. */
     startCounterSale: async (command: StartCounterSale) =>
       await run(

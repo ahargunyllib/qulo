@@ -75,6 +75,7 @@ const shown = (
     settings: settingsWith(settings),
     billFor: stopped(settingsWith()),
     orders: food,
+    discount: Option.none(),
     until: local("2026-12-11 19:05"),
     ...input,
   });
@@ -281,6 +282,7 @@ describe(showBill, () => {
       settings: settingsWith({ roundingStep: 60, serviceCharge: 1000 }),
       billFor: stopped(pricedWith),
       orders: food,
+      discount: Option.none(),
       until: local("2026-12-11 23:00"),
     });
 
@@ -315,6 +317,7 @@ describe(showBill, () => {
       settings: settingsWith({ tax: 1100 }),
       billFor: running,
       orders: food,
+      discount: Option.none(),
       until: local("2026-12-11 19:05"),
     });
 
@@ -332,6 +335,7 @@ describe(showBill, () => {
         settings,
         billFor: stopped(settings),
         orders: food,
+        discount: Option.some({ percent: 1000 }),
         until: local("2026-12-12 01:00"),
       })
     ).toStrictEqual(
@@ -347,7 +351,7 @@ describe(showBill, () => {
           rateRules: one.rateRules,
         })),
         orders: food,
-        discount: Option.none(),
+        discount: Option.some({ percent: 1000 }),
       })
     );
   });
@@ -361,6 +365,7 @@ describe(showBill, () => {
       }),
       billFor: { kind: "counter-sale" },
       orders: food,
+      discount: Option.none(),
       until: local("2026-12-11 19:05"),
     });
 
@@ -373,6 +378,130 @@ describe(showBill, () => {
         "total-rounding -100",
       ],
       total: 45_000,
+    });
+  });
+});
+
+describe("showBill with a discount", () => {
+  // Table time Rp83,333 and food and drinks Rp41,000: Rp124,333. 10% is
+  // Rp12,433, split Rp8,333 on table time and Rp4,100 on Orders (P9), so
+  // Rp75,000 and Rp36,900 are left.
+  const tenPercent = { discount: Option.some({ percent: 1000 }) };
+
+  it.each([
+    {
+      name: "service charge on table time and Orders, tax counting it",
+      settings: { serviceCharge: 1000, tax: 1100 },
+      charges: ["service-charge 11190", "tax 13540"],
+      total: 136_630,
+    },
+    {
+      name: "service charge on table time only",
+      settings: { serviceCharge: 1000, serviceChargeAppliesTo: "table" },
+      charges: ["service-charge 7500"],
+      total: 119_400,
+    },
+    {
+      name: "service charge on Orders only",
+      settings: { serviceCharge: 1000, serviceChargeAppliesTo: "orders" },
+      charges: ["service-charge 3690"],
+      total: 115_590,
+    },
+    {
+      name: "tax that doesn't count the service charge",
+      settings: {
+        serviceCharge: 1000,
+        tax: 1100,
+        taxIncludesServiceCharge: false,
+      },
+      charges: ["service-charge 11190", "tax 12309"],
+      total: 135_399,
+    },
+    {
+      name: "tax included in prices",
+      settings: { serviceCharge: 1000, tax: 1100, pricesIncludeTax: true },
+      charges: ["service-charge 11190", "tax 12198"],
+      total: 123_090,
+    },
+    {
+      name: "the total rounded to Rp1,000",
+      settings: { serviceCharge: 1000, tax: 1100, totalRounding: 1000 },
+      charges: ["service-charge 11190", "tax 13540", "total-rounding 370"],
+      total: 137_000,
+    },
+  ] satisfies readonly {
+    readonly name: string;
+    readonly settings: Partial<PricingSettings>;
+    readonly charges: readonly string[];
+    readonly total: number;
+  }[])("takes it off before the $name", ({ settings, charges, total }) => {
+    expect(summary(shown(settings, tenPercent))).toStrictEqual({
+      lines: [...played, "discount -12433", ...charges],
+      total,
+    });
+  });
+
+  it("splits it between table time and Orders", () => {
+    expect(
+      shown({}, tenPercent).lines.find((line) => line.kind === "discount")
+    ).toStrictEqual({
+      kind: "discount",
+      label: "Discount 10%",
+      amount: -12_433,
+      onTableTime: 8333,
+      onOrders: 4100,
+    });
+  });
+
+  it("stops an amount at the subtotal, so nothing is left to charge", () => {
+    expect(
+      summary(
+        shown(
+          { serviceCharge: 1000, tax: 1100 },
+          { discount: Option.some({ amount: 200_000 }) }
+        )
+      )
+    ).toStrictEqual({
+      lines: [...played, "discount -124333", "service-charge 0", "tax 0"],
+      total: 0,
+    });
+  });
+
+  it("shows a zero discount as a Line of 0", () => {
+    expect(
+      summary(shown({}, { discount: Option.some({ percent: 0 }) }))
+    ).toStrictEqual({ lines: [...played, "discount 0"], total: 124_333 });
+  });
+
+  it("takes it off a running Session's estimate and a Counter sale", () => {
+    const running = showBill({
+      settings: settingsWith(),
+      billFor: {
+        kind: "session",
+        session: { kind: "open" },
+        segments: [segment(regular, "2026-12-11 17:30", null)],
+        pricedWith: Option.none(),
+      },
+      orders: [],
+      discount: Option.some({ amount: 5000 }),
+      until: local("2026-12-11 18:00"),
+    });
+
+    const sale = showBill({
+      settings: settingsWith(),
+      billFor: { kind: "counter-sale" },
+      orders: food,
+      discount: Option.some({ percent: 5000 }),
+      until: local("2026-12-11 18:00"),
+    });
+
+    expect(summary(running)).toStrictEqual({
+      lines: ["table-time 15000", "discount -5000"],
+      total: 10_000,
+    });
+    expect(summary(sale)).toStrictEqual({
+      lines: ["order 16000", "order 25000", "order 0", "discount -20500"],
+      total: 20_500,
     });
   });
 });

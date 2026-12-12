@@ -2,7 +2,7 @@ import { Option, Schema } from "effect";
 import type { DateTime } from "effect";
 
 import { computeBill } from "./pricing/bill.ts";
-import type { Bill, Line, Order } from "./pricing/bill.ts";
+import type { Bill, Discount, Line, Order } from "./pricing/bill.ts";
 import { BasisPoints, Rupiah } from "./pricing/money.ts";
 import type { PricingSettings } from "./pricing/settings.ts";
 import { lineView, TableTimeLineView } from "./session.ts";
@@ -34,6 +34,8 @@ export interface ShowBillInput {
   readonly billFor: BillFor;
   /** Every Order on the Bill, voided ones too. */
   readonly orders: readonly Order[];
+  /** The discount on the Bill, as given: a percentage or an amount. */
+  readonly discount: Option.Option<Discount>;
   /** When a running Session's table time counts until: the server's now. */
   readonly until: DateTime.Utc;
 }
@@ -46,7 +48,7 @@ export interface ShowBillInput {
  * them. A running Session's are an estimate up to `until`, with the settings
  * in force, as the Board's estimate is. The Orders, discount, service
  * charge, tax and total rounding follow the settings in force until the Bill
- * is paid.
+ * is paid. An amount of discount stops at the subtotal (P9).
  */
 export const showBill = (input: ShowBillInput): Bill => {
   const { billFor } = input;
@@ -68,7 +70,7 @@ export const showBill = (input: ShowBillInput): Bill => {
           }))
         : [],
     orders: input.orders,
-    discount: Option.none(),
+    discount: input.discount,
   });
 };
 
