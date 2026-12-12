@@ -33,6 +33,7 @@ import { Context, Effect, Layer, Option } from "effect";
 import { SecureRandom } from "effect/crypto";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
+import { historyActors, namedHistory } from "./balance-owed-http.ts";
 import type { BillRejected } from "./bill-commands.ts";
 import {
   ApplyDiscount,
@@ -296,16 +297,19 @@ const handlers = HttpApiBuilder.group(
     });
 
     /**
-     * Names who made each Override on the Bill, and who paid it, from D1:
-     * their name, or their email without one. A deleted account has
-     * neither.
+     * Names who made each Override on the Bill, who paid it, and who
+     * collected or wrote off its Balance owed, from D1: their name, or
+     * their email without one. A deleted account has neither.
      */
     const withNames = Effect.fn("api.bills.withNames")(function* (
       bill: BillView
     ) {
       const actorIds = [
         ...bill.overrides.map((override) => override.actorId),
-        ...Option.toArray(bill.paid).map((paid) => paid.paidBy),
+        ...Option.toArray(bill.paid).flatMap((paid) => [
+          paid.paidBy,
+          ...Option.toArray(paid.balanceOwed).flatMap(historyActors),
+        ]),
       ];
 
       if (actorIds.length === 0) {
@@ -328,6 +332,9 @@ const handlers = HttpApiBuilder.group(
         paid: Option.map(bill.paid, (paid) => ({
           ...paid,
           paidByName: nameOf(paid.paidBy),
+          balanceOwed: Option.map(paid.balanceOwed, (owed) =>
+            namedHistory(owed, nameOf)
+          ),
         })),
       };
     });

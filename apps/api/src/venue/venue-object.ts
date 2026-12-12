@@ -12,6 +12,16 @@ import * as Str from "effect/String";
 
 import { Database } from "../database.ts";
 import {
+  BalanceOwedOutcome,
+  BalancesOwedOutcome,
+  CollectBalanceOwed,
+  collectBalanceOwed,
+  ListBalancesOwed,
+  listBalancesOwed,
+  WriteOffBalanceOwed,
+  writeOffBalanceOwed,
+} from "./balance-owed-commands.ts";
+import {
   ApplyDiscount,
   applyDiscount,
   BillViewOutcome,
@@ -285,6 +295,13 @@ const decodeOverrideOrder = Schema.decodeUnknownEffect(OverrideOrder);
 const decodeOverrideLine = Schema.decodeUnknownEffect(OverrideLine);
 
 const decodePayBill = Schema.decodeUnknownEffect(PayBill);
+
+const decodeListBalancesOwed = Schema.decodeUnknownEffect(ListBalancesOwed);
+
+const decodeCollectBalanceOwed = Schema.decodeUnknownEffect(CollectBalanceOwed);
+
+const decodeWriteOffBalanceOwed =
+  Schema.decodeUnknownEffect(WriteOffBalanceOwed);
 
 const decodeOverrideSessionTimes =
   Schema.decodeUnknownEffect(OverrideSessionTimes);
@@ -939,6 +956,31 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
             Effect.orDie,
             Effect.flatMap(payBill),
             BillViewOutcome.to,
+            afterCall,
+            Effect.provide(services)
+          ),
+        /** Each Balance owed call answers an encoded outcome: its value, or why it was refused. */
+        listBalancesOwed: (request: typeof ListBalancesOwed.Encoded) =>
+          decodeListBalancesOwed(request).pipe(
+            Effect.orDie,
+            Effect.flatMap(listBalancesOwed),
+            BalancesOwedOutcome.to,
+            afterCall,
+            Effect.provide(services)
+          ),
+        collectBalanceOwed: (command: typeof CollectBalanceOwed.Encoded) =>
+          decodeCollectBalanceOwed(command).pipe(
+            Effect.orDie,
+            Effect.flatMap(collectBalanceOwed),
+            BalanceOwedOutcome.to,
+            afterCall,
+            Effect.provide(services)
+          ),
+        writeOffBalanceOwed: (command: typeof WriteOffBalanceOwed.Encoded) =>
+          decodeWriteOffBalanceOwed(command).pipe(
+            Effect.orDie,
+            Effect.flatMap(writeOffBalanceOwed),
+            BalanceOwedOutcome.to,
             afterCall,
             Effect.provide(services)
           ),

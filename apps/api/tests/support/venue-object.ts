@@ -12,6 +12,12 @@ import { SecureRandom } from "effect/crypto";
 import { afterEach } from "vite-plus/test";
 
 import type {
+  CollectBalanceOwed,
+  ListBalancesOwed,
+  WriteOffBalanceOwed,
+} from "../../src/venue/balance-owed-commands.ts";
+import * as BalancesOwed from "../../src/venue/balance-owed-commands.ts";
+import type {
   ApplyDiscount,
   OverrideLine,
   OverrideOrder,
@@ -415,6 +421,25 @@ export const makeVenueObject = (d1: ReturnType<typeof makeDatabase>) => {
       await run(Bills.BillViewOutcome.to(Bills.overrideLine(command))),
     payBill: async (command: PayBill) =>
       await run(Bills.BillViewOutcome.to(Bills.payBill(command))),
+    /** Each Balance owed call answers its encoded outcome, as the real object does. */
+    listBalancesOwed: async (request: ListBalancesOwed) =>
+      await run(
+        BalancesOwed.BalancesOwedOutcome.to(
+          BalancesOwed.listBalancesOwed(request)
+        )
+      ),
+    collectBalanceOwed: async (command: CollectBalanceOwed) =>
+      await run(
+        BalancesOwed.BalanceOwedOutcome.to(
+          BalancesOwed.collectBalanceOwed(command)
+        )
+      ),
+    writeOffBalanceOwed: async (command: WriteOffBalanceOwed) =>
+      await run(
+        BalancesOwed.BalanceOwedOutcome.to(
+          BalancesOwed.writeOffBalanceOwed(command)
+        )
+      ),
     /** Each Counter sale call answers its encoded outcome, as the real object does. */
     startCounterSale: async (command: StartCounterSale) =>
       await run(

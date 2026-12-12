@@ -63,6 +63,13 @@ export const AppRoute = Route.union({
   VenueRates: Route.make("/venues/:venueId/rates", {
     params: { venueId: Schema.String },
   }),
+  /**
+   * The open Balances owed of a Venue, for any Member. A Member who can
+   * collect them or write them off does it here.
+   */
+  VenueBalancesOwed: Route.make("/venues/:venueId/balances-owed", {
+    params: { venueId: Schema.String },
+  }),
   /** The Members of a Venue, for a Member who can manage them. */
   VenueMembers: Route.make("/venues/:venueId/members", {
     params: { venueId: Schema.String },

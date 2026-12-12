@@ -1610,6 +1610,35 @@ select.input {
   border-top: 2px solid var(--line);
 }
 
+/* Balances owed: each customer's name, note and Bill beside what is left,
+   then what the Member may do, and the form or Bill under it. */
+
+.balance-owed-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+}
+
+.balance-owed-who {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+
+.balance-owed-money {
+  flex: none;
+  display: grid;
+  justify-items: end;
+  gap: 0.125rem;
+  text-align: right;
+}
+
+.balance-owed-left {
+  font-size: 1.125rem;
+  font-weight: 650;
+}
+
 @media (max-width: 30rem) {
   .payment-row {
     grid-template-columns: minmax(0, 1fr);

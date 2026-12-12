@@ -122,7 +122,16 @@ interface Actions {
   readonly RecordPayment: BillState;
   readonly RecordBalanceOwed: BillState;
   readonly RecordWriteOff: BillState;
+  /**
+   * Record a Payment for a Balance owed on a paid Bill. The Bill stays as it
+   * was paid: the collection adds to its history.
+   */
   readonly CollectBalanceOwed: object;
+  /**
+   * Give up what is left of a Balance owed, with a reason. Like a Write-off
+   * at checkout, it needs `record-write-offs`, but on a paid Bill.
+   */
+  readonly WriteOffBalanceOwed: object;
   readonly CorrectBill: BillState;
   readonly ViewReport: { readonly range: "today" | "any" };
 }
@@ -327,6 +336,7 @@ const rules: Rules = {
     unpaid(action.billPaid),
   ],
   CollectBalanceOwed: (actor) => [needs(actor, "collect-balances-owed")],
+  WriteOffBalanceOwed: (actor) => [needs(actor, "record-write-offs")],
   CorrectBill: (actor, action) => [
     needs(actor, "correct-bills"),
     when(!action.billPaid, { reason: "bill-not-paid" }),

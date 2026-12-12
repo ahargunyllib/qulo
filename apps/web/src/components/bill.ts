@@ -1,4 +1,9 @@
-import type { BillOverride, BillView, PaidView } from "@qulo/api";
+import type {
+  BalanceOwedHistory,
+  BillOverride,
+  BillView,
+  PaidView,
+} from "@qulo/api";
 import type { BillDiscount, BillLineView, Discount } from "@qulo/domain";
 import {
   amountFromText,
@@ -441,7 +446,7 @@ const paymentProblemText = (failure: { readonly _tag: string }) => {
 };
 
 /** A Business day for people, such as "Fri 11 Dec". */
-const businessDayText = (day: string) =>
+export const businessDayText = (day: string) =>
   new Intl.DateTimeFormat("en-GB", {
     weekday: "short",
     day: "numeric",
@@ -1957,8 +1962,51 @@ export const BillPanelNoDeps = Html.component({
     };
 
     /**
+     * A Balance owed and its history: each Payment collected since, on the
+     * Business day it counts toward, any Write-off of the rest, and what is
+     * still owed. The Bill's own Lines never change.
+     */
+    const owedLines = (owed: BalanceOwedHistory) => {
+      const history =
+        owed.collections.length > 0 || Option.isSome(owed.writeOff);
+
+      return [
+        row(
+          "balance-owed",
+          `Balance owed, ${owed.customerName}`,
+          Option.getOrNull(owed.note),
+          rupiahText(owed.amount)
+        ),
+        ...owed.collections.map((collection) =>
+          row(
+            "collection",
+            `Collected, ${collection.method}`,
+            `${businessDayText(collection.businessDay)} at ${time(
+              collection.collectedAt
+            )} · ${Option.getOrElse(
+              collection.collectedByName,
+              () => "a former Member"
+            )}`,
+            rupiahText(collection.amount)
+          )
+        ),
+        ...Option.toArray(owed.writeOff).map((written) =>
+          row(
+            "write-off",
+            "Written off later",
+            `${businessDayText(written.businessDay)} · “${written.reason}”`,
+            rupiahText(written.amount)
+          )
+        ),
+        history
+          ? row("still-owed", "Still owed", null, rupiahText(owed.left))
+          : null,
+      ];
+    };
+
+    /**
      * How a paid Bill was paid: each Payment, the change and the Tip, and
-     * any part left as a Balance owed or written off.
+     * any part left as a Balance owed, with its history, or written off.
      */
     const paidLines = (paid: PaidView) =>
       h.ul
@@ -1971,14 +2019,7 @@ export const BillPanelNoDeps = Html.component({
             ? row("change", "Change given", null, rupiahText(paid.change))
             : null,
           paid.tip > 0 ? row("tip", "Tip", null, rupiahText(paid.tip)) : null,
-          ...Option.toArray(paid.balanceOwed).map((owed) =>
-            row(
-              "balance-owed",
-              `Balance owed, ${owed.customerName}`,
-              Option.getOrNull(owed.note),
-              rupiahText(owed.amount)
-            )
-          ),
+          ...Option.toArray(paid.balanceOwed).flatMap(owedLines),
           ...Option.toArray(paid.writeOff).map((written) =>
             row(
               "write-off",

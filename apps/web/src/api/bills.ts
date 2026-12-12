@@ -13,6 +13,12 @@ import { ApiClient } from "./api-client.ts";
 export const billTag = Query.Tag("bill");
 
 /**
+ * The list of open Balances owed. Paying a Bill short can add to it, and
+ * collecting takes from it.
+ */
+export const balancesOwedTag = Query.Tag("balances-owed");
+
+/**
  * The Bill of a Session, for any Member: an estimate up to now while it
  * runs, read again every minute while it is open, as pricing counts whole
  * minutes. Fails with `VenueNotFound`, `NotAllowed` or `SessionNotFound`.
@@ -89,9 +95,9 @@ export class OverrideLine extends UiHttpApi.CommandService<OverrideLine>()(
  * and closes it, for a Member with `record-payments`, and
  * `record-balances-owed` or `record-write-offs` to leave part unpaid. Every
  * Bill read reloads, and the live Board takes the Bill off "Awaiting
- * payment". Fails with `VenueNotFound`, `NotAllowed`, `BillNotFound`,
- * `BillAlreadyPaid`, `SessionStillPlaying`, `BillTotalChanged` or
- * `PaymentRefused`.
+ * payment". A Balance owed joins its list. Fails with `VenueNotFound`,
+ * `NotAllowed`, `BillNotFound`, `BillAlreadyPaid`, `SessionStillPlaying`,
+ * `BillTotalChanged` or `PaymentRefused`.
  */
 export class PayBill extends UiHttpApi.CommandService<PayBill>()(
   "web/api/PayBill",
@@ -100,6 +106,6 @@ export class PayBill extends UiHttpApi.CommandService<PayBill>()(
     client: ApiClient,
     group: "bills",
     endpoint: "payBill",
-    invalidates: () => [billTag],
+    invalidates: () => [billTag, balancesOwedTag],
   }
 ) {}

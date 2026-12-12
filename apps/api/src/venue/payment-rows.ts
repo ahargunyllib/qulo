@@ -1,10 +1,8 @@
 import type { Shortfall } from "@qulo/domain";
 import {
-  BalanceOwedNote,
   BillId,
   BillLineView,
   BusinessDay,
-  CustomerName,
   PaymentAmount,
   PaymentId,
   PaymentMethodName,
@@ -35,12 +33,6 @@ const PaymentRow = Schema.Struct({
   id: PaymentId,
   method: PaymentMethodName,
   amount: PaymentAmount,
-});
-
-const BalanceOwedRow = Schema.Struct({
-  customerName: CustomerName,
-  note: Schema.NullOr(BalanceOwedNote),
-  amount: Rupiah,
 });
 
 const WriteOffRow = Schema.Struct({
@@ -137,18 +129,14 @@ export interface StoredPaidBill {
   readonly payments: readonly (typeof PaymentRow.Type)[];
   readonly change: number;
   readonly tip: number;
-  readonly balanceOwed: Option.Option<{
-    readonly customerName: CustomerName;
-    readonly note: Option.Option<BalanceOwedNote>;
-    readonly amount: number;
-  }>;
   readonly writeOff: Option.Option<typeof WriteOffRow.Type>;
 }
 
 /**
  * A paid Bill: the Lines kept when it closed, in their order, its Payments
- * in the order they were given, and its Balance owed or Write-off. None if
- * the Bill isn't paid.
+ * in the order they were given, and the Write-off made when it closed. None
+ * if the Bill isn't paid. Its Balance owed, with its history, comes from
+ * `loadBalanceOwedOfBill`.
  */
 export const loadPaidBill = Effect.fn("VenueObject.loadPaidBill")(function* (
   billId: BillId
@@ -182,19 +170,12 @@ export const loadPaidBill = Effect.fn("VenueObject.loadPaidBill")(function* (
       ORDER BY id`,
   })(billId);
 
-  const balanceOwed = yield* SqlSchema.findOneOption({
-    Request: BillId,
-    Result: BalanceOwedRow,
-    execute: (id) => sql`
-      SELECT customer_name, note, amount FROM balances_owed
-      WHERE bill_id = ${id}`,
-  })(billId);
-
   const writeOff = yield* SqlSchema.findOneOption({
     Request: BillId,
     Result: WriteOffRow,
     execute: (id) => sql`
-      SELECT amount, reason FROM write_offs WHERE bill_id = ${id}
+      SELECT amount, reason FROM write_offs
+      WHERE bill_id = ${id} AND balance_owed_id IS NULL
       ORDER BY id LIMIT 1`,
   })(billId);
 
@@ -206,11 +187,6 @@ export const loadPaidBill = Effect.fn("VenueObject.loadPaidBill")(function* (
     payments,
     change: bill.value.changeGiven,
     tip: bill.value.tip,
-    balanceOwed: Option.map(balanceOwed, (owed) => ({
-      customerName: owed.customerName,
-      note: Option.fromNullishOr(owed.note),
-      amount: owed.amount,
-    })),
     writeOff,
   });
 });

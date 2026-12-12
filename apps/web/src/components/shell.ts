@@ -7,6 +7,7 @@ import { SignOut } from "../api/auth.ts";
 import { AccountPage } from "../pages/account.ts";
 import { HomePage } from "../pages/home.ts";
 import { InvitePage } from "../pages/invite.ts";
+import { VenueBalancesOwedPage } from "../pages/venue-balances-owed.ts";
 import { VenueDeletePage } from "../pages/venue-delete.ts";
 import { VenueInvitesPage } from "../pages/venue-invites.ts";
 import { VenueMembersPage } from "../pages/venue-members.ts";
@@ -77,6 +78,11 @@ const pageFor = (
         }),
       VenueMenu: ({ params }) =>
         VenueMenuPage(h, {
+          key: params.venueId,
+          props: { venueId: params.venueId },
+        }),
+      VenueBalancesOwed: ({ params }) =>
+        VenueBalancesOwedPage(h, {
           key: params.venueId,
           props: { venueId: params.venueId },
         }),

@@ -56,6 +56,7 @@ import { SecureRandom } from "effect/crypto";
 import { SqlClient } from "effect/sql";
 
 import { actorOf } from "./actors.ts";
+import { loadBalanceOwedOfBill } from "./balance-owed-rows.ts";
 import { loadBillDiscount, setBillDiscount } from "./bill-rows.ts";
 import {
   appendEvents,
@@ -399,7 +400,7 @@ const paidBillView = Effect.fn("VenueObject.paidBillView")(function* (
       })),
       change: stored.change,
       tip: stored.tip,
-      balanceOwed: stored.balanceOwed,
+      balanceOwed: yield* loadBalanceOwedOfBill(billId),
       writeOff: stored.writeOff,
     }),
   });
