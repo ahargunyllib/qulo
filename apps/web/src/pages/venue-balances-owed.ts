@@ -4,6 +4,7 @@ import {
   BalanceOwedId,
   balanceOwedAllowed,
   checkoutLimits,
+  correctionAllowed,
   PaymentMethodName,
   VenueId,
   WriteOffReasonInput,
@@ -286,8 +287,11 @@ export const VenueBalancesOwedPageNoDeps = Html.component({
     const membership = AsyncResult.value(h.queries.venue);
 
     const allowed = Option.match(membership, {
-      onNone: () => ({ collect: false, writeOff: false }),
-      onSome: balanceOwedAllowed,
+      onNone: () => ({ collect: false, writeOff: false, correct: false }),
+      onSome: (found) => ({
+        ...balanceOwedAllowed(found),
+        correct: correctionAllowed(found),
+      }),
     });
 
     const back = h.a
@@ -460,13 +464,15 @@ export const VenueBalancesOwedPageNoDeps = Html.component({
               ? { _tag: "Session", sessionId: owed.for.sessionId }
               : { _tag: "CounterSale", billId: owed.billId },
           timeZone: DateTime.zoneToString(list.timeZone),
-          // A paid Bill takes no discount, Override or Payment.
+          // A paid Bill takes no discount, Override or Payment: only a
+          // Correction.
           canDiscount: false,
           canOverrideOrders: false,
           canOverrideLines: false,
           canPay: false,
           canKeepBalances: false,
           canWriteOff: false,
+          canCorrect: allowed.correct,
         },
       });
 

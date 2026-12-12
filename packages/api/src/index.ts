@@ -5,6 +5,7 @@ import { AuthApiGroup } from "./auth.ts";
 import { BalancesOwedApiGroup } from "./balances-owed.ts";
 import { BillsApiGroup } from "./bills.ts";
 import { BoardApiGroup } from "./board.ts";
+import { CorrectionsApiGroup } from "./corrections.ts";
 import { CounterSalesApiGroup } from "./counter-sales.ts";
 import { InvitesApiGroup } from "./invites.ts";
 import { MenuApiGroup } from "./menu.ts";
@@ -25,6 +26,8 @@ export * from "./balances-owed.ts";
 export * from "./bills.ts";
 
 export * from "./board.ts";
+
+export * from "./corrections.ts";
 
 export * from "./counter-sales.ts";
 
@@ -59,6 +62,7 @@ export class Api extends HttpApi.make("Api")
   .add(CounterSalesApiGroup)
   .add(BillsApiGroup)
   .add(BalancesOwedApiGroup)
+  .add(CorrectionsApiGroup)
   .add(RatesApiGroup)
   .add(InvitesApiGroup)
   .add(AccountApiGroup) {}

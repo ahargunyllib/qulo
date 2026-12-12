@@ -447,6 +447,8 @@ export const BoardViewNoDeps = Html.component({
     canPay: Schema.Boolean,
     canKeepBalances: Schema.Boolean,
     canWriteOff: Schema.Boolean,
+    /** Whether the Member may correct a Bill once it is paid: `correct-bills`. */
+    canCorrect: Schema.Boolean,
     canSetMenuAvailability: Schema.Boolean,
     canManageRates: Schema.Boolean,
     canManageTables: Schema.Boolean,
@@ -1505,6 +1507,7 @@ export const BoardViewNoDeps = Html.component({
               canPay: h.props.canPay,
               canKeepBalances: h.props.canKeepBalances,
               canWriteOff: h.props.canWriteOff,
+              canCorrect: h.props.canCorrect,
             },
           })
         );

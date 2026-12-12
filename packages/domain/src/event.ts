@@ -10,6 +10,7 @@ import {
   PaymentId,
   WriteOffReason,
 } from "./checkout.ts";
+import { Correction, CorrectionId, CorrectionReason } from "./correction.ts";
 import { CounterSaleLabel } from "./counter-sale.ts";
 import { DiscountReason } from "./discount.ts";
 import { InviteId } from "./invite.ts";
@@ -862,6 +863,33 @@ export const BalanceOwedWrittenOff = makeEvent("BalanceOwedWrittenOff.v1", {
 
 export type BalanceOwedWrittenOff = typeof BalanceOwedWrittenOff.Type;
 
+/**
+ * A Member corrected a paid Bill at `occurredAt` by the server clock, with
+ * a reason (ADR 0009). The paid Lines and Payments never change: the
+ * Correction adds to the Bill. `correction` is a refund, an extra Payment,
+ * a change of Payment method of one Payment, or a price fix, with each
+ * Payment method's name as the Venue spelled it then and every amount.
+ *
+ * It carries what the reports need, so a Handler reads no other row:
+ * `businessDay` is the Business day the Correction counts toward, as the
+ * "Corrections count toward" Venue setting said then: the day it was made,
+ * by the Venue's time zone and cutoff, or `billBusinessDay`, the day the
+ * Bill closed. `total` is what the Bill comes to after it. `sessionId` is
+ * the Session whose Bill it is, and empty for a Counter sale.
+ */
+export const BillCorrected = makeEvent("BillCorrected.v1", {
+  correctionId: CorrectionId,
+  billId: BillId,
+  sessionId: Schema.OptionFromNullOr(SessionId),
+  businessDay: BusinessDay,
+  billBusinessDay: BusinessDay,
+  correction: Correction,
+  reason: CorrectionReason,
+  total: Rupiah,
+});
+
+export type BillCorrected = typeof BillCorrected.Type;
+
 /** Every Event a Venue writes. */
 export const VenueEvent = Schema.Union([
   VenueCreatedV1,
@@ -910,6 +938,7 @@ export const VenueEvent = Schema.Union([
   BillPaid,
   BalanceOwedCollected,
   BalanceOwedWrittenOff,
+  BillCorrected,
 ]);
 
 export type VenueEvent = typeof VenueEvent.Type;

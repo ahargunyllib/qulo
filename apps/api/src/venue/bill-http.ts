@@ -260,6 +260,45 @@ const paymentRejected = (rejected: BillRejected) => {
   }
 };
 
+/**
+ * Who made each Override on the Bill, who paid it, who collected or wrote
+ * off its Balance owed, and who made each Correction.
+ */
+export const billActors = (bill: BillView) => [
+  ...bill.overrides.map((override) => override.actorId),
+  ...Option.toArray(bill.paid).flatMap((paid) => [
+    paid.paidBy,
+    ...Option.toArray(paid.balanceOwed).flatMap(historyActors),
+    ...paid.corrections.map((correction) => correction.correctedBy),
+  ]),
+];
+
+/**
+ * The Bill with each actor's name, from `nameOf`: their name, or their
+ * email without one. A deleted account has neither.
+ */
+export const namedBill = (
+  bill: BillView,
+  nameOf: (actorId: UserId) => Option.Option<string>
+): BillView => ({
+  ...bill,
+  overrides: bill.overrides.map((override) => ({
+    ...override,
+    actorName: nameOf(override.actorId),
+  })),
+  paid: Option.map(bill.paid, (paid) => ({
+    ...paid,
+    paidByName: nameOf(paid.paidBy),
+    balanceOwed: Option.map(paid.balanceOwed, (owed) =>
+      namedHistory(owed, nameOf)
+    ),
+    corrections: paid.corrections.map((correction) => ({
+      ...correction,
+      correctedByName: nameOf(correction.correctedBy),
+    })),
+  })),
+});
+
 const handlers = HttpApiBuilder.group(
   Api,
   "bills",
@@ -296,21 +335,11 @@ const handlers = HttpApiBuilder.group(
       return { venueId: found.value.venue.id, actorId: user.id };
     });
 
-    /**
-     * Names who made each Override on the Bill, who paid it, and who
-     * collected or wrote off its Balance owed, from D1: their name, or
-     * their email without one. A deleted account has neither.
-     */
+    /** Names every actor on the Bill, from D1. */
     const withNames = Effect.fn("api.bills.withNames")(function* (
       bill: BillView
     ) {
-      const actorIds = [
-        ...bill.overrides.map((override) => override.actorId),
-        ...Option.toArray(bill.paid).flatMap((paid) => [
-          paid.paidBy,
-          ...Option.toArray(paid.balanceOwed).flatMap(historyActors),
-        ]),
-      ];
+      const actorIds = billActors(bill);
 
       if (actorIds.length === 0) {
         return bill;
@@ -318,25 +347,11 @@ const handlers = HttpApiBuilder.group(
 
       const people = yield* memberships.people([...new Set(actorIds)]);
 
-      const nameOf = (actorId: UserId) =>
+      return namedBill(bill, (actorId) =>
         Option.map(Option.fromUndefinedOr(people.get(actorId)), (person) =>
           Option.getOrElse(person.name, () => person.email)
-        );
-
-      return {
-        ...bill,
-        overrides: bill.overrides.map((override) => ({
-          ...override,
-          actorName: nameOf(override.actorId),
-        })),
-        paid: Option.map(bill.paid, (paid) => ({
-          ...paid,
-          paidByName: nameOf(paid.paidBy),
-          balanceOwed: Option.map(paid.balanceOwed, (owed) =>
-            namedHistory(owed, nameOf)
-          ),
-        })),
-      };
+        )
+      );
     });
 
     /** A new correlation id for a Command, in the logs. */

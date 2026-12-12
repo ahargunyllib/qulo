@@ -1639,6 +1639,35 @@ select.input {
   font-weight: 650;
 }
 
+/* Paid Bills: step between Business days, and the Corrections a paid Bill
+   shows after its Lines. */
+
+.paid-bills-days {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.paid-bills-day {
+  width: auto;
+}
+
+.bill-corrections {
+  padding-top: 0.5rem;
+  border-top: 1px dashed var(--line);
+}
+
+.bill-corrections-title {
+  margin: 0;
+  font-size: 1rem;
+}
+
+/* A hint under the amount mustn't push the method's field down. */
+.bill-correct .payment-row {
+  align-items: start;
+}
+
 @media (max-width: 30rem) {
   .payment-row {
     grid-template-columns: minmax(0, 1fr);

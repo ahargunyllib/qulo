@@ -58,6 +58,14 @@ import {
   VenueStorage,
 } from "./commands.ts";
 import {
+  CorrectBill,
+  correctBill,
+  CorrectedBillOutcome,
+  ListPaidBills,
+  listPaidBills,
+  PaidBillsOutcome,
+} from "./correction-commands.ts";
+import {
   CancelCounterSale,
   cancelCounterSale,
   CancelledCounterSaleOutcome,
@@ -297,6 +305,10 @@ const decodeOverrideLine = Schema.decodeUnknownEffect(OverrideLine);
 const decodePayBill = Schema.decodeUnknownEffect(PayBill);
 
 const decodeListBalancesOwed = Schema.decodeUnknownEffect(ListBalancesOwed);
+
+const decodeListPaidBills = Schema.decodeUnknownEffect(ListPaidBills);
+
+const decodeCorrectBill = Schema.decodeUnknownEffect(CorrectBill);
 
 const decodeCollectBalanceOwed = Schema.decodeUnknownEffect(CollectBalanceOwed);
 
@@ -981,6 +993,23 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
             Effect.orDie,
             Effect.flatMap(writeOffBalanceOwed),
             BalanceOwedOutcome.to,
+            afterCall,
+            Effect.provide(services)
+          ),
+        /** Each Correction call answers an encoded outcome: its value, or why it was refused. */
+        listPaidBills: (request: typeof ListPaidBills.Encoded) =>
+          decodeListPaidBills(request).pipe(
+            Effect.orDie,
+            Effect.flatMap(listPaidBills),
+            PaidBillsOutcome.to,
+            afterCall,
+            Effect.provide(services)
+          ),
+        correctBill: (command: typeof CorrectBill.Encoded) =>
+          decodeCorrectBill(command).pipe(
+            Effect.orDie,
+            Effect.flatMap(correctBill),
+            CorrectedBillOutcome.to,
             afterCall,
             Effect.provide(services)
           ),

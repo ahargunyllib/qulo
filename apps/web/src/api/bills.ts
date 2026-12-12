@@ -19,6 +19,12 @@ export const billTag = Query.Tag("bill");
 export const balancesOwedTag = Query.Tag("balances-owed");
 
 /**
+ * The paid Bills of any Business day. Paying a Bill adds to today's, and a
+ * Correction changes a corrected total.
+ */
+export const paidBillsTag = Query.Tag("paid-bills");
+
+/**
  * The Bill of a Session, for any Member: an estimate up to now while it
  * runs, read again every minute while it is open, as pricing counts whole
  * minutes. Fails with `VenueNotFound`, `NotAllowed` or `SessionNotFound`.
@@ -106,6 +112,6 @@ export class PayBill extends UiHttpApi.CommandService<PayBill>()(
     client: ApiClient,
     group: "bills",
     endpoint: "payBill",
-    invalidates: () => [billTag, balancesOwedTag],
+    invalidates: () => [billTag, balancesOwedTag, paidBillsTag],
   }
 ) {}

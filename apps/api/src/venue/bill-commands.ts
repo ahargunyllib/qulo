@@ -17,6 +17,7 @@ import {
   BillPaid,
   businessDayOf,
   can,
+  correctedMoneyOf,
   CorrelationId,
   Discount,
   DiscountApplied,
@@ -37,6 +38,7 @@ import {
   OverrideReason,
   PaymentId,
   PaymentInput,
+  paymentsInForce,
   pricedOrder,
   pricingSettingKeys,
   recordPayment,
@@ -68,6 +70,7 @@ import {
   requireVenue,
   VenueGone,
 } from "./commands.ts";
+import { loadCorrectionsOf } from "./correction-rows.ts";
 import { loadCounterSale } from "./counter-sale-rows.ts";
 import { loadBillOfSession, loadOrder, loadOrdersOf } from "./order-rows.ts";
 import {
@@ -359,17 +362,64 @@ const billViewOf = Effect.fn("VenueObject.billViewOf")(function* (
 });
 
 /**
- * A paid Bill as the API shows it: the Lines kept when it closed, so
- * nothing reprices them, and how it was paid. The discount and the
- * Overrides stay as they were made.
+ * Where a paid Bill stands: the Lines and Payments kept when it closed, its
+ * Balance owed with its history, each Correction since, oldest first, the
+ * total and what it took in after them, and each Payment it took with its
+ * Payment method in force.
  */
-const paidBillView = Effect.fn("VenueObject.paidBillView")(function* (
+export const paidBillState = Effect.fn("VenueObject.paidBillState")(function* (
+  billId: BillIdType
+) {
+  // Only a paid Bill is read this way, so a missing one is a bug.
+  const stored = Option.getOrThrow(yield* loadPaidBill(billId));
+  const money = billMoneyOf(stored.lines);
+  const balanceOwed = yield* loadBalanceOwedOfBill(billId);
+  const corrections = yield* loadCorrectionsOf(billId);
+  const made = corrections.map((view) => view.correction);
+
+  const collected = Option.match(balanceOwed, {
+    onNone: () => [],
+    onSome: (owed) => owed.collections,
+  });
+
+  const corrected = correctedMoneyOf({
+    total: money.total,
+    payments: stored.payments,
+    change: stored.change,
+    collected,
+    corrections: made,
+  });
+
+  const payments = paymentsInForce(
+    [
+      ...stored.payments.map((payment) => ({
+        paymentId: payment.id,
+        method: payment.method,
+        amount: payment.amount,
+      })),
+      ...collected.map((collection) => ({
+        paymentId: collection.paymentId,
+        method: collection.method,
+        amount: collection.amount,
+      })),
+    ],
+    made
+  );
+
+  return { stored, money, balanceOwed, corrections, corrected, payments };
+});
+
+/**
+ * A paid Bill as the API shows it: the Lines kept when it closed, so
+ * nothing reprices them, how it was paid, and each Correction since. The
+ * discount and the Overrides stay as they were made.
+ */
+export const paidBillView = Effect.fn("VenueObject.paidBillView")(function* (
   billId: BillIdType,
   sessionId: Option.Option<SessionId>
 ) {
-  // Only a paid Bill is shown this way, so a missing one is a bug.
-  const stored = Option.getOrThrow(yield* loadPaidBill(billId));
-  const money = billMoneyOf(stored.lines);
+  const { stored, money, balanceOwed, corrections, corrected, payments } =
+    yield* paidBillState(billId);
 
   const discount: Option.Option<BillDiscount> = Option.flatMap(
     yield* loadBillDiscount(billId),
@@ -400,8 +450,12 @@ const paidBillView = Effect.fn("VenueObject.paidBillView")(function* (
       })),
       change: stored.change,
       tip: stored.tip,
-      balanceOwed: yield* loadBalanceOwedOfBill(billId),
+      balanceOwed,
       writeOff: stored.writeOff,
+      corrections,
+      correctedTotal: corrected.total,
+      takenIn: corrected.takenIn,
+      paymentsInForce: payments,
     }),
   });
 });

@@ -28,6 +28,10 @@ import {
   toEventRow,
 } from "../src/venue/commands.ts";
 import {
+  CorrectBill,
+  ListPaidBills,
+} from "../src/venue/correction-commands.ts";
+import {
   CancelCounterSale,
   StartCounterSale,
 } from "../src/venue/counter-sale-commands.ts";
@@ -1128,6 +1132,26 @@ const cases = {
           balanceOwedId: balanceOwedId(world),
           left: 10_000,
           reason: "Dodi moved away",
+        })
+      ),
+  },
+  listPaidBills: {
+    reads: true,
+    call: async (world) =>
+      await world.venue.listPaidBills(
+        Schema.decodeSync(ListPaidBills)({ ...asAna, businessDay: null })
+      ),
+  },
+  correctBill: {
+    call: async (world, correlationId) =>
+      await world.venue.correctBill(
+        Schema.decodeSync(CorrectBill)({
+          ...asAna,
+          correlationId,
+          billId: world.idOf("SELECT id FROM bills WHERE label = 'Tab'"),
+          corrections: 0,
+          correction: { kind: "refund", method: "Cash", amount: 1000 },
+          reason: "Coffee was cold",
         })
       ),
   },
