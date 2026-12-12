@@ -8,29 +8,26 @@ Qulo is a real, free SaaS: anyone can sign up and run their hall on it. It is al
 
 ## How it works
 
+One Cloudflare Worker serves the web app, the API, the queue consumer and the cron jobs.
+
 ```mermaid
-flowchart LR
+flowchart TB
   tablet["Tablets and phones<br/>effect/ui web app"]
-
-  subgraph worker["One Cloudflare Worker"]
-    api["HTTP API<br/>effect/http-api"]
-    consumer["Queue consumer<br/>reports · receipts · email · cleanup"]
-    cron["Cron, every 15 min<br/>resend · sweep · expire demos"]
-  end
-
+  api["Worker: HTTP API<br/>effect/http-api"]
   venue[("VenueObject<br/>one Durable Object per Venue<br/>SQLite: state + Event log")]
-  queue[["Queue<br/>qulo-events"]]
-  d1[("D1<br/>users · memberships<br/>reports · receipts")]
+  queue[["Queue: qulo-events"]]
+  consumer["Worker: queue consumer<br/>reports · receipts · email · cleanup"]
+  d1[("D1<br/>users · memberships · reports · receipts")]
+  cron["Worker: cron, every 15 min<br/>resend · sweep · expire demos"]
 
   tablet -- "Commands" --> api
   api -- "RPC" --> venue
-  venue -. "live Board<br/>WebSocket" .-> tablet
-  venue -- "alarm sends<br/>unsent Events" --> queue
+  venue -. "live Board over WebSocket" .-> tablet
+  venue -- "alarm sends unsent Events" --> queue
   queue --> consumer
   consumer --> d1
-  api -- "reads" --> d1
+  api -- "reads reports, receipts" --> d1
   cron --> venue
-  cron --> d1
 ```
 
 - **Each Venue is one Durable Object.** Every write to a Venue is a Command that its `VenueObject` handles one at a time, so two cashiers can never start the same table twice. It writes the new state and the Events that describe the change in one SQLite transaction ([ADR 0002](./docs/adr/0002-one-durable-object-per-venue.md)).
