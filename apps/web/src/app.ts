@@ -115,7 +115,9 @@ export const AppNoDeps = Html.component({
                   )
               ),
       onSuccess: ({ value }) =>
-        Shell(h, { props: { user: value.user, route } }),
+        Shell(h, {
+          props: { user: value.user, demoEndsAt: value.demoEndsAt, route },
+        }),
     });
   },
 });

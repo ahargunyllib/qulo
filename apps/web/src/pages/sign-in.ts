@@ -283,6 +283,7 @@ export const SignInPageNoDeps = Html.component({
                         TurnstileWidget({
                           siteKey,
                           resets: model.turnstileResets,
+                          appearance: "always",
                         }).pipe(
                           Mount.map((token) =>
                             Message.ChangedTurnstileToken({

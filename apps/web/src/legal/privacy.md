@@ -18,7 +18,9 @@ This page says what Qulo keeps about you, why, who else handles it, and how to d
 
 **Receipts.** Each paid Bill gets a Receipt at a link that is hard to guess. Anyone with the link can open it without signing in, and it doesn’t expire. It shows the Venue’s receipt details, what was paid and how, and any change made later. It names no Member, and it leaves out the customer’s name and the reasons for changes.
 
-**Your IP address.** When you ask for a sign-in link, Qulo uses your IP address to limit how many requests one address can make in a minute. It also sends your IP address to Cloudflare Turnstile, which checks that you are a person. Qulo doesn’t store your IP address.
+**When you try the demo.** Qulo makes a temporary account for you, with no email address or name of yours, and a Demo venue with you as its Owner. A cookie keeps you signed in to it. The account, the Venue and everything you enter in it are deleted after 24 hours.
+
+**Your IP address.** When you ask for a sign-in link or start the demo, Qulo uses your IP address to limit how many requests one address can make in a minute. It also sends your IP address to Cloudflare Turnstile, which checks that you are a person. Qulo doesn’t store your IP address.
 
 **Logs.** Each request writes a line to Cloudflare’s Workers Logs: what was asked, the IDs of the User and the Venue, how long it took and whether it worked. We read the logs only to find and fix problems. Cloudflare can add technical details about the request, such as your IP address, and keeps the logs for a short time.
 

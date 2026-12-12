@@ -7,6 +7,7 @@ interface TurnstileScript {
     container: HTMLElement,
     options: {
       readonly sitekey: string;
+      readonly appearance: "always" | "interaction-only";
       readonly callback: (token: string) => void;
       readonly "expired-callback": () => void;
       readonly "error-callback": () => void;
@@ -56,12 +57,19 @@ const loadScript = Effect.callback<TurnstileScript>((resume) => {
 /**
  * Cloudflare's Turnstile widget. It reports a token once the check passes,
  * and none while there's no good token. Raise `resets` after a token is used:
- * each token works once.
+ * each token works once. With `interaction-only`, the widget shows only when
+ * the visitor has to do something.
  */
 export const TurnstileWidget = Mount.makeStream(
   "TurnstileWidget",
-  { args: { siteKey: Schema.String, resets: Schema.Number } },
-  (node: HTMLElement, { siteKey }, changes) =>
+  {
+    args: {
+      siteKey: Schema.String,
+      resets: Schema.Number,
+      appearance: Schema.Literals(["always", "interaction-only"]),
+    },
+  },
+  (node: HTMLElement, { siteKey, appearance }, changes) =>
     Stream.callback<Option.Option<string>>((queue) =>
       Effect.gen(function* () {
         Queue.offerUnsafe(queue, Option.none());
@@ -71,6 +79,7 @@ export const TurnstileWidget = Mount.makeStream(
           Effect.sync(() =>
             turnstile.render(node, {
               sitekey: siteKey,
+              appearance,
               callback: (token) => {
                 Queue.offerUnsafe(queue, Option.some(token));
               },

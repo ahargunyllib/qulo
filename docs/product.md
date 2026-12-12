@@ -128,7 +128,8 @@ Real nights go wrong: a cashier forgets to press start, a customer pays with the
 ### Try the demo
 
 - "Try the demo" on the landing page creates a **Demo venue** from seed data with no sign-up: tables, rates, a menu, live **Sessions** and two weeks of past sales.
-- The visitor is its **Owner**. The **Demo venue** is deleted after 24 hours, and the visitor with it.
+- One press opens the **Board**: the security check runs while the landing page is open and asks the visitor to do something only if Cloudflare is unsure. If the demo doesn't start, the page says why and the button tries again.
+- The visitor is its **Owner**. The **Demo venue** is deleted after 24 hours, and the visitor with it. A banner on every page of the demo says when, and that signing out leads to signing up.
 - The **Board** opens busy: four **Tables** playing, one **Package session** near its end, one **Session** that moved to VIP, one awaiting payment and one Reserved **Table**. The reports hold the 14 **Business days** before today.
 - At most 40 **Demo venues** start in 24 hours, so the demo stays inside the Free plan. Past that, the demo says to come back later or sign up.
 
