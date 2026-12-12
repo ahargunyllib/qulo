@@ -80,6 +80,8 @@ Use these words in code, events, the UI and docs. When a word under _Avoid_ show
 
 **Line**: One row of a **Bill**. _Avoid_: Item, entry
 
+**Discount**: An amount taken off a **Bill**'s subtotal, given as a percentage or an amount, with a reason, by a **Member** whose **Role** allows it. A **Bill** has at most one, which can change or come off until it is paid. An amount never takes off more than the subtotal. _Avoid_: Promo, markdown, voucher, rebate
+
 **Payment**: One amount received for a **Bill**, with its **Payment method**. A **Bill** can have several **Payments**. Qulo records them by hand and never moves money. _Avoid_: Transaction, charge
 
 **Payment method**: A way to pay that a **Venue** accepts, such as Cash, QRIS or an e-wallet. Each **Venue** keeps its own list. _Avoid_: Payment type, channel

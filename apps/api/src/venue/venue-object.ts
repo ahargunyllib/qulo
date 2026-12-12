@@ -12,6 +12,8 @@ import * as Str from "effect/String";
 
 import { Database } from "../database.ts";
 import {
+  ApplyDiscount,
+  applyDiscount,
   BillViewOutcome,
   ReadCounterSaleBill,
   readCounterSaleBill,
@@ -269,6 +271,8 @@ const decodeReadSessionBill = Schema.decodeUnknownEffect(ReadSessionBill);
 
 const decodeReadCounterSaleBill =
   Schema.decodeUnknownEffect(ReadCounterSaleBill);
+
+const decodeApplyDiscount = Schema.decodeUnknownEffect(ApplyDiscount);
 
 const decodeOverrideSessionTimes =
   Schema.decodeUnknownEffect(OverrideSessionTimes);
@@ -886,6 +890,15 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
           decodeReadCounterSaleBill(request).pipe(
             Effect.orDie,
             Effect.flatMap(readCounterSaleBill),
+            BillViewOutcome.to,
+            afterCall,
+            Effect.provide(services)
+          ),
+        /** Gives, changes or takes off a Bill's discount, and answers the Bill. */
+        applyDiscount: (command: typeof ApplyDiscount.Encoded) =>
+          decodeApplyDiscount(command).pipe(
+            Effect.orDie,
+            Effect.flatMap(applyDiscount),
             BillViewOutcome.to,
             afterCall,
             Effect.provide(services)

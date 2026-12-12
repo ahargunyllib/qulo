@@ -441,6 +441,7 @@ export const BoardViewNoDeps = Html.component({
     canOverrideTimes: Schema.Boolean,
     canAddOrders: Schema.Boolean,
     canVoidOrders: Schema.Boolean,
+    canApplyDiscounts: Schema.Boolean,
     canSetMenuAvailability: Schema.Boolean,
     canManageRates: Schema.Boolean,
     canManageTables: Schema.Boolean,
@@ -1482,6 +1483,7 @@ export const BoardViewNoDeps = Html.component({
               venueId: h.props.venueId,
               bill,
               timeZone: DateTime.zoneToString(read.timeZone),
+              canDiscount: h.props.canApplyDiscounts,
             },
           })
         );

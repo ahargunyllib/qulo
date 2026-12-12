@@ -7,6 +7,7 @@ import * as Str from "effect/String";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  ApplyDiscount,
   ReadCounterSaleBill,
   ReadSessionBill,
 } from "../src/venue/bill-commands.ts";
@@ -959,6 +960,20 @@ const cases = {
         Schema.decodeSync(ReadCounterSaleBill)({
           ...asAna,
           billId: counterSaleId(world),
+        })
+      ),
+  },
+  applyDiscount: {
+    call: async (world, correlationId) =>
+      await world.venue.applyDiscount(
+        Schema.decodeSync(ApplyDiscount)({
+          ...asAna,
+          correlationId,
+          billId: world.idOf(
+            "SELECT id FROM bills WHERE session_id IS NOT NULL"
+          ),
+          discount: { percent: 1000 },
+          reason: "Regular customer",
         })
       ),
   },

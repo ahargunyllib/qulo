@@ -25,6 +25,7 @@ import { Database } from "./database.ts";
 import * as Consumer from "./events/consumer.ts";
 import * as Mailer from "./mail/mailer.ts";
 import {
+  ApplyDiscount,
   BillViewOutcome,
   ReadCounterSaleBill,
   ReadSessionBill,
@@ -534,7 +535,7 @@ export default Cloudflare.Worker(
             ),
             Bills.layer.pipe(
               Layer.provide(
-                Layer.succeed(Bills.BillReads)({
+                Layer.succeed(Bills.BillCommands)({
                   readSessionBill: (request) =>
                     venues
                       .getByName(request.venueId)
@@ -548,6 +549,11 @@ export default Cloudflare.Worker(
                       .readCounterSaleBill(
                         Schema.encodeSync(ReadCounterSaleBill)(request)
                       )
+                      .pipe(Effect.orDie, Effect.flatMap(BillViewOutcome.from)),
+                  applyDiscount: (command) =>
+                    venues
+                      .getByName(command.venueId)
+                      .applyDiscount(Schema.encodeSync(ApplyDiscount)(command))
                       .pipe(Effect.orDie, Effect.flatMap(BillViewOutcome.from)),
                 })
               )

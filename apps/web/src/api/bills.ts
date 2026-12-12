@@ -48,3 +48,20 @@ export class GetCounterSaleBill extends UiHttpApi.QueryService<GetCounterSaleBil
     tags: [billTag],
   }
 ) {}
+
+/**
+ * Gives, changes or takes off the discount on an unpaid Bill, with a
+ * reason, for a Member with `apply-discounts`. Every Bill read reloads, and
+ * the live Board pushes a Playing Table's Bill so far. Fails with
+ * `VenueNotFound`, `NotAllowed`, `BillNotFound` or `DiscountUnchanged`.
+ */
+export class ApplyDiscount extends UiHttpApi.CommandService<ApplyDiscount>()(
+  "web/api/ApplyDiscount",
+  {
+    api: Api,
+    client: ApiClient,
+    group: "bills",
+    endpoint: "applyDiscount",
+    invalidates: () => [billTag],
+  }
+) {}

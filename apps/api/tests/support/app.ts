@@ -368,7 +368,7 @@ export const makeApp = (options: AppOptions = {}) => {
       ),
       Bills.layer.pipe(
         Layer.provide(
-          Layer.succeed(Bills.BillReads)({
+          Layer.succeed(Bills.BillCommands)({
             readSessionBill: (request) =>
               Effect.promise(
                 async () =>
@@ -380,6 +380,11 @@ export const makeApp = (options: AppOptions = {}) => {
                   await venueObject(request.venueId).readCounterSaleBill(
                     request
                   )
+              ).pipe(Effect.flatMap(BillViewOutcome.from)),
+            applyDiscount: (command) =>
+              Effect.promise(
+                async () =>
+                  await venueObject(command.venueId).applyDiscount(command)
               ).pipe(Effect.flatMap(BillViewOutcome.from)),
           })
         )

@@ -75,6 +75,9 @@ export const boardEffectOf = Match.type<VenueEvent>().pipe(
     // The "Awaiting payment" list shows the open Counter sales.
     "CounterSaleStarted.v1": () => "board" as const,
     "CounterSaleCancelled.v1": () => "board" as const,
+    // A Playing Table's card shows the Bill so far, after the discount.
+    "DiscountApplied.v1": () => "board" as const,
+    "DiscountRemoved.v1": () => "board" as const,
   })
 );
 

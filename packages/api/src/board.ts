@@ -1,5 +1,6 @@
 import type { Bill, SessionSegment, TableTime } from "@qulo/domain";
 import {
+  Discount,
   Package,
   PackageId,
   PackageName,
@@ -186,6 +187,8 @@ export const RunningSession = Schema.Struct({
   timesOverridden: Schema.Boolean,
   /** Food and drinks: what the Orders on its Bill that aren't voided cost. */
   ordersTotal: Rupiah,
+  /** The discount on its Bill, as given, which the Bill so far takes off. */
+  discount: Schema.OptionFromNullOr(Discount),
 });
 
 export type RunningSession = typeof RunningSession.Type;
@@ -319,14 +322,18 @@ export const estimateAt = (
 /**
  * A running Session's Bill so far, at `until`: the table time as
  * `estimateAt` prices it, food and drinks, then service charge, tax and
- * total rounding, with the Board's pricing settings, as `showBill` prices
- * the Bill the server shows. The Board carries only what the Orders cost,
- * not each Order, so they are one Line here. Service charge and tax read
- * only that sum, so the total is the same.
+ * total rounding, with the Board's pricing settings and the discount on
+ * its Bill, as `showBill` prices the Bill the server shows. The Board
+ * carries only what the Orders cost, not each Order, so they are one Line
+ * here. The discount, service charge and tax read only that sum, so the
+ * total is the same.
  */
 export const billEstimateAt = (
   board: Pick<Board, "pricing" | "rateRules">,
-  session: Pick<RunningSession, "pricedAs" | "segments" | "ordersTotal">,
+  session: Pick<
+    RunningSession,
+    "pricedAs" | "segments" | "ordersTotal" | "discount"
+  >,
   until: DateTime.Utc
 ): Bill =>
   showBill({
@@ -348,6 +355,7 @@ export const billEstimateAt = (
             },
           ]
         : [],
+    discount: session.discount,
     until,
   });
 
