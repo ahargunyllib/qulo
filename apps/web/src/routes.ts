@@ -24,6 +24,13 @@ export const AppRoute = Route.union({
       returnTo: Schema.optional(Schema.String),
     },
   }),
+  /**
+   * A Receipt, for anyone with its link: no sign-in (ADR 0012). The QR
+   * code on a paid Bill points here.
+   */
+  Receipt: Route.make("/receipts/:token", {
+    params: { token: Schema.String },
+  }),
   /** Where an Invite link points. The person joins only when they press Join. */
   Invite: Route.make("/invite", {
     search: { token: Schema.optional(Schema.String) },

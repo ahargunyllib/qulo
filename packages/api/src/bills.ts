@@ -19,6 +19,7 @@ import {
   PaymentId,
   PaymentMethodName,
   PaymentProblem,
+  ReceiptToken,
   Rupiah,
   SessionId,
   Timestamp,
@@ -202,6 +203,11 @@ export const PaidView = Schema.Struct({
       amount: PaymentAmount,
     })
   ),
+  /**
+   * What the Receipt's link ends in, `/receipts/<token>`, for anyone the
+   * customer shares it with. None for a Bill paid before Receipts (#103).
+   */
+  receiptToken: Schema.OptionFromNullOr(ReceiptToken),
 });
 
 export type PaidView = typeof PaidView.Type;

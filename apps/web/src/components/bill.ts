@@ -40,6 +40,7 @@ import {
 import { OverrideOrder } from "../api/orders.ts";
 import { CorrectionPanel } from "./correction.ts";
 import { rupiahText } from "./rate-windows.ts";
+import { ReceiptLink } from "./receipt-link.ts";
 
 /** Minutes as people say them: "45 min", "1 h", "1 h 17 min". */
 export const minutesText = (minutes: number) => {
@@ -2234,6 +2235,13 @@ export const BillPanelNoDeps = Html.component({
           onNone: () => null,
           onSome: correctionLines,
         }),
+        Option.match(
+          Option.flatMap(bill.paid, (paid) => paid.receiptToken),
+          {
+            onNone: () => null,
+            onSome: (token) => ReceiptLink(h, { key: token, props: { token } }),
+          }
+        ),
         model.history ? historyView(bill) : null,
         h.props.canDiscount && Option.isNone(bill.paid)
           ? discountArea(bill)

@@ -13,6 +13,7 @@ import { OperatorApiGroup } from "./operator.ts";
 import { OrdersApiGroup } from "./orders.ts";
 import { PackagesApiGroup } from "./packages.ts";
 import { RatesApiGroup } from "./rates.ts";
+import { ReceiptsApiGroup } from "./receipts.ts";
 import { ReservationsApiGroup } from "./reservations.ts";
 import { SystemApiGroup } from "./system.ts";
 import { TablesApiGroup } from "./tables.ts";
@@ -44,6 +45,8 @@ export * from "./packages.ts";
 
 export * from "./rates.ts";
 
+export * from "./receipts.ts";
+
 export * from "./reservations.ts";
 
 export * from "./system.ts";
@@ -69,4 +72,5 @@ export class Api extends HttpApi.make("Api")
   .add(RatesApiGroup)
   .add(InvitesApiGroup)
   .add(AccountApiGroup)
+  .add(ReceiptsApiGroup)
   .add(OperatorApiGroup) {}

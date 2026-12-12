@@ -112,7 +112,9 @@ const pageFor = (
           key: search.notice ?? "",
           props: { notice: search.notice },
         }),
+      // The App shows these without the Shell.
       MagicLink: () => HomePage(h, {}),
+      Receipt: () => HomePage(h, {}),
       NotFound: () => HomePage(h, {}),
     })
   );

@@ -2,6 +2,7 @@ import type { D1Client } from "@effect/sql-d1";
 import type {
   BillCorrected,
   BillPaid,
+  BillPaidV1,
   Revenue,
   SessionMoved,
   SessionStarted,
@@ -27,8 +28,8 @@ type Statements = readonly Statement.Statement<unknown>[];
 
 /**
  * The Events the reports Handler builds its read models from. Item sales
- * come from the billed Orders `BillPaid.v1` carries, so `OrderAdded.v1` and
- * `OrderVoided.v1` aren't needed. Table names come from the setup Events,
+ * come from the billed Orders `BillPaid.v1` and `BillPaid.v2` carry, so
+ * `OrderAdded.v1` and `OrderVoided.v1` aren't needed. Table names come from the setup Events,
  * because the read models are read without the VenueObject.
  */
 const wants: ReadonlySet<VenueEvent["type"]> = new Set([
@@ -39,6 +40,7 @@ const wants: ReadonlySet<VenueEvent["type"]> = new Set([
   "SessionStopped.v1",
   "SessionTimesOverridden.v1",
   "BillPaid.v1",
+  "BillPaid.v2",
   "BalanceOwedCollected.v1",
   "BalanceOwedWrittenOff.v1",
   "BillCorrected.v1",
@@ -207,7 +209,8 @@ export const make = (d1: D1Client.D1Client): Handler => {
     ...tableUsageOf(venueId, payload.sessionId),
   ];
 
-  const billPaid = ({ id, venueId, payload }: BillPaid) => [
+  // `BillPaid.v2` adds only the Receipt to `.v1`, which reports don't need.
+  const billPaid = ({ id, venueId, payload }: BillPaid | BillPaidV1) => [
     addRevenue(venueId, payload.businessDay, revenueOfBillPaid(payload)),
     // `WHERE true` tells SQLite the ON CONFLICT belongs to the INSERT.
     d1`INSERT INTO report_item_sales (
@@ -281,6 +284,7 @@ export const make = (d1: D1Client.D1Client): Handler => {
       "SessionStopped.v1": sessionStopped,
       "SessionTimesOverridden.v1": timesOverridden,
       "BillPaid.v1": billPaid,
+      "BillPaid.v2": billPaid,
       "BalanceOwedCollected.v1": ({ venueId, payload }) => [
         addRevenue(venueId, payload.businessDay, revenueOfCollection(payload)),
       ],

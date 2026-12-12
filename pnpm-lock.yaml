@@ -224,6 +224,9 @@ catalogs:
     ultracite:
       specifier: 8.3.2
       version: 8.3.2
+    uqr:
+      specifier: ^0.1.3
+      version: 0.1.3
     vite-plus:
       specifier: 1.9.0
       version: 1.9.0
@@ -323,6 +326,9 @@ importers:
       effect:
         specifier: 'catalog:'
         version: 4.2.1
+      uqr:
+        specifier: 'catalog:'
+        version: 0.1.3
     devDependencies:
       '@effect/tsgo':
         specifier: 'catalog:'
@@ -2848,6 +2854,9 @@ packages:
     resolution: {integrity: sha512-+QBBXBCvifc56fsbuxZQ6Sic3wqqc3WWaqxs58gvJrcOuN83HGTCwz3oS5phzU9LthRNE9VrJCFCLUgHeeFnfA==}
     engines: {node: '>=18'}
 
+  uqr@0.1.3:
+    resolution: {integrity: sha512-0rjE8iEJe4YmT9TOhwsZtqCMRLc5DXZUI2UEYUUg63ikBkqqE5EYWaI0etFe/5KUcmcYwLih2RND1kq+hrUJXA==}
+
   uuid@13.0.2:
     resolution: {integrity: sha512-vzi9uRZ926x4XV73S/4qQaTwPXM2JBj6/6lI/byHH1jOpCzb0zDbfytgA9LcN/hzb2l7WQSQnxITOVx5un/wGw==}
     hasBin: true
@@ -5316,6 +5325,8 @@ snapshots:
       pathe: 2.0.3
 
   unicorn-magic@0.3.0: {}
+
+  uqr@0.1.3: {}
 
   uuid@13.0.2: {}
 

@@ -6,6 +6,7 @@ import {
   PaymentAmount,
   PaymentId,
   PaymentMethodName,
+  ReceiptToken,
   Rupiah,
   Timestamp,
   UserId,
@@ -27,6 +28,7 @@ const PaidBillRow = Schema.Struct({
   businessDay: BusinessDay,
   changeGiven: Rupiah,
   tip: Rupiah,
+  receiptToken: Schema.NullOr(ReceiptToken),
 });
 
 const PaymentRow = Schema.Struct({
@@ -49,8 +51,8 @@ export interface PaymentToRecord {
 
 /**
  * Closes a Bill: keeps its Lines as they were paid, records its Payments,
- * its Balance owed or Write-off, and sets `paid_at`, which locks it. Call
- * it inside the Command's transaction.
+ * its Balance owed or Write-off and its Receipt's token, and sets
+ * `paid_at`, which locks it. Call it inside the Command's transaction.
  */
 export const closeBill = Effect.fn("VenueObject.closeBill")(function* (paid: {
   readonly billId: BillId;
@@ -64,6 +66,7 @@ export const closeBill = Effect.fn("VenueObject.closeBill")(function* (paid: {
   readonly businessDay: BusinessDay;
   readonly paidAt: string;
   readonly paidBy: UserId;
+  readonly receiptToken: ReceiptToken;
 }) {
   const sql = yield* SqlClient.SqlClient;
 
@@ -117,6 +120,7 @@ export const closeBill = Effect.fn("VenueObject.closeBill")(function* (paid: {
     businessDay: paid.businessDay,
     changeGiven: paid.change,
     tip: paid.tip,
+    receiptToken: paid.receiptToken,
   })} WHERE id = ${paid.billId}`;
 });
 
@@ -130,6 +134,8 @@ export interface StoredPaidBill {
   readonly change: number;
   readonly tip: number;
   readonly writeOff: Option.Option<typeof WriteOffRow.Type>;
+  /** None for a Bill paid before Receipts (#103). */
+  readonly receiptToken: Option.Option<ReceiptToken>;
 }
 
 /**
@@ -147,7 +153,8 @@ export const loadPaidBill = Effect.fn("VenueObject.loadPaidBill")(function* (
     Request: BillId,
     Result: PaidBillRow,
     execute: (id) => sql`
-      SELECT paid_at, paid_by, business_day, change_given, tip FROM bills
+      SELECT paid_at, paid_by, business_day, change_given, tip, receipt_token
+      FROM bills
       WHERE id = ${id} AND paid_at IS NOT NULL`,
   })(billId);
 
@@ -188,5 +195,6 @@ export const loadPaidBill = Effect.fn("VenueObject.loadPaidBill")(function* (
     change: bill.value.changeGiven,
     tip: bill.value.tip,
     writeOff,
+    receiptToken: Option.fromNullOr(bill.value.receiptToken),
   });
 });

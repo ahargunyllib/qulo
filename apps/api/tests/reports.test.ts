@@ -697,6 +697,41 @@ describe("The reports Handler", () => {
     expect(both.revenue.bills).toBe(4);
   });
 
+  it("builds the same read models from BillPaid.v1, which Bills paid before Receipts wrote", async () => {
+    const world = await night();
+    const current = readModels();
+
+    await current.receiveAll(world.messages);
+
+    // Each `BillPaid.v2` as the version before it: no Receipt, same fields.
+    const older = world.messages.map((body) => {
+      const sent = decodeSent(body);
+
+      return {
+        venueId: sent.venueId,
+        events: sent.events.map((json) => {
+          const event = decodeEvent(json);
+
+          if (event.type !== "BillPaid.v2") {
+            return json;
+          }
+
+          const { receipt: _receipt, ...payload } = event.payload;
+
+          return encodeEvent({ ...event, type: "BillPaid.v1", payload });
+        }),
+      } satisfies MessageBody;
+    });
+
+    expect(JSON.stringify(older)).toContain('"BillPaid.v1"');
+
+    const before = readModels();
+
+    await before.receiveAll(older);
+
+    expect(before.rows()).toStrictEqual(current.rows());
+  });
+
   it("waits for every part of a Session before it counts its table usage", async () => {
     const world = await night();
     const models = readModels();
@@ -754,7 +789,7 @@ describe("The reports Handler", () => {
       "BalanceOwedCollected.v1",
       "BalanceOwedWrittenOff.v1",
       "BillCorrected.v1",
-      "BillPaid.v1",
+      "BillPaid.v2",
       "SessionMoved.v1",
       "SessionStarted.v1",
       "SessionStopped.v1",
@@ -817,7 +852,7 @@ describe("The reports Handler", () => {
 
     const paid = events.find(
       (event): event is BillPaid =>
-        event.type === "BillPaid.v1" && Option.isSome(event.payload.sessionId)
+        event.type === "BillPaid.v2" && Option.isSome(event.payload.sessionId)
     );
 
     const overridden = events.find(

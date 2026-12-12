@@ -107,8 +107,9 @@ export const hasD1Rows = Match.type<VenueEvent>().pipe(
     "OrderOverridden.v1": () => false,
     "LineOverridden.v1": () => false,
     // A paid Bill lives only in the VenueObject. The reports and receipts
-    // Handlers (M4) read it from the queue.
+    // Handlers read it from the queue.
     "BillPaid.v1": () => false,
+    "BillPaid.v2": () => false,
     // A collection or a later Write-off adds to a paid Bill's history, which
     // lives only in the VenueObject. The reports Handler (M4) reads them
     // from the queue.
@@ -321,6 +322,7 @@ export const layer = Layer.effect(
         "OrderOverridden.v1": () => [],
         "LineOverridden.v1": () => [],
         "BillPaid.v1": () => [],
+        "BillPaid.v2": () => [],
         "BalanceOwedCollected.v1": () => [],
         "BalanceOwedWrittenOff.v1": () => [],
         "BillCorrected.v1": () => [],

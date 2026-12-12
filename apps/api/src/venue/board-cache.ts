@@ -86,6 +86,7 @@ export const boardEffectOf = Match.type<VenueEvent>().pipe(
     "LineOverridden.v1": () => "none" as const,
     // A paid Session or Counter sale leaves "Awaiting payment".
     "BillPaid.v1": () => "board" as const,
+    "BillPaid.v2": () => "board" as const,
     // A Balance owed is on a paid Bill, which the Board no longer shows.
     "BalanceOwedCollected.v1": () => "none" as const,
     "BalanceOwedWrittenOff.v1": () => "none" as const,

@@ -4,7 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   BalanceOwedCollected,
   BalanceOwedWrittenOff,
-  BillPaid,
+  BillPaidV1,
   correctionTotalsOf,
   itemSalesOf,
   noRevenue,
@@ -14,7 +14,7 @@ import {
   revenueOfWriteOff,
 } from "../src/index.ts";
 
-const paidPayload = Schema.decodeUnknownSync(BillPaid.fields.payload);
+const paidPayload = Schema.decodeUnknownSync(BillPaidV1.fields.payload);
 
 /**
  * A Session's Bill of Rp59,000 on Friday: Rp42,000 of table time and

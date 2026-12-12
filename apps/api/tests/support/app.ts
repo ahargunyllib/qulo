@@ -21,6 +21,7 @@ import type { GoogleClient } from "../../src/auth/google-sign-in.ts";
 import type { MessageBody } from "../../src/events/message.ts";
 import * as Mailer from "../../src/mail/mailer.ts";
 import * as Operator from "../../src/operator/http.ts";
+import * as Receipts from "../../src/receipts/http.ts";
 import {
   BalanceOwedOutcome,
   BalancesOwedOutcome,
@@ -195,7 +196,7 @@ export const makeApp = (options: AppOptions = {}) => {
   ).pipe(
     Layer.provide(SystemStub),
     Layer.provide(Venues.layer({ appUrl })),
-    Layer.provide(Account.layer),
+    Layer.provide([Account.layer, Receipts.layer]),
     Layer.provide(
       Operator.layer.pipe(
         Layer.provide([

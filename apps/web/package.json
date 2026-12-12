@@ -12,7 +12,8 @@
   "dependencies": {
     "@qulo/api": "catalog:",
     "@qulo/domain": "catalog:",
-    "effect": "catalog:"
+    "effect": "catalog:",
+    "uqr": "catalog:"
   },
   "devDependencies": {
     "@effect/tsgo": "catalog:",

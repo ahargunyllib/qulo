@@ -79,6 +79,9 @@ Defaults fit Indonesian venues: prices in rupiah, the Asia/Jakarta time zone, an
 - Closing stores every **Line** as it was paid. A later change of **Venue settings** never reprices it, and only a **Correction** changes it. No **Order**, **Discount** or **Override** is accepted after it.
 - Revenue counts on the **Business day** the **Bill** closes, not the day the **Session** started.
 - Show the **Receipt** as a link and a QR code. Print it from the browser.
+- The paid **Bill** shows its **Receipt** link and QR code at once. The customer scans it or the **Member** sends the link. The page needs no sign-in, never expires, and prints on a 58 or 80 mm receipt printer or on A4.
+- A **Receipt** shows the **Venue**'s **Receipt** details as they were when the **Bill** closed, the paid **Lines** with each **Table**'s times and minutes, the total, each **Payment**, the change, the **Tip**, and what was left as a **Balance owed** or written off. Below that it lists what happened since: each collection, later **Write-off** and **Correction**, and the corrected total.
+- A **Receipt** shows only its own **Bill**. It names no **Member**, and leaves out the customer's name and note on a **Balance owed** and every reason. A link that is wrong, or whose **Receipt** hasn't arrived yet, shows the same "on its way" page. A **Bill** paid before **Receipts** shipped has none.
 
 ### Fix mistakes
 
