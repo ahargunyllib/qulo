@@ -97,6 +97,9 @@ export const hasD1Rows = Match.type<VenueEvent>().pipe(
     // them from the queue in M4.
     "OrderAdded.v1": () => false,
     "OrderVoided.v1": () => false,
+    // A Counter sale is a Bill, which lives only in the VenueObject.
+    "CounterSaleStarted.v1": () => false,
+    "CounterSaleCancelled.v1": () => false,
   })
 );
 
@@ -294,6 +297,8 @@ export const layer = Layer.effect(
         "SessionTimesOverridden.v1": () => [],
         "OrderAdded.v1": () => [],
         "OrderVoided.v1": () => [],
+        "CounterSaleStarted.v1": () => [],
+        "CounterSaleCancelled.v1": () => [],
       })
     );
 

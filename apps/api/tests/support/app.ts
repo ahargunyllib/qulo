@@ -22,6 +22,11 @@ import * as Mailer from "../../src/mail/mailer.ts";
 import { WatchBoard } from "../../src/venue/board-feed.ts";
 import * as BoardLive from "../../src/venue/board-live-http.ts";
 import { fromSettingsOutcome } from "../../src/venue/commands.ts";
+import {
+  CancelledCounterSaleOutcome,
+  StartedCounterSaleOutcome,
+} from "../../src/venue/counter-sale-commands.ts";
+import * as CounterSales from "../../src/venue/counter-sale-http.ts";
 import { DeletedVenueOutcome } from "../../src/venue/delete-venue.ts";
 import * as Venues from "../../src/venue/http.ts";
 import {
@@ -342,6 +347,36 @@ export const makeApp = (options: AppOptions = {}) => {
                 async () =>
                   await venueObject(command.venueId).voidOrder(command)
               ).pipe(Effect.flatMap(BillOrdersOutcome.from)),
+            readCounterSaleOrders: (request) =>
+              Effect.promise(
+                async () =>
+                  await venueObject(request.venueId).readCounterSaleOrders(
+                    request
+                  )
+              ).pipe(Effect.flatMap(BillOrdersOutcome.from)),
+            addCounterSaleOrder: (command) =>
+              Effect.promise(
+                async () =>
+                  await venueObject(command.venueId).addCounterSaleOrder(
+                    command
+                  )
+              ).pipe(Effect.flatMap(BillOrdersOutcome.from)),
+          })
+        )
+      ),
+      CounterSales.layer.pipe(
+        Layer.provide(
+          Layer.succeed(CounterSales.CounterSaleCommands)({
+            startCounterSale: (command) =>
+              Effect.promise(
+                async () =>
+                  await venueObject(command.venueId).startCounterSale(command)
+              ).pipe(Effect.flatMap(StartedCounterSaleOutcome.from)),
+            cancelCounterSale: (command) =>
+              Effect.promise(
+                async () =>
+                  await venueObject(command.venueId).cancelCounterSale(command)
+              ).pipe(Effect.flatMap(CancelledCounterSaleOutcome.from)),
           })
         )
       ),

@@ -1,7 +1,8 @@
 import { BillOrders } from "@qulo/api";
-import type { BillId } from "@qulo/domain";
+import type { Actor } from "@qulo/domain";
 import {
   addOrder as addOrderAction,
+  BillId,
   can,
   CorrelationId,
   MenuItemId,
@@ -33,6 +34,7 @@ import {
   requireVenue,
   VenueGone,
 } from "./commands.ts";
+import { loadCounterSale } from "./counter-sale-rows.ts";
 import { loadMenuItems } from "./menu-rows.ts";
 import {
   insertOrder,
@@ -48,6 +50,8 @@ import { envelopeOf } from "./table-commands.ts";
  * The Order can't be read, added or voided.
  *
  * - `session-not-found`: the Venue has no Session with this id.
+ * - `counter-sale-not-found`: the Venue has no open Counter sale with this
+ *   id. It may be cancelled.
  * - `menu-item-not-found`: no active Menu item has this id. It may be
  *   archived.
  * - `menu-item-sold-out`: the Menu item is sold out.
@@ -59,6 +63,7 @@ export class OrderRejected extends Schema.TaggedError<OrderRejected>()(
   {
     problem: Schema.Literals([
       "session-not-found",
+      "counter-sale-not-found",
       "menu-item-not-found",
       "menu-item-sold-out",
       "order-not-found",
@@ -85,6 +90,31 @@ export class AddOrder extends Schema.Class<AddOrder>("AddOrder")({
   actorId: UserId,
   correlationId: CorrelationId,
   sessionId: SessionId,
+  menuItemId: MenuItemId,
+  quantity: OrderQuantity,
+  note: Schema.OptionFromNullOr(OrderNote),
+}) {}
+
+/** Read the Orders on an open Counter sale, for any Member who may see the Board. */
+export class ReadCounterSaleOrders extends Schema.Class<ReadCounterSaleOrders>(
+  "ReadCounterSaleOrders"
+)({
+  venueId: VenueId,
+  actorId: UserId,
+  billId: BillId,
+}) {}
+
+/**
+ * Add Order to an open Counter sale: one available Menu item, a quantity and
+ * an optional note, as for a Session.
+ */
+export class AddCounterSaleOrder extends Schema.Class<AddCounterSaleOrder>(
+  "AddCounterSaleOrder"
+)({
+  venueId: VenueId,
+  actorId: UserId,
+  correlationId: CorrelationId,
+  billId: BillId,
   menuItemId: MenuItemId,
   quantity: OrderQuantity,
   note: Schema.OptionFromNullOr(OrderNote),
@@ -129,6 +159,31 @@ const billOfSession = Effect.fn("VenueObject.billOfSession")(function* (
   return bill.value;
 });
 
+/**
+ * An open Counter sale's Bill. A cancelled one is gone: it takes no more
+ * Orders, and the Board no longer lists it.
+ */
+const billOfCounterSale = Effect.fn("VenueObject.billOfCounterSale")(function* (
+  billId: BillId
+) {
+  const sale = yield* loadCounterSale(billId);
+
+  if (Option.isNone(sale) || sale.value.cancelled) {
+    return yield* new OrderRejected({ problem: "counter-sale-not-found" });
+  }
+
+  return {
+    id: sale.value.id,
+    sessionId: Option.none<SessionId>(),
+    paid: sale.value.paid,
+  };
+});
+
+/** The Bill an Order goes on: a Session's, or an open Counter sale. */
+type BillTarget =
+  | { readonly _tag: "Session"; readonly sessionId: SessionId }
+  | { readonly _tag: "CounterSale"; readonly billId: BillId };
+
 /** A Bill's Orders and what the ones that aren't voided cost. */
 const billOrdersOf = Effect.fn("VenueObject.billOrdersOf")(function* (bill: {
   readonly id: BillId;
@@ -156,25 +211,39 @@ export const readSessionOrders = Effect.fn("VenueObject.readSessionOrders")(
   Effect.scoped
 );
 
+/** The Orders on an open Counter sale. Any Member who may see the Board may. */
+export const readCounterSaleOrders = Effect.fn(
+  "VenueObject.readCounterSaleOrders"
+)(function* (request: ReadCounterSaleOrders) {
+  const actor = yield* actorFor(request, { bill_id: request.billId });
+
+  yield* refuseUnless(can(actor, viewBoard, yield* loadVenueFacts()));
+
+  return yield* billOrdersOf(yield* billOfCounterSale(request.billId));
+}, Effect.scoped);
+
 /**
- * Add Order. In one transaction: the Session's Bill must not be paid,
- * checked by `can()` with the Permission, and the Menu item must be active
- * and available. Copies the Menu item's name and price into the Order, so a
- * later edit or archive never changes it, and writes `OrderAdded.v1`, which
- * changes the Board's food and drinks total.
+ * Adds an Order to the Bill of `target`, found inside the transaction: the
+ * Bill must not be paid, checked by `can()` with the Permission, and
+ * the Menu item must be active and available. Copies the Menu item's name
+ * and price into the Order, so a later edit or archive never changes it,
+ * and writes `OrderAdded.v1`, which changes the Board's food and drinks
+ * total.
  */
-export const addOrder = Effect.fn("VenueObject.addOrder")(function* (
-  command: AddOrder
+const addOrderTo = Effect.fn("VenueObject.addOrderTo")(function* (
+  command: {
+    readonly venueId: VenueId;
+    readonly actorId: UserId;
+    readonly correlationId: CorrelationId;
+    readonly menuItemId: MenuItemId;
+    readonly quantity: OrderQuantity;
+    readonly note: Option.Option<OrderNote>;
+  },
+  actor: Actor,
+  target: BillTarget
 ) {
   const sql = yield* SqlClient.SqlClient;
   const random = yield* SecureRandom.SecureRandom;
-
-  const actor = yield* actorFor(command, {
-    correlation_id: command.correlationId,
-    command: "AddOrder",
-    session_id: command.sessionId,
-    menu_item_id: command.menuItemId,
-  });
 
   const now = yield* DateTime.now;
   const envelope = yield* envelopeOf(command, now);
@@ -182,7 +251,10 @@ export const addOrder = Effect.fn("VenueObject.addOrder")(function* (
 
   return yield* sql.withTransaction(
     Effect.gen(function* () {
-      const bill = yield* billOfSession(command.sessionId);
+      const bill =
+        target._tag === "Session"
+          ? yield* billOfSession(target.sessionId)
+          : yield* billOfCounterSale(target.billId);
 
       yield* refuseUnless(
         can(actor, addOrderAction(bill.paid), yield* loadVenueFacts())
@@ -236,7 +308,51 @@ export const addOrder = Effect.fn("VenueObject.addOrder")(function* (
       return yield* billOrdersOf(bill);
     })
   );
+});
+
+/**
+ * Add Order. In one transaction: the Session's Bill must not be paid,
+ * checked by `can()` with the Permission, and the Menu item must be active
+ * and available. Copies the Menu item's name and price into the Order, so a
+ * later edit or archive never changes it, and writes `OrderAdded.v1`, which
+ * changes the Board's food and drinks total.
+ */
+export const addOrder = Effect.fn("VenueObject.addOrder")(function* (
+  command: AddOrder
+) {
+  const actor = yield* actorFor(command, {
+    correlation_id: command.correlationId,
+    command: "AddOrder",
+    session_id: command.sessionId,
+    menu_item_id: command.menuItemId,
+  });
+
+  return yield* addOrderTo(command, actor, {
+    _tag: "Session",
+    sessionId: command.sessionId,
+  });
 }, Effect.scoped);
+
+/**
+ * Add Order to a Counter sale, as to a Session's Bill. The Counter sale must
+ * be open: a cancelled one is refused as not found.
+ */
+export const addCounterSaleOrder = Effect.fn("VenueObject.addCounterSaleOrder")(
+  function* (command: AddCounterSaleOrder) {
+    const actor = yield* actorFor(command, {
+      correlation_id: command.correlationId,
+      command: "AddCounterSaleOrder",
+      bill_id: command.billId,
+      menu_item_id: command.menuItemId,
+    });
+
+    return yield* addOrderTo(command, actor, {
+      _tag: "CounterSale",
+      billId: command.billId,
+    });
+  },
+  Effect.scoped
+);
 
 /**
  * Void Order. In one transaction: the Order must exist and not be voided,

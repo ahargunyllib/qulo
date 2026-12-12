@@ -1,6 +1,7 @@
 import type { BillOrders, VenueMenu } from "@qulo/api";
 import type { MenuItem, OrderView } from "@qulo/domain";
 import {
+  BillId,
   MenuItemId,
   OrderId,
   OrderNoteInput,
@@ -15,7 +16,13 @@ import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { ListMenu, SetMenuItemAvailability } from "../api/menu.ts";
-import { AddOrder, GetSessionOrders, VoidOrder } from "../api/orders.ts";
+import {
+  AddCounterSaleOrder,
+  AddOrder,
+  GetCounterSaleOrders,
+  GetSessionOrders,
+  VoidOrder,
+} from "../api/orders.ts";
 import { rupiahText } from "./rate-windows.ts";
 
 const failedText =
@@ -54,6 +61,10 @@ const problemText = (failure: { readonly _tag: string }, name: string) => {
 
     case "SessionNotFound": {
       return "This Session is gone. Reload the Board.";
+    }
+
+    case "CounterSaleNotFound": {
+      return "This Counter sale is gone: someone cancelled it.";
     }
 
     case "OrderNotFound": {
@@ -127,9 +138,21 @@ export const OrdersMessage = UiSchema.TaggedEnum({
 
 const Message = OrdersMessage;
 
+/** Whose Orders the panel shows: a Session's Bill, or a Counter sale. */
+export const OrdersOf = Schema.Union([
+  Schema.TaggedStruct("Session", { sessionId: Schema.String }),
+  Schema.TaggedStruct("CounterSale", { billId: Schema.String }),
+]);
+
+export type OrdersOf = typeof OrdersOf.Type;
+
+/** The id of the Session or Counter sale whose Orders the panel shows. */
+const idOf = (bill: OrdersOf) =>
+  bill._tag === "Session" ? bill.sessionId : bill.billId;
+
 /**
- * The Orders on a Session's Bill, opened from a Playing Table's card or a
- * Session awaiting payment. Every Member who may see the Board sees them,
+ * The Orders on a Bill, opened from a Playing Table's card, a Session
+ * awaiting payment, or an open Counter sale. Every Member who may see the Board sees them,
  * voided ones struck through with why. A Member with `add-orders` picks an
  * available Menu item, a quantity and an optional note. Sold-out Menu items
  * are marked, and a Member with `set-menu-availability` flips one from here.
@@ -139,7 +162,7 @@ export const OrdersPanelNoDeps = Html.component({
   name: "OrdersPanel",
   props: Schema.Struct({
     venueId: Schema.String,
-    sessionId: Schema.String,
+    bill: OrdersOf,
     canAdd: Schema.Boolean,
     canVoid: Schema.Boolean,
     canSetAvailability: Schema.Boolean,
@@ -161,14 +184,30 @@ export const OrdersPanelNoDeps = Html.component({
   }),
   message: OrdersMessage,
   queries: {
-    orders: {
+    // Only the query of the panel's kind of Bill runs.
+    sessionOrders: {
       query: GetSessionOrders,
-      args: ($) => ({
-        params: {
-          venueId: VenueId.make($.props.venueId),
-          sessionId: SessionId.make($.props.sessionId),
-        },
-      }),
+      args: ($) =>
+        $.props.bill._tag === "Session"
+          ? {
+              params: {
+                venueId: VenueId.make($.props.venueId),
+                sessionId: SessionId.make($.props.bill.sessionId),
+              },
+            }
+          : undefined,
+    },
+    counterSaleOrders: {
+      query: GetCounterSaleOrders,
+      args: ($) =>
+        $.props.bill._tag === "CounterSale"
+          ? {
+              params: {
+                venueId: VenueId.make($.props.venueId),
+                billId: BillId.make($.props.bill.billId),
+              },
+            }
+          : undefined,
     },
     menu: {
       query: ListMenu,
@@ -228,25 +267,34 @@ export const OrdersPanelNoDeps = Html.component({
         });
       }
 
+      const venueId = VenueId.make($.props.venueId);
+
+      const payload = {
+        menuItemId: MenuItemId.make(picked),
+        quantity: quantity.value,
+        note,
+      };
+
+      const answered = Command.match({
+        onSuccess: () =>
+          Message.Added({ text: `Added ${quantity.value} × ${name}.` }),
+        onFailure: (failure: { readonly _tag: string }) =>
+          Message.NotAdded({ text: problemText(failure, name) }),
+      });
+
       return $.evolve({ adding: true, problem: null, notice: null }).run(
-        AddOrder.make({
-          params: {
-            venueId: VenueId.make($.props.venueId),
-            sessionId: SessionId.make($.props.sessionId),
-          },
-          payload: {
-            menuItemId: MenuItemId.make(picked),
-            quantity: quantity.value,
-            note,
-          },
-        }).pipe(
-          Command.match({
-            onSuccess: () =>
-              Message.Added({ text: `Added ${quantity.value} × ${name}.` }),
-            onFailure: (failure) =>
-              Message.NotAdded({ text: problemText(failure, name) }),
-          })
-        )
+        $.props.bill._tag === "Session"
+          ? AddOrder.make({
+              params: {
+                venueId,
+                sessionId: SessionId.make($.props.bill.sessionId),
+              },
+              payload,
+            }).pipe(answered)
+          : AddCounterSaleOrder.make({
+              params: { venueId, billId: BillId.make($.props.bill.billId) },
+              payload,
+            }).pipe(answered)
       );
     },
     Added: ($, { text }) =>
@@ -332,7 +380,7 @@ export const OrdersPanelNoDeps = Html.component({
     NotMarked: ($, { text }) => $.evolve({ marking: null, problem: text }),
   },
   view: (h, model) => {
-    const formId = `order-${h.props.sessionId}`;
+    const formId = `order-${idOf(h.props.bill)}`;
 
     const orderView = (order: OrderView) => {
       const voided = Option.getOrUndefined(order.voided);
@@ -615,7 +663,35 @@ export const OrdersPanelNoDeps = Html.component({
       );
     };
 
-    return AsyncResult.match(h.queries.orders, {
+    const billView = (bill: BillOrders) =>
+      h.div.class("stack orders").children(
+        model.notice === null
+          ? null
+          : h.p.class("notice").attr("role", "status").children(model.notice),
+        ordersView(bill),
+        model.problem === null
+          ? null
+          : h.p
+              .class("alert board-problem")
+              .attr("role", "alert")
+              .children(model.problem),
+        h.props.canAdd
+          ? AsyncResult.match(h.queries.menu, {
+              onInitial: () =>
+                h.p.class("loading").children("Loading the Menu…"),
+              onFailure: () =>
+                h.p
+                  .class("alert")
+                  .attr("role", "alert")
+                  .children(
+                    "Qulo couldn’t load the Menu. Check your internet connection and try again."
+                  ),
+              onSuccess: ({ value: menu }) => menuView(menu),
+            })
+          : null
+      );
+
+    const loaded = {
       onInitial: () => h.p.class("loading").children("Loading the Orders…"),
       onFailure: () =>
         h.p
@@ -624,39 +700,19 @@ export const OrdersPanelNoDeps = Html.component({
           .children(
             "Qulo couldn’t load the Orders. Check your internet connection and try again."
           ),
-      onSuccess: ({ value: bill }) =>
-        h.div.class("stack orders").children(
-          model.notice === null
-            ? null
-            : h.p.class("notice").attr("role", "status").children(model.notice),
-          ordersView(bill),
-          model.problem === null
-            ? null
-            : h.p
-                .class("alert board-problem")
-                .attr("role", "alert")
-                .children(model.problem),
-          h.props.canAdd
-            ? AsyncResult.match(h.queries.menu, {
-                onInitial: () =>
-                  h.p.class("loading").children("Loading the Menu…"),
-                onFailure: () =>
-                  h.p
-                    .class("alert")
-                    .attr("role", "alert")
-                    .children(
-                      "Qulo couldn’t load the Menu. Check your internet connection and try again."
-                    ),
-                onSuccess: ({ value: menu }) => menuView(menu),
-              })
-            : null
-        ),
-    });
+      onSuccess: ({ value }: { readonly value: BillOrders }) => billView(value),
+    };
+
+    return h.props.bill._tag === "Session"
+      ? AsyncResult.match(h.queries.sessionOrders, loaded)
+      : AsyncResult.match(h.queries.counterSaleOrders, loaded);
   },
 });
 
 export const OrdersPanel = OrdersPanelNoDeps.pipe(
   Component.provide(GetSessionOrders.layer),
+  Component.provide(GetCounterSaleOrders.layer),
+  Component.provide(AddCounterSaleOrder.layer),
   Component.provide(ListMenu.layer),
   Component.provide(AddOrder.layer),
   Component.provide(VoidOrder.layer),

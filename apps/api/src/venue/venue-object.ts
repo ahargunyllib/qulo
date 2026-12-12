@@ -32,6 +32,14 @@ import {
   VenueAlarm,
   VenueStorage,
 } from "./commands.ts";
+import {
+  CancelCounterSale,
+  cancelCounterSale,
+  CancelledCounterSaleOutcome,
+  StartCounterSale,
+  startCounterSale,
+  StartedCounterSaleOutcome,
+} from "./counter-sale-commands.ts";
 import * as D1Rows from "./d1-rows.ts";
 import {
   DeletedVenueOutcome,
@@ -95,9 +103,13 @@ import {
   setMenuItemAvailability,
 } from "./menu-commands.ts";
 import {
+  AddCounterSaleOrder,
+  addCounterSaleOrder,
   AddOrder,
   addOrder,
   BillOrdersOutcome,
+  ReadCounterSaleOrders,
+  readCounterSaleOrders,
   ReadSessionOrders,
   readSessionOrders,
   VoidOrder,
@@ -236,6 +248,15 @@ const decodeClearReservation = Schema.decodeUnknownEffect(ClearReservation);
 const decodeReadSessionOrders = Schema.decodeUnknownEffect(ReadSessionOrders);
 const decodeAddOrder = Schema.decodeUnknownEffect(AddOrder);
 const decodeVoidOrder = Schema.decodeUnknownEffect(VoidOrder);
+const decodeStartCounterSale = Schema.decodeUnknownEffect(StartCounterSale);
+const decodeCancelCounterSale = Schema.decodeUnknownEffect(CancelCounterSale);
+
+const decodeAddCounterSaleOrder =
+  Schema.decodeUnknownEffect(AddCounterSaleOrder);
+
+const decodeReadCounterSaleOrders = Schema.decodeUnknownEffect(
+  ReadCounterSaleOrders
+);
 
 const decodeOverrideSessionTimes =
   Schema.decodeUnknownEffect(OverrideSessionTimes);
@@ -819,6 +840,41 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
             Effect.orDie,
             Effect.flatMap(voidOrder),
             BillOrdersOutcome.to,
+            afterCall,
+            Effect.provide(services)
+          ),
+        readCounterSaleOrders: (
+          request: typeof ReadCounterSaleOrders.Encoded
+        ) =>
+          decodeReadCounterSaleOrders(request).pipe(
+            Effect.orDie,
+            Effect.flatMap(readCounterSaleOrders),
+            BillOrdersOutcome.to,
+            afterCall,
+            Effect.provide(services)
+          ),
+        addCounterSaleOrder: (command: typeof AddCounterSaleOrder.Encoded) =>
+          decodeAddCounterSaleOrder(command).pipe(
+            Effect.orDie,
+            Effect.flatMap(addCounterSaleOrder),
+            BillOrdersOutcome.to,
+            afterCall,
+            Effect.provide(services)
+          ),
+        /** Each Counter sale call answers an encoded outcome: its value, or why it was refused. */
+        startCounterSale: (command: typeof StartCounterSale.Encoded) =>
+          decodeStartCounterSale(command).pipe(
+            Effect.orDie,
+            Effect.flatMap(startCounterSale),
+            StartedCounterSaleOutcome.to,
+            afterCall,
+            Effect.provide(services)
+          ),
+        cancelCounterSale: (command: typeof CancelCounterSale.Encoded) =>
+          decodeCancelCounterSale(command).pipe(
+            Effect.orDie,
+            Effect.flatMap(cancelCounterSale),
+            CancelledCounterSaleOutcome.to,
             afterCall,
             Effect.provide(services)
           ),

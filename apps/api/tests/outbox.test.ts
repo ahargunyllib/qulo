@@ -14,6 +14,10 @@ import {
   ReadSettings,
   toEventRow,
 } from "../src/venue/commands.ts";
+import {
+  CancelCounterSale,
+  StartCounterSale,
+} from "../src/venue/counter-sale-commands.ts";
 import { DeleteVenue } from "../src/venue/delete-venue.ts";
 import {
   AcceptInvite,
@@ -40,7 +44,9 @@ import {
   SetMenuItemAvailability,
 } from "../src/venue/menu-commands.ts";
 import {
+  AddCounterSaleOrder,
   AddOrder,
+  ReadCounterSaleOrders,
   ReadSessionOrders,
   VoidOrder,
 } from "../src/venue/order-commands.ts";
@@ -198,7 +204,8 @@ const createRackAndRoll = (correlationId: string) =>
  * to 4, a Package and a Special date, and Spare has no Tables. The Floor
  * Role has no holders. A Session runs on Table 1 since 30 minutes ago, and
  * Table 2 is Reserved. The Menu has Drinks, with Iced tea and Coffee, and
- * Seasonal, with no Menu items. The Session's Bill has one Coffee.
+ * Seasonal, with no Menu items. The Session's Bill has one Coffee. A
+ * Counter sale, "Bar", is open with no Orders.
  */
 const rackAndRoll = async (): Promise<World> => {
   const world = blankWorld();
@@ -330,11 +337,20 @@ const rackAndRoll = async (): Promise<World> => {
       })
     )
   );
+  done(
+    await venue.startCounterSale(
+      Schema.decodeSync(StartCounterSale)({ ...base, label: "Bar" })
+    )
+  );
 
   venue.clock.advance(30);
 
   return world;
 };
+
+/** The open Counter sale's Bill. */
+const counterSaleId = (world: World) =>
+  world.idOf("SELECT id FROM bills WHERE session_id IS NULL");
 
 const tableId = (world: World, name: string) =>
   world.idOf("SELECT id FROM tables WHERE name = ?", name);
@@ -876,6 +892,49 @@ const cases = {
           correlationId,
           orderId: world.idOf("SELECT id FROM orders"),
           reason: "Customer changed their mind",
+        })
+      ),
+  },
+  startCounterSale: {
+    call: async (world, correlationId) =>
+      await world.venue.startCounterSale(
+        Schema.decodeSync(StartCounterSale)({
+          ...asAna,
+          correlationId,
+          label: "Pool side",
+        })
+      ),
+  },
+  cancelCounterSale: {
+    call: async (world, correlationId) =>
+      await world.venue.cancelCounterSale(
+        Schema.decodeSync(CancelCounterSale)({
+          ...asAna,
+          correlationId,
+          billId: counterSaleId(world),
+        })
+      ),
+  },
+  readCounterSaleOrders: {
+    reads: true,
+    call: async (world) =>
+      await world.venue.readCounterSaleOrders(
+        Schema.decodeSync(ReadCounterSaleOrders)({
+          ...asAna,
+          billId: counterSaleId(world),
+        })
+      ),
+  },
+  addCounterSaleOrder: {
+    call: async (world, correlationId) =>
+      await world.venue.addCounterSaleOrder(
+        Schema.decodeSync(AddCounterSaleOrder)({
+          ...asAna,
+          correlationId,
+          billId: counterSaleId(world),
+          menuItemId: menuItemId(world, "Iced tea"),
+          quantity: 1,
+          note: null,
         })
       ),
   },

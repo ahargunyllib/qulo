@@ -107,6 +107,13 @@ interface Actions {
   readonly MoveSession: object;
   readonly StopSession: object;
   readonly OverrideSessionTimes: BillState;
+  /** Start a Counter sale: a Bill for Orders with no Table or Session. */
+  readonly StartCounterSale: object;
+  /**
+   * Cancel a Counter sale that has no Orders, or only voided ones. Whether
+   * it has any is the VenueObject's check, not a Permission.
+   */
+  readonly CancelCounterSale: BillState;
   readonly AddOrder: BillState;
   readonly VoidOrder: BillState;
   readonly OverrideOrder: BillState;
@@ -278,6 +285,13 @@ const rules: Rules = {
   StopSession: (actor) => [needs(actor, "stop-sessions")],
   OverrideSessionTimes: (actor, action) => [
     needs(actor, "override-session-times"),
+    unpaid(action.billPaid),
+  ],
+  // A Counter sale is only a Bill for Orders, so whoever adds Orders may
+  // start one, and cancel it while nothing on it is billed.
+  StartCounterSale: (actor) => [needs(actor, "add-orders")],
+  CancelCounterSale: (actor, action) => [
+    needs(actor, "add-orders"),
     unpaid(action.billPaid),
   ],
   AddOrder: (actor, action) => [
