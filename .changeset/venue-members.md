@@ -1,5 +1,0 @@
----
-"api": minor
----
-
-Manage a Venue's Members. A Member with the `manage-members` Permission sees every Member at `/venues/:venueId/members`, the Owner first, with their Role, name or email, and join date. They can change a Member's Role and remove a Member. `can()` checks every change in the Worker and again in the VenueObject: nobody changes their own Role, nobody gives a Role that holds more than their own, and the Owner can't be removed or given another Role. The Owner hands over the Owner Role instead, to a Member who owns no other Venue, and picks the Role they keep. Any Member but the Owner can leave a Venue from its page. Changing a Role writes `MemberRoleChanged.v1`, removing or leaving writes `MemberRemoved.v1`, and handing over writes `OwnerHandedOver.v1`. The VenueObject copies each change to D1's `memberships` and `venues`, where a newer Event always wins, so a removed Member loses access on their next request. A Role that Members hold can now be deleted after moving them, and the Roles page links to the Members page to do it.

@@ -1,5 +1,0 @@
----
-"api": minor
----
-
-Start and stop Open sessions on the Board. The Board is now the Venue's main page, for any Member: every active Table in the Venue's order, grouped by Table type, as Free or Playing, with each running Session's time and an estimate of its table time so far. A Member with `start-sessions` starts a Session on a Free Table, and one with `stop-sessions` stops it. Two starts on the same Table at once let one through and refuse the other with "already playing". A Table type without Rate rules can't start a Session, and the Board points to the Rates page. Stopping prices the table time with the pricing engine, each Segment by the Rate rules version in force when it started and with the pricing settings at the stop, and keeps the Session awaiting payment in a short list on the Board. The VenueObject writes `SessionStarted.v1` and `SessionStopped.v1`. A Table with a running Session still can't be archived. Until the live Board, a tablet reads the Board after its own actions, on window focus and every 60 seconds.
