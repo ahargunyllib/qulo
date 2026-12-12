@@ -44,6 +44,7 @@ import {
   insertTableType,
   loadTables,
   loadTableTypes,
+  tablePositions,
 } from "./table-rows.ts";
 
 /**
@@ -574,9 +575,13 @@ export const reorderTables = Effect.fn("VenueObject.reorderTables")(function* (
         return tables;
       }
 
-      // Only the Tables whose place changed, so a small move writes few rows.
+      // Only the Tables whose stored position differs, so a small move writes
+      // few rows. An archived Table leaves a gap in the stored positions, so
+      // a Table can keep its place in the list and still need a new position.
+      const positions = yield* tablePositions();
+
       for (const [position, id] of command.tableIds.entries()) {
-        if (previous[position] !== id) {
+        if (positions.get(id) !== position) {
           yield* sql`UPDATE tables SET position = ${position} WHERE id = ${id}`;
         }
       }

@@ -17,6 +17,8 @@ const TableRow = Schema.Struct({
   tableTypeId: TableTypeId,
 });
 
+const PositionRow = Schema.Struct({ id: TableId, position: Schema.Int });
+
 /** The active Table types, oldest first. Archived ones are left out. */
 export const loadTableTypes = Effect.fn("VenueObject.loadTableTypes")(
   function* () {
@@ -53,6 +55,22 @@ export const loadTables = Effect.fn("VenueObject.loadTables")(function* () {
 
   return rows.map((row) => new Table(row));
 });
+
+/** Each active Table's position, by id. */
+export const tablePositions = Effect.fn("VenueObject.tablePositions")(
+  function* () {
+    const sql = yield* SqlClient.SqlClient;
+
+    const rows = yield* SqlSchema.findAll({
+      Request: Schema.Void,
+      Result: PositionRow,
+      execute: () => sql`
+        SELECT id, position FROM tables WHERE archived_at IS NULL`,
+    })(undefined);
+
+    return new Map(rows.map((row) => [row.id, row.position]));
+  }
+);
 
 /** Adds a Table type. Call it inside the Command's transaction. */
 export const insertTableType = Effect.fn("VenueObject.insertTableType")(
