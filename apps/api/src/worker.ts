@@ -550,7 +550,10 @@ export default Cloudflare.Worker(
                       venues
                         .getByName(request.venueId)
                         .readBoard(Schema.encodeSync(ReadBoard)(request))
-                        .pipe(Effect.orDie, Effect.flatMap(BoardOutcome.from)),
+                        .pipe(
+                          Effect.orDie,
+                          Effect.flatMap(BoardOutcome.fromEncoded)
+                        ),
                     startSession: (command) =>
                       venues
                         .getByName(command.venueId)
@@ -1039,11 +1042,6 @@ export default Cloudflare.Worker(
     };
   }).pipe(
     Effect.provide([
-      Cloudflare.Telemetry({
-        enabled: true,
-        headSamplingRate: 1,
-        persist: true,
-      }),
       Cloudflare.D1.QueryDatabaseBinding,
       Cloudflare.Queues.EventSourceLive,
       Cloudflare.Queues.WriteQueueBinding,

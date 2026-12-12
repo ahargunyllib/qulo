@@ -186,6 +186,26 @@ describe("Try the demo", () => {
     });
   });
 
+  // The Worker sends the VenueObject's encoded Board without decoding it, so
+  // the Board's encoding must be its JSON.
+  it("sends a busy Board as its JSON", async () => {
+    const app = makeApp();
+    const { venueId, cookie } = await startDemo(app);
+
+    const response = await app.call(`/api/venues/${venueId}/board`, {
+      cookie,
+    });
+
+    const body: unknown = await response.json();
+    const board = decodeBoard(body);
+    const json = Schema.encodeSync(Schema.toCodecJson(Board))(board);
+
+    expect({
+      body,
+      encoded: Schema.encodeSync(Board)(board),
+    }).toStrictEqual({ body: json, encoded: json });
+  });
+
   it("can start a Session at once", async () => {
     const app = makeApp();
     const { venueId, cookie } = await startDemo(app);

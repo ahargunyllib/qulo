@@ -726,6 +726,22 @@ CPU time in ms, median / max. Worker and `VenueObject` are separate invocations.
 
 **The push.** Building the **Board** for 30 **Tables** and sending it to 3 sockets adds about 3 ms to a **Command** in the `VenueObject`: start Open session 5 ms without a **Board** open, 8 ms with 3.
 
+### Profile of a warm request
+
+On 12 December 2026 we profiled warm requests in `alchemy dev` with the V8 inspector (#74). In `alchemy dev` the Worker and the `VenueObject` share one isolate, so each number below is their total busy time. That is about a third of what production reports for the same path.
+
+| Path                               | Before | After #74     |
+| ---------------------------------- | ------ | ------------- |
+| Read Board, 30 playing             | 6.6 ms | 3.5 to 4.4 ms |
+| Start and Stop a **Session**, each | 4.6 ms | 3.8 to 4.0 ms |
+| `GET /api/auth/me`                 | 1.4 ms | 1.4 ms        |
+
+What it found and what changed:
+
+- **Tracing was most of it.** `Cloudflare.Telemetry` installed a hook that ran on every step of every Effect, sampled or not: about 4 of the 6.6 ms of a Board read. The Worker no longer provides it. Nothing read the traces. Workers Logs stays on through `observability.logs` on the Worker, and the wide event lines carry the fields we use (see [Observability](#observability)).
+- **The Board went through Schema twice.** The Worker decoded the `VenueObject`'s encoded **Board** and `HttpApi` encoded it again, about 0.3 ms for 30 playing **Tables** in Node. The Board's encoding is its JSON, so the Worker now sends the `VenueObject`'s answer as it came. A test in `demo.test.ts` checks that the two encodings stay equal.
+- **What is left** is spread thin: the Effect runtime, D1's own binding code (about 0.5 ms a Board read, in workerd's `withSpan`), `JSON.stringify` of the answer, and the log line. In the `VenueObject`, the time zone lookups in `splitByTimeWindows` cost about 0.2 ms for 30 **Sessions**.
+
 ### Measure again
 
 1. Sign `wrangler` in to the Cloudflare account with the `workers_tail` scope: `wrangler login`, then `wrangler whoami`.

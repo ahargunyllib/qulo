@@ -34,6 +34,7 @@ import {
 } from "@qulo/domain";
 import { Context, Effect, Layer, Option } from "effect";
 import { SecureRandom } from "effect/crypto";
+import { HttpServerResponse } from "effect/http";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
 import * as WideEvent from "../wide-event.ts";
@@ -73,7 +74,13 @@ type Refusal =
 export class SessionCommands extends Context.Service<
   SessionCommands,
   {
-    readonly readBoard: (request: ReadBoard) => Effect.Effect<Board, Refusal>;
+    /**
+     * The Board as the VenueObject encoded it. Its encoding is the Board's
+     * JSON, so the Worker sends it on without decoding it (#74).
+     */
+    readonly readBoard: (
+      request: ReadBoard
+    ) => Effect.Effect<typeof Board.Encoded, Refusal>;
     readonly startSession: (
       command: StartSession
     ) => Effect.Effect<StartedSession, Refusal>;
@@ -283,7 +290,7 @@ const handlers = HttpApiBuilder.group(
       board: Effect.fn("api.board.board")(function* ({ params }) {
         const who = yield* member(params.venueId, viewBoard);
 
-        return yield* commands.readBoard(new ReadBoard(who)).pipe(
+        const board = yield* commands.readBoard(new ReadBoard(who)).pipe(
           Effect.catchTags({
             CommandRefused: notAllowed,
             VenueGone: venueGone,
@@ -295,6 +302,8 @@ const handlers = HttpApiBuilder.group(
             TimesRefused: Effect.die,
           })
         );
+
+        return HttpServerResponse.jsonUnsafe(board);
       }, Effect.scoped),
       startSession: Effect.fn("api.board.startSession")(function* ({
         params,

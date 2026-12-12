@@ -921,6 +921,16 @@ const outcomeOf = <A, I>(value: Schema.Codec<A, I>) => {
   const encode = Schema.encodeEffect(schema);
   const decode = Schema.decodeEffect(schema);
 
+  const refusalOf = (encoded: typeof schema.Encoded) =>
+    decode(encoded).pipe(
+      Effect.orDie,
+      Effect.flatMap((decoded) =>
+        decoded._tag === "Done"
+          ? Effect.die(new Error("A Done outcome is not a refusal"))
+          : Effect.fail(decoded)
+      )
+    );
+
   return {
     to: <E, R>(effect: Effect.Effect<A, Refusal | E, R>) =>
       requireVenue().pipe(
@@ -942,6 +952,14 @@ const outcomeOf = <A, I>(value: Schema.Codec<A, I>) => {
             : Effect.fail(decoded)
         )
       ),
+    /**
+     * The value as the VenueObject encoded it, for a read the Worker only
+     * passes on. It skips decoding the value and encoding it again.
+     */
+    fromEncoded: (encoded: typeof schema.Encoded) =>
+      encoded._tag === "Done"
+        ? Effect.succeed(encoded.value)
+        : refusalOf(encoded),
   };
 };
 
