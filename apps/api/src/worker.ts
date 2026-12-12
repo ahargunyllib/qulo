@@ -24,6 +24,7 @@ import * as Api from "./api.ts";
 import * as Auth from "./auth/auth.ts";
 import { sweepDeletedVenues } from "./cleanup/sweep.ts";
 import { Database } from "./database.ts";
+import * as DemoExpiry from "./demo/expiry.ts";
 import * as Demo from "./demo/http.ts";
 import * as Visitors from "./demo/visitors.ts";
 import * as Consumer from "./events/consumer.ts";
@@ -75,7 +76,12 @@ import {
   StartedCounterSaleOutcome,
 } from "./venue/counter-sale-commands.ts";
 import * as CounterSales from "./venue/counter-sale-http.ts";
-import { DeletedVenueOutcome, DeleteVenue } from "./venue/delete-venue.ts";
+import {
+  DeletedVenueOutcome,
+  DeleteVenue,
+  DemoVenueExpiry,
+  ExpireDemoVenue,
+} from "./venue/delete-venue.ts";
 import { CreateDemoVenue, DemoVenueSeeded } from "./venue/demo-commands.ts";
 import * as Venues from "./venue/http.ts";
 import {
@@ -278,9 +284,10 @@ export default Cloudflare.Worker(
       )
     );
 
-    // One cron for both jobs: an account has 5 Cron Triggers. Resends the
-    // Events an alarm missed, waking only the Venues D1 lists, and sweeps
-    // the rows of deleted Venues a few at a time.
+    // One cron for every job: an account has 5 Cron Triggers. Resends the
+    // Events an alarm missed, waking only the Venues D1 lists, sweeps the
+    // rows of deleted Venues a few at a time, and deletes expired Demo
+    // venues with their visitors.
     yield* Cloudflare.Workers.cron(Resend.resendSchedule, () =>
       Effect.all(
         [
@@ -301,8 +308,24 @@ export default Cloudflare.Worker(
               Effect.logError("Sweeping deleted Venues failed", cause)
             )
           ),
+          DemoExpiry.expireDemoVenues().pipe(
+            Effect.provideService(DemoExpiry.DemoVenues, {
+              expire: (command) =>
+                venues
+                  .getByName(command.venueId)
+                  .expireDemoVenue(Schema.encodeSync(ExpireDemoVenue)(command))
+                  .pipe(
+                    Effect.flatMap(Schema.decodeUnknownEffect(DemoVenueExpiry)),
+                    Effect.orDie
+                  ),
+            }),
+            Effect.provide(SecureRandom.layerWebCrypto),
+            Effect.catchCause((cause) =>
+              Effect.logError("Expiring Demo venues failed", cause)
+            )
+          ),
         ],
-        { concurrency: 2, discard: true }
+        { concurrency: 3, discard: true }
       ).pipe(Effect.provide(sqlLayer))
     );
 

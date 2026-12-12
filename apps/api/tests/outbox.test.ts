@@ -36,7 +36,7 @@ import {
   CancelCounterSale,
   StartCounterSale,
 } from "../src/venue/counter-sale-commands.ts";
-import { DeleteVenue } from "../src/venue/delete-venue.ts";
+import { DeleteVenue, ExpireDemoVenue } from "../src/venue/delete-venue.ts";
 import { CreateDemoVenue } from "../src/venue/demo-commands.ts";
 import {
   AcceptInvite,
@@ -453,6 +453,9 @@ const menuCategoryId = (world: World, name: string) =>
 const menuItemId = (world: World, name: string) =>
   world.idOf("SELECT id FROM menu_items WHERE name = ?", name);
 
+/** The worlds the Expire Demo venue case already made its Demo venue in. */
+const expiredDemos = new WeakSet<World>();
+
 interface Case {
   /** A read: it writes nothing at all, not even bookkeeping. */
   readonly reads?: true;
@@ -499,6 +502,29 @@ const cases = {
       );
 
       return { _tag: "Done" };
+    },
+  },
+  expireDemoVenue: {
+    blank: true,
+    call: async (world, correlationId) => {
+      // The first call makes a Demo venue that already expired.
+      if (!expiredDemos.has(world)) {
+        expiredDemos.add(world);
+        await world.venue.createDemoVenue(
+          Schema.decodeSync(CreateDemoVenue)({
+            venueId,
+            actorId: ana,
+            correlationId,
+            expiresAt: "2026-01-01T00:00:00.000Z",
+          })
+        );
+      }
+
+      const outcome = await world.venue.expireDemoVenue(
+        Schema.decodeSync(ExpireDemoVenue)({ venueId, correlationId })
+      );
+
+      return { _tag: outcome === "deleted" ? "Done" : outcome };
     },
   },
   getSettings: {
