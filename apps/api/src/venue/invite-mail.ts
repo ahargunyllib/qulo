@@ -1,38 +1,24 @@
 import type { InviteEmail } from "@qulo/api";
-import type { Email, RoleName, User, VenueName } from "@qulo/domain";
-import { Context, DateTime, Effect, Layer, Option, Redacted } from "effect";
+import { Context, DateTime, Effect, Layer, Redacted } from "effect";
 
 import { Mailer } from "../mail/mailer.ts";
 import { InviteDirectory } from "./invite-directory.ts";
+import { InviteSeal } from "./invite-seal.ts";
 
 /**
  * Invite emails a UTC day, for every Venue together. Resend Free sends 100 a
  * day, and sign-in keeps 80 of them for Magic links. Past the limit, the
  * Invite still works through its copied link.
  */
-const perDay = 20;
+export const invitesPerDay = 20;
 
-/** Builds Invite links and emails them, until M4 moves sending into a Handler. */
-export class InviteMail extends Context.Service<
-  InviteMail,
-  {
-    /** The link that opens an Invite: the only place its token appears. */
-    readonly linkFor: (token: Redacted.Redacted) => string;
-    /** Emails the link. Never fails: it says what happened instead. */
-    readonly send: (input: {
-      readonly to: Email;
-      readonly link: string;
-      readonly venueName: VenueName;
-      readonly roleName: RoleName;
-      readonly invitedBy: User;
-    }) => Effect.Effect<InviteEmail>;
-  }
->()("api/venue/InviteMail") {}
+/** The link that opens an Invite: the only place its token appears. */
+export const inviteLink = (appUrl: URL, token: Redacted.Redacted) => {
+  const link = new URL("/invite", appUrl);
+  link.searchParams.set("token", Redacted.value(token));
 
-export interface InviteMailOptions {
-  /** The web app's origin, which the link points to. Never taken from a request. */
-  readonly appUrl: URL;
-}
+  return link.toString();
+};
 
 /** Text a person typed, such as a Venue name, made safe inside HTML. */
 const escapeHtml = (text: string) =>
@@ -43,7 +29,8 @@ const escapeHtml = (text: string) =>
     .replaceAll('"', "&quot;")
     .replaceAll("'", "&#39;");
 
-const message = (input: {
+/** The invite email, as text and HTML. */
+export const inviteMessage = (input: {
   readonly link: string;
   readonly venueName: string;
   readonly roleName: string;
@@ -78,57 +65,51 @@ const message = (input: {
   };
 };
 
+/**
+ * Builds Invite links, and tells the inviter what will happen to the email.
+ * The `email` Handler sends it from `MemberInvited.v2` (#104).
+ */
+export class InviteMail extends Context.Service<
+  InviteMail,
+  {
+    readonly linkFor: (token: Redacted.Redacted) => string;
+    /**
+     * What will happen to the email of an Invite saved now: `not-set-up`
+     * without an email provider or `INVITE_TOKEN_KEY`, `limited` once
+     * today's invite emails ran out, else `sending`. The Handler decides
+     * again when it sends.
+     */
+    readonly outlook: Effect.Effect<InviteEmail>;
+  }
+>()("api/venue/InviteMail") {}
+
+export interface InviteMailOptions {
+  /** The web app's origin, which the link points to. Never taken from a request. */
+  readonly appUrl: URL;
+}
+
 export const layer = (options: InviteMailOptions) =>
   Layer.effect(
     InviteMail,
     Effect.gen(function* () {
       const mailer = yield* Mailer;
+      const seal = yield* InviteSeal;
       const directory = yield* InviteDirectory;
 
       return InviteMail.of({
-        linkFor: (token) => {
-          const link = new URL("/invite", options.appUrl);
-          link.searchParams.set("token", Redacted.value(token));
-
-          return link.toString();
-        },
-        send: Effect.fn("InviteMail.send")(function* (input) {
-          const now = yield* DateTime.now;
-
-          const sentToday = yield* directory.countSentSince(
-            DateTime.startOf(now, "day")
-          );
-
-          // The count includes this Invite once its D1 row is written.
-          if (sentToday > perDay) {
-            yield* Effect.logWarning("Invite emails hit the daily limit");
-
-            return "limited" as const;
+        linkFor: (token) => inviteLink(options.appUrl, token),
+        outlook: Effect.gen(function* () {
+          if (!(mailer.configured && seal.configured)) {
+            return "not-set-up" as const;
           }
 
-          return yield* mailer
-            .send({
-              to: input.to,
-              ...message({
-                link: input.link,
-                venueName: input.venueName,
-                roleName: input.roleName,
-                inviter: Option.getOrElse(
-                  input.invitedBy.name,
-                  () => input.invitedBy.email
-                ),
-              }),
-            })
-            .pipe(
-              Effect.as("sent" as const),
-              Effect.catchTag("MailNotSent", (failure) =>
-                Effect.succeed(
-                  failure.notConfigured
-                    ? ("not-set-up" as const)
-                    : ("failed" as const)
-                )
-              )
-            );
+          const emailedToday = yield* directory.countEmailedSince(
+            DateTime.startOf(yield* DateTime.now, "day")
+          );
+
+          return emailedToday >= invitesPerDay
+            ? ("limited" as const)
+            : ("sending" as const);
         }),
       });
     })

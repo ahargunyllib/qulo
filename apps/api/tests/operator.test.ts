@@ -10,8 +10,8 @@ import {
 import { ConfigProvider, Effect, Option, Schema } from "effect";
 import { describe, expect, it } from "vite-plus/test";
 
-import type { Handler } from "../src/events/handlers.ts";
-import { HandlerFailed } from "../src/events/handlers.ts";
+import type { Handler } from "../src/events/handler.ts";
+import { HandlerFailed } from "../src/events/handler.ts";
 import type { MessageBody } from "../src/events/message.ts";
 import * as Mailer from "../src/mail/mailer.ts";
 import * as Operator from "../src/operator/http.ts";

@@ -13,7 +13,7 @@ import {
 import { Correction, CorrectionId, CorrectionReason } from "./correction.ts";
 import { CounterSaleLabel } from "./counter-sale.ts";
 import { DiscountReason } from "./discount.ts";
-import { InviteId } from "./invite.ts";
+import { InviteId, SealedInviteToken } from "./invite.ts";
 import {
   MenuCategoryId,
   MenuCategoryName,
@@ -143,13 +143,39 @@ export type VenueSettingsChanged = typeof VenueSettingsChanged.Type;
  * A Member invited an email address to join the Venue with one of its Roles.
  * `tokenHash` is the SHA-256 of the Invite link's token, as hex: the token
  * itself is never stored. The Invite works until `expiresAt`.
+ *
+ * Written until #104, while the Worker emailed the link. It holds no way
+ * back to the link, so the `email` Handler doesn't want it.
  */
-export const MemberInvited = makeEvent("MemberInvited.v1", {
+const memberInvitedFields = {
   inviteId: InviteId,
   email: Email,
   roleId: RoleId,
   tokenHash: Schema.String,
   expiresAt: Timestamp,
+};
+
+export const MemberInvitedV1 = makeEvent(
+  "MemberInvited.v1",
+  memberInvitedFields
+);
+
+export type MemberInvitedV1 = typeof MemberInvitedV1.Type;
+
+/**
+ * A Member invited an email, as `MemberInvited.v1` says, with what the
+ * `email` Handler needs to send the link (#104). `sealedToken` is the
+ * link's token sealed with the Worker's `INVITE_TOKEN_KEY`
+ * (`SealedInviteToken`), so neither the log nor D1 holds the token in plain
+ * text. It is empty when no key was set up, and then no email goes out.
+ * `venueName` and `roleName` are the names when the Invite was sent, which
+ * the email shows.
+ */
+export const MemberInvited = makeEvent("MemberInvited.v2", {
+  ...memberInvitedFields,
+  roleName: RoleName,
+  venueName: VenueName,
+  sealedToken: Schema.OptionFromNullOr(SealedInviteToken),
 });
 
 export type MemberInvited = typeof MemberInvited.Type;
@@ -921,6 +947,7 @@ export const VenueEvent = Schema.Union([
   VenueCreatedV1,
   VenueCreated,
   VenueSettingsChanged,
+  MemberInvitedV1,
   MemberInvited,
   InviteRevoked,
   MemberJoined,

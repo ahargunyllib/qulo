@@ -11,7 +11,7 @@ import {
 import { DateTime, Effect, Match, Schema } from "effect";
 import type { Statement } from "effect/sql";
 
-import type { Handler } from "../events/handlers.ts";
+import type { Handler } from "../events/handler.ts";
 
 type Statements = readonly Statement.Statement<unknown>[];
 

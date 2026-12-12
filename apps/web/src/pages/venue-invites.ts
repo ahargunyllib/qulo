@@ -46,12 +46,12 @@ const sendProblemText: Record<SendProblem, string> = {
 };
 
 const emailText: Record<InviteEmailType, string> = {
-  sent: "We emailed the Invite. You can also copy the link and send it yourself.",
+  sending:
+    "We’re emailing the Invite. It should arrive within a minute. You can also copy the link and send it yourself.",
   "not-set-up":
-    "Email isn’t set up for Qulo yet, so we didn’t send an email. Copy the link and send it yourself, for example in a chat.",
+    "Email isn’t set up for Qulo yet, so we won’t send an email. Copy the link and send it yourself, for example in a chat.",
   limited:
-    "Qulo has sent all the invite emails it can today, so we didn’t send one. Copy the link and send it yourself.",
-  failed: "We couldn’t email the Invite. Copy the link and send it yourself.",
+    "Qulo has sent all the invite emails it can today, so we won’t send one. Copy the link and send it yourself.",
 };
 
 export const VenueInvitesMessage = UiSchema.TaggedEnum({
@@ -397,7 +397,7 @@ export const VenueInvitesPageNoDeps = Html.component({
                 .children(
                   h.h2.children(`Invite for ${model.sent.to}`),
                   h.p
-                    .class(model.sent.email === "sent" ? "notice" : "alert")
+                    .class(model.sent.email === "sending" ? "notice" : "alert")
                     .children(emailText[model.sent.email]),
                   h.div.class("field").children(
                     h.label

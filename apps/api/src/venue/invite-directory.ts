@@ -18,8 +18,11 @@ export class InviteDirectory extends Context.Service<
     readonly userForEmail: (
       email: Email
     ) => Effect.Effect<Option.Option<UserId>>;
-    /** How many Invites every Venue sent since `since`. */
-    readonly countSentSince: (since: DateTime.Utc) => Effect.Effect<number>;
+    /**
+     * How many invite emails the `email` Handler started to send since
+     * `since`, for every Venue together.
+     */
+    readonly countEmailedSince: (since: DateTime.Utc) => Effect.Effect<number>;
   }
 >()("api/venue/InviteDirectory") {}
 
@@ -41,11 +44,11 @@ export const layer = Layer.effect(
       execute: (email) => sql`SELECT id FROM users WHERE email = ${email}`,
     });
 
-    const countSentSince = SqlSchema.findOne({
+    const countEmailedSince = SqlSchema.findOne({
       Request: Schema.String,
       Result: Schema.Struct({ sent: Schema.Number }),
       execute: (since) =>
-        sql`SELECT COUNT(*) AS sent FROM invites WHERE created_at >= ${since}`,
+        sql`SELECT COUNT(*) AS sent FROM invite_emails WHERE claimed_at >= ${since}`,
     });
 
     return InviteDirectory.of({
@@ -59,8 +62,8 @@ export const layer = Layer.effect(
           Effect.map(Option.map((row) => row.id)),
           Effect.orDie
         ),
-      countSentSince: (since) =>
-        countSentSince(DateTime.formatIso(since)).pipe(
+      countEmailedSince: (since) =>
+        countEmailedSince(DateTime.formatIso(since)).pipe(
           Effect.map((row) => row.sent),
           Effect.orDie
         ),

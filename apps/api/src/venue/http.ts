@@ -60,6 +60,7 @@ import {
 } from "./invite-commands.ts";
 import * as InviteDirectory from "./invite-directory.ts";
 import * as InviteMail from "./invite-mail.ts";
+import { InviteSeal } from "./invite-seal.ts";
 import type { MemberRejected, MembersOfVenue } from "./member-commands.ts";
 import {
   ChangeMemberRole,
@@ -233,6 +234,7 @@ const handlers = HttpApiBuilder.group(
     const memberships = yield* Memberships.Memberships;
     const directory = yield* InviteDirectory.InviteDirectory;
     const inviteMail = yield* InviteMail.InviteMail;
+    const seal = yield* InviteSeal;
     const random = yield* SecureRandom.SecureRandom;
 
     const tokens = yield* Effect.context<
@@ -571,6 +573,9 @@ const handlers = HttpApiBuilder.group(
           tokens
         );
 
+        // Only the `email` Handler can open it, to send the link.
+        const sealedToken = yield* seal.seal(token, membership.venue.id);
+
         yield* Effect.annotateLogsScoped({ correlation_id: correlationId });
 
         const invite = yield* commands
@@ -582,6 +587,7 @@ const handlers = HttpApiBuilder.group(
               email: payload.email,
               roleId: payload.roleId,
               tokenHash,
+              sealedToken,
               invitedUserId: yield* directory.userForEmail(payload.email),
             })
           )
@@ -593,19 +599,12 @@ const handlers = HttpApiBuilder.group(
             })
           );
 
-        const link = inviteMail.linkFor(token);
-
-        const email = yield* inviteMail.send({
-          to: invite.email,
-          link,
-          venueName: membership.venue.name,
-          roleName: invite.role.name,
-          invitedBy: user,
-        });
+        // The `email` Handler sends it from `MemberInvited.v2`.
+        const email = yield* inviteMail.outlook;
 
         yield* Effect.annotateLogsScoped({ invite_email: email });
 
-        return { invite, link, email };
+        return { invite, link: inviteMail.linkFor(token), email };
       }, Effect.scoped),
       revokeInvite: Effect.fn("api.venues.revokeInvite")(function* ({
         params,
@@ -1034,8 +1033,8 @@ const invitesHandlers = HttpApiBuilder.group(
 );
 
 /**
- * The `venues` and `invites` endpoints. Needs VenueCommands, the Mailer, a
- * SQL client on D1, SecureRandom and Digest.
+ * The `venues` and `invites` endpoints. Needs VenueCommands, the Mailer,
+ * the InviteSeal, a SQL client on D1, SecureRandom and Digest.
  */
 export const layer = (options: InviteMail.InviteMailOptions) =>
   Layer.merge(handlers, invitesHandlers).pipe(

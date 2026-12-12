@@ -32,7 +32,7 @@ Defaults fit Indonesian venues: prices in rupiah, the Asia/Jakarta time zone, an
 - Create a **Venue**. The creator becomes its **Owner**.
 - Answer setup: each business rule is a **Venue setting**, explained in plain words with the usual answer already selected. Every answer can change later. See [Venue settings](#venue-settings).
 - Make **Roles** from a list of **Permissions**. Every **Venue** starts with an Admin and a Cashier **Role**, which it can edit or delete.
-- Invite staff by email with a **Role**. They accept by signing in.
+- Invite staff by email with a **Role**. Qulo emails the link within about a minute, and the inviter can also copy it. They accept by signing in.
 - See every **Member** with their **Role**, change a **Member**'s **Role**, or remove a **Member**. The **Owner** can't be removed or given another **Role**.
 - Set up **Table types**, **Tables**, **Rate rules**, **Special dates** and **Packages**. Setup gives each **Table type** one hourly rate for the whole week, Rp30,000 suggested. On the Rates page, a **Member** with the `manage-rates` **Permission** splits the week into **Time windows** for day and night rates, and adds **Special dates**, each with its own **Time windows**. A **Table type** added later gets its rate in the same form. Saving is refused while any minute has no rate or more than one, and the times are named. A change to **Rate rules** prices **Sessions** from then on and never reprices a stopped **Session**. Setup suggests one **Table type**, Regular, with four **Tables** named 1 to 4, which the **Venue** can change. Removing a **Table** or **Table type** archives it, so past **Sessions** still name it.
 - A **Package** has a name, one **Table type**, a play time from 1 minute to 24 hours, a price, and an hourly rate for time played past it, used when the **Venue** prices that time at the **Package**'s own hourly rate. Left blank, that rate is the **Package**'s price per hour. A **Venue** starts with no **Packages**: setup doesn't ask for them. Archiving a **Package** hides it for new **Sessions**, and **Sessions** that already started keep the terms they copied.
@@ -118,7 +118,7 @@ Real nights go wrong: a cashier forgets to press start, a customer pays with the
 
 ### Leave
 
-- The **Owner** can delete the **Venue**. All of its data is erased.
+- The **Owner** can delete the **Venue**. It disappears at once, and all of its data is erased soon after.
 - The **Owner** can hand the **Owner** **Role** to another **Member** who owns no other **Venue**, and picks the **Role** they keep.
 - A **Member** can leave a **Venue** on their own. The **Owner** hands over the **Owner** **Role** first.
 - A **User** can delete their account. An **Owner** must hand over the **Role** or delete the **Venue** first.

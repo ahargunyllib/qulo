@@ -15,6 +15,7 @@ import {
   Membership,
   RoleId,
   RoleName,
+  SealedInviteToken,
   Timestamp,
   UserId,
   Venue,
@@ -71,6 +72,11 @@ export class InviteMember extends Schema.Class<InviteMember>("InviteMember")({
   roleId: RoleId,
   /** The SHA-256 of the link's token. The Worker keeps the token to send it. */
   tokenHash: Schema.String,
+  /**
+   * The token sealed with the Worker's `INVITE_TOKEN_KEY`, for the `email`
+   * Handler. Empty when no key is set up, and then no email goes out.
+   */
+  sealedToken: Schema.OptionFromNullOr(SealedInviteToken),
   /** The User with this email, read by the Worker from D1, if there is one. */
   invitedUserId: Schema.OptionFromNullOr(UserId),
 }) {}
@@ -238,7 +244,8 @@ const acceptDecision = (actor: Actor, invited: Email, email: Email) =>
 
 /**
  * Invite Member. Checks `can()` with the Role's Permissions, then writes the
- * Invite and `MemberInvited.v1` in one transaction, then the D1 rows.
+ * Invite and `MemberInvited.v2` in one transaction, then the D1 rows. The
+ * `email` Handler sends the link from the Event.
  */
 export const inviteMember = Effect.fn("VenueObject.inviteMember")(function* (
   command: InviteMember
@@ -288,6 +295,12 @@ export const inviteMember = Effect.fn("VenueObject.inviteMember")(function* (
   const inviteId = InviteId.make(yield* random.uuidV7());
   const expiresAt = DateTime.addDuration(now, inviteLifetime);
 
+  const venue = yield* SqlSchema.findOne({
+    Request: Schema.Void,
+    Result: Schema.Struct({ name: VenueName }),
+    execute: () => sql`SELECT name FROM venue`,
+  })(undefined);
+
   const event = MemberInvited.make({
     id: EventId.make(yield* random.uuidV7()),
     venueId: command.venueId,
@@ -300,6 +313,9 @@ export const inviteMember = Effect.fn("VenueObject.inviteMember")(function* (
       roleId: role.value.id,
       tokenHash: command.tokenHash,
       expiresAt,
+      roleName: role.value.name,
+      venueName: venue.name,
+      sealedToken: command.sealedToken,
     },
   });
 

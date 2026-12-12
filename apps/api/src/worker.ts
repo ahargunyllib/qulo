@@ -22,6 +22,7 @@ import * as Turnstile from "./abuse/turnstile.ts";
 import * as Account from "./account/http.ts";
 import * as Api from "./api.ts";
 import * as Auth from "./auth/auth.ts";
+import { sweepDeletedVenues } from "./cleanup/sweep.ts";
 import { Database } from "./database.ts";
 import * as Consumer from "./events/consumer.ts";
 import * as FailedMessages from "./events/failed-messages.ts";
@@ -85,6 +86,7 @@ import {
   RevokedOutcome,
   RevokeInvite,
 } from "./venue/invite-commands.ts";
+import * as InviteSeal from "./venue/invite-seal.ts";
 import {
   ChangeMemberRole,
   HandOverOwner,
@@ -232,6 +234,7 @@ export default Cloudflare.Worker(
     const mailerOptions = yield* Mailer.config;
     const turnstileKeys = yield* Turnstile.config;
     const operatorIds = yield* Operator.config;
+    const inviteTokenKey = yield* InviteSeal.config;
     // The operator page sends a dead letter to `qulo-events` again.
     const replayQueue = yield* Cloudflare.Queues.WriteQueue(Events);
 
@@ -248,31 +251,54 @@ export default Cloudflare.Worker(
       transformResultNames: Str.snakeToCamel,
     });
 
+    // Seals Invite links for `MemberInvited.v2`, and opens them to email.
+    const inviteSeal = InviteSeal.layer(inviteTokenKey);
+
     // Passes each Event to the Handlers that want it, and stores dead letters.
     yield* Consumer.consume(
       events,
       deadEvents,
-      Layer.mergeAll(Handlers.layer, FailedMessages.layer).pipe(
+      Layer.mergeAll(
+        Handlers.layer({ appUrl: authOptions.magicLinks.appUrl }),
+        FailedMessages.layer
+      ).pipe(
+        Layer.provide([
+          Mailer.resend(mailerOptions).pipe(
+            Layer.provide(FetchHttpClient.layer)
+          ),
+          inviteSeal,
+        ]),
         Layer.provideMerge(sqlLayer),
         Layer.provide(Digest.layerWebCrypto)
       )
     );
 
-    // Resends the Events an alarm missed, waking only the Venues D1 lists.
+    // One cron for both jobs: an account has 5 Cron Triggers. Resends the
+    // Events an alarm missed, waking only the Venues D1 lists, and sweeps
+    // the rows of deleted Venues a few at a time.
     yield* Cloudflare.Workers.cron(Resend.resendSchedule, () =>
-      Resend.resendMissed().pipe(
-        Effect.provide(sqlLayer),
-        Effect.provideService(Resend.VenueOutboxes, {
-          resend: (venueId) =>
-            venues
-              .getByName(venueId)
-              .resendEvents({ venueId })
-              .pipe(Effect.orDie),
-        }),
-        Effect.catchCause((cause) =>
-          Effect.logError("Resending missed Events failed", cause)
-        )
-      )
+      Effect.all(
+        [
+          Resend.resendMissed().pipe(
+            Effect.provideService(Resend.VenueOutboxes, {
+              resend: (venueId) =>
+                venues
+                  .getByName(venueId)
+                  .resendEvents({ venueId })
+                  .pipe(Effect.orDie),
+            }),
+            Effect.catchCause((cause) =>
+              Effect.logError("Resending missed Events failed", cause)
+            )
+          ),
+          sweepDeletedVenues().pipe(
+            Effect.catchCause((cause) =>
+              Effect.logError("Sweeping deleted Venues failed", cause)
+            )
+          ),
+        ],
+        { concurrency: 2, discard: true }
+      ).pipe(Effect.provide(sqlLayer))
     );
 
     return {
@@ -874,7 +900,7 @@ export default Cloudflare.Worker(
             })
           ),
           Layer.provide(Auth.layer(authOptions)),
-          Layer.provide(Mailer.resend(mailerOptions)),
+          Layer.provide([Mailer.resend(mailerOptions), inviteSeal]),
           Layer.provide(Guard.layer),
           Layer.provide(Turnstile.layer(turnstileKeys)),
           Layer.provide(

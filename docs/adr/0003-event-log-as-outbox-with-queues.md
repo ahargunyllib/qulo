@@ -15,7 +15,7 @@ Cloudflare Queues have been part of the Workers Free plan since February 2026, w
 
 ## Consequences
 
-- Every **Handler** must give the same result when it sees an event twice. Tests replay messages to prove it.
+- Every **Handler** must give the same result when it sees an event twice. Tests replay messages to prove it. A **Handler** with a side effect outside D1, such as the `email` **Handler**, can't commit it with its `handled_events` row. It claims the work in D1 first and calls the outside service with an idempotency key from the **Event** id ([Invite emails](../architecture.md#invite-emails)).
 - Event schemas are a permanent contract. Types are versioned, such as `SessionStarted.v1`. Merged versions never change, and CI checks this.
 - Read models lag a few seconds behind. The **Receipt** page says the **Receipt** is on its way until its snapshot arrives.
 - Queue messages are kept for 24 hours on the Free plan, so a long outage of the consumer needs the cron resend to recover.

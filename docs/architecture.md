@@ -48,7 +48,7 @@ Qulo is one Cloudflare Worker written in Effect 4. Each **Venue** has a Durable 
 - **`/api`** checks the auth session, looks up the user's **Role** in the venue, and forwards **Commands** to that venue's `VenueObject`. Reads for reports and receipts go to D1 and never touch the `VenueObject`.
 - **The `VenueObject`** handles **Commands** one at a time. It checks the policy, writes state and **Events** in one SQLite transaction, pushes the change to every connected **Board**, and sets an alarm to send the events on.
 - **The queue consumer** receives batches of **Events** and passes each one to every **Handler** that wants it. A second consumer stores the **Dead letters** from `qulo-events-dlq` in D1, for the hidden operator page.
-- **Cron** runs every 15 minutes. It wakes the **Venues** that D1 lists with old unsent events, never every **Venue**. From M5 it also deletes expired **Demo venues**.
+- **Cron** runs every 15 minutes. It wakes the **Venues** that D1 lists with old unsent events, never every **Venue**, and erases the D1 rows of up to 2 deleted **Venues** (see [Deleting a Venue](#deleting-a-venue)). From M5 it also deletes expired **Demo venues**.
 
 ## Repository layout
 
@@ -135,7 +135,8 @@ These are the **Events** a **Venue** writes at the end of M2, the **Board**, and
 | Venue | `VenueDeleted.v1` | The **Owner** deleted the **Venue**. Every later **Command** and read is refused as not found. |
 | Roles and Members | `RoleSaved.v1` | A **Member** made a **Role** or edited one, with the **Role** before an edit. |
 | Roles and Members | `RoleDeleted.v1` | A **Member** deleted a **Role** that no **Member** or pending **Invite** held. |
-| Roles and Members | `MemberInvited.v1` | A **Member** invited an email with a **Role**. Holds the hash of the link's token, never the token. |
+| Roles and Members | `MemberInvited.v1` | A **Member** invited an email with a **Role**, before #104. Holds the hash of the link's token, never the token. Kept so old logs still decode. |
+| Roles and Members | `MemberInvited.v2` | A **Member** invited an email with a **Role**: the hash of the link's token, the token sealed with `INVITE_TOKEN_KEY` (null without the key), and the names of the **Role** and the **Venue**, so the `email` **Handler** can write the email. Never the token in plain text. |
 | Roles and Members | `InviteRevoked.v1` | A **Member** revoked a pending **Invite**, so its link stops working. |
 | Roles and Members | `MemberJoined.v1` | A **User** accepted an **Invite** and became a **Member** with its **Role**. |
 | Roles and Members | `MemberRoleChanged.v1` | A **Member** gave another **Member** a different **Role**. |
@@ -179,11 +180,12 @@ These are the **Events** a **Venue** writes at the end of M2, the **Board**, and
 
 ### Handlers
 
-A **Handler** names the **Event** types it wants and, for each **Event** it is given, answers the D1 writes that **Event** makes. It writes nothing itself. Built in #101. The registry in `apps/api/src/events/handlers.ts` runs `reports` (#102) and `receipts` (#103), and #104 adds the others.
+A **Handler** names the **Event** types it wants and, for each **Event** it is given, answers the D1 writes that **Event** makes. It writes nothing itself. Built in #101. The registry in `apps/api/src/events/handlers.ts` runs `reports` (#102), `receipts` (#103), `email` and `cleanup` (#104).
 
 - **Per message.** The consumer decodes the message as `EventMessage`, then pairs each **Event** with every **Handler** that wants it. With no pair, it reads and writes nothing. Otherwise it reads every `handled_events` row for the message's **Events** in one query, with the ids as one JSON array, and skips the pairs it finds.
 - **One batch per Handler.** Each **Handler** runs over its unseen **Events** in message order. Its writes for them go in one D1 batch, each **Event**'s `handled_events` row first, so the row and the writes commit together or not at all. A **Handler** that fails on an **Event** still commits the ones before it.
 - **Failures stay apart.** When one **Handler** fails, the others still run and commit. The message fails as a whole, so the queue tries it again later, and the next try skips everything that committed. If the batch fails because another delivery of the same **Events** committed first, they count as seen.
+- **A cap per Handler.** A **Handler** that does I/O for each **Event**, such as `email`, sets `maxEventsPerMessage`. It takes at most that many of a message's unseen **Events**, and the rest wait for the message's next try, 30 seconds later, after the ones it took commit.
 - **Never in order.** **Events** go out in id order, which inside one **Command** can differ from the order they were written. A **Handler** must not depend on that order.
 - **One bad message.** The consumer catches every failure per message and calls `retry()` on that message only, so the other messages in the batch are acknowledged.
 - **Logs.** Each message writes one line with the **Venue**, the number of **Events**, the pairs handled and skipped, the try and the outcome.
@@ -192,8 +194,8 @@ A **Handler** names the **Event** types it wants and, for each **Event** it is g
 | --- | --- | --- |
 | `reports` | `TableSaved`, `TableArchived`, `SessionStarted`, `SessionMoved`, `SessionStopped`, `SessionTimesOverridden`, `BillPaid`, `BalanceOwedCollected`, `BalanceOwedWrittenOff`, `BillCorrected` | Daily revenue, table usage and item sales per **Business day** in D1, with **Tips**, what was collected or written off of **Balances owed** and the **Corrections** apart from sales. See [Reports](#reports). |
 | `receipts` | `BillPaid.v2`, `BalanceOwedCollected`, `BalanceOwedWrittenOff`, `BillCorrected` | A frozen **Receipt** snapshot in D1, under a token that is hard to guess, with each collection, later **Write-off** and **Correction** added to its history. See [Receipts](#receipts). |
-| `email` | `MemberInvited` | The invite email, through the `Mailer`, from M4. Skipped for **Demo venues**. Until then the Worker sends it, because the **Event** holds only the token's hash and the link can't be rebuilt from it. |
-| `cleanup` | `VenueDeleted` | Deletes the venue's memberships, invites, receipts and read models in D1. Until M4, the `VenueObject` deletes the D1 rows itself: see [Deleting a Venue](#deleting-a-venue). |
+| `email` | `MemberInvited.v2` | Only its `handled_events` row. Before that, it claims the invite email in `invite_emails` and sends it through the `Mailer`. Skipped for **Demo venues**. See [Invite emails](#invite-emails). |
+| `cleanup` | `VenueDeleted.v1` | Deletes the **Venue**'s `venues`, `memberships`, `roles` and `invites` rows, and lists it in `venue_cleanups`, so cron erases the rest a few rows at a time. See [Deleting a Venue](#deleting-a-venue). |
 
 The **Board** does not go through the queue. The `VenueObject` pushes to WebSockets directly, because queue batching adds seconds.
 
@@ -248,6 +250,22 @@ What it costs, for a busy night of about 170 paid **Bills**:
 - **The Event.** `BillPaid.v2` carries the **Lines** next to what `BillPaid.v1` had, about 90 bytes a **Line**. A **Bill** of 200 **Orders** with 40-character names comes to about 60 KB, so a very large **Bill** may go in a message of its own, up to the queue's 128 KB.
 - **CPU.** The **Handler** only encodes the payload. Reading a **Receipt** decodes one snapshot.
 
+### Invite emails
+
+The `email` **Handler** (#104, `apps/api/src/email/handler.ts`) emails an **Invite**'s link. Before #104 the Worker sent it in the Invite Member request. Migration `0012_email_and_cleanup.sql` adds `invite_emails`.
+
+- **The sealed token.** The Worker makes the **Invite**'s token and seals it with AES-GCM (`apps/api/src/venue/invite-seal.ts`). The key comes from the `INVITE_TOKEN_KEY` secret through HKDF, and the **Venue**'s id is bound as additional data, so a sealed token opens only for its own **Venue**. The `VenueObject` writes the sealed token into `MemberInvited.v2`. D1's `invites` keeps only the hash, as before. So neither the **Event** log nor D1 holds the token in plain text.
+- **What the email says.** `MemberInvited.v2` carries the names of the **Venue** and the **Role**. The **Handler** reads the inviter's name, or else email, from D1's `users` when it sends, so the **Event** log keeps no more personal data. For a deleted account it writes "A Member of" the **Venue**.
+- **Claim, then send.** An email can't share a D1 batch with its `handled_events` row. So the **Handler** reads what it needs in one D1 query, claims the email with a row in `invite_emails`, then sends it with Resend's `Idempotency-Key` header set to `invite/<Event id>`. The consumer commits the `handled_events` row after that.
+  - A try that stops after the claim, before or after the send, leaves the claim. The next try sends again with the same key, and Resend sends one email, because it keeps a key for 24 hours.
+  - A try more than 23 hours after the claim sends nothing, because Resend may have forgotten the key by then. We err on a missed email over a second one: the inviter can still copy the link.
+  - If Resend is down or refuses, the message fails, and the queue tries it again.
+- **What it skips.** A **Demo venue**, a deleted **Venue**, an **Invite** already revoked, accepted or expired, an **Event** without a sealed token, a Worker without `RESEND_API_KEY`, and a token the key can't open, such as one sealed under an older key. Each writes a log line with the reason.
+- **The daily limit.** 20 invite emails a UTC day for all **Venues**, counted from the claims in `invite_emails`. Past it, the **Handler** sends nothing, and the inviter copies the link.
+- **Per message.** Each **Invite** costs up to two D1 queries and a call to Resend, so the **Handler** takes at most 2 from a message (`maxEventsPerMessage`). A consumer call of 5 messages then stays inside the 50 D1 queries a Free invocation may make. The rest wait 30 seconds for the next try. A message holds one **Venue**'s **Commands** of about 10 seconds, so more than 2 **Invites** in it is rare.
+- **What the inviter sees.** Invite Member answers the link and `email`: `sending` when the Worker has Resend and the key and today's limit isn't reached, `not-set-up` without them, and `limited` past the limit. The Members page shows the link every time, so the inviter can copy it.
+- **Old Events.** `MemberInvited.v1` has no sealed token, and the Worker emailed its link when it was written, so the **Handler** doesn't want it.
+
 ### Dead letters
 
 Cloudflare never drains a dead-letter queue, so its consumer stores each message in D1's `failed_messages`. Built in #101. The runbook is [Dead letters](./engineering/dead-letters.md).
@@ -267,14 +285,16 @@ Cloudflare never drains a dead-letter queue, so its consumer stores each message
 | `users` | id, email, name, Google subject, created at, and when the account was deleted. A deleted account keeps only its id: see [Deleting an account](#deleting-an-account). Every read skips it. |
 | `auth_sessions` | hashed token, user, expires at |
 | `magic_links` | hashed token, email, expires at (15 minutes), used at. Deleting an account erases the email and marks its links used, and keeps the rows so the daily count of sign-in emails holds. |
-| `venues` | id, name, owner, the id of the **Event** that last set the owner, demo flag, expires at (demo only), created at. Only a newer `OwnerHandedOver` moves the owner. |
+| `venues` | id, name, owner, the id of the **Event** that last set the owner, demo flag, expires at (demo only), created at, and when it was deleted. Only a newer `OwnerHandedOver` moves the owner. Every read skips a deleted **Venue** until the `cleanup` **Handler** deletes the row. |
 | `roles` | venue, id, name, **Permissions**, and the id of the **Event** that last saved it. A copy of the `VenueObject`'s `roles`. A `RoleSaved` changes the row only if it is newer than that **Event**, so a late repeat never undoes a later edit. |
 | `memberships` | venue, user, role id, the id of the **Event** that last wrote it, and when the **Member** was removed. A copy of the `VenueObject`'s `members`. Only a newer **Event** changes a row, so a late repeat never undoes a later change. A removed **Member** keeps a row with `removed_at` set, so a late older **Event** can't bring them back, and every read skips it. |
-| `invites` | venue, id, email, role id, hashed token, expires at, revoked at, accepted at. A copy of the `VenueObject`'s `invites`, used to find the **Venue** of an **Invite** link and to count invite emails. The `VenueObject` decides if an **Invite** can be used. |
+| `invites` | venue, id, email, role id, hashed token, expires at, revoked at, accepted at. A copy of the `VenueObject`'s `invites`, used to find the **Venue** of an **Invite** link. The `VenueObject` decides if an **Invite** can be used. |
 | `receipts` | token, venue, **Bill**, paid at, and the **Receipt**'s snapshot as JSON. One per **Bill**, and never changed. See [Receipts](#receipts). |
 | `receipt_history` | venue, **Bill**, **Event** id, and the entry as JSON: each collection and later **Write-off** of its **Balance owed**, and each **Correction**. |
 | `report_daily_revenue`, `report_item_sales`, `report_corrections`, `report_table_usage` | **Read models** per **Venue** and **Business day**: revenue and item sales as sums per day, each **Correction**, and the minutes each paid **Session** played on each **Table**. See [Reports](#reports). |
 | `report_segments`, `report_time_overrides`, `report_paid_sessions`, `report_tables` | What the `reports` **Handler** keeps to work out table usage from **Events** that come in any order: each **Segment**'s recorded times, each **Override** of them and each paid **Session**'s **Business day**. And each **Table**'s newest name. |
+| `invite_emails` | **Event** id, venue, claimed at. Each invite email the `email` **Handler** claimed before it called Resend, so a retry sends with the same idempotency key. Today's rows count against the daily limit. No email or token. See [Invite emails](#invite-emails). |
+| `venue_cleanups` | venue, deleted at, swept at. The deleted **Venues** whose D1 rows cron is still erasing. See [Deleting a Venue](#deleting-a-venue). |
 | `handled_events` | event id, handler, when. Each **Handler** writes its row in the same batch as its own writes, so it is safe to repeat. Keyed by the **Event** first, so one query finds every **Handler**'s rows for a message. |
 | `failed_messages` | Queue messages that failed: the body, what it carries, the tries, the last error, the first and last failure, when it was dead-lettered and when and by whom it was replayed. Keyed by the SHA-256 of the body. See [Dead letters](#dead-letters). |
 | `outboxes_behind` | venue, when its oldest unsent **Event** was written, and when cron last woke it. The **Venues** whose outbox may hold old unsent **Events**: cron wakes only these. A `VenueObject` lists itself when the queue refuses a send, and takes itself off once its outbox is empty. See [Sending Events](#sending-events). |
@@ -486,12 +506,17 @@ any Command ─▶ appendEvents ─▶ noteEvents: what each Event does to the B
 Only the **Owner** deletes a **Venue**, and only after typing its name. The `VenueObject` checks both again. Deleting must never leave a half-deleted **Venue**, so it runs in three steps, and each one is safe to repeat:
 
 1. In one transaction, the `VenueObject` drops every row of `d1_behind`, writes `VenueDeleted.v1` and sets `deleted_at` on its `venue` row. From then on it refuses every **Command** and read as not found, and the Worker answers 404. Writing **Events** checks `deleted_at` inside each transaction, so a **Command** that started earlier writes nothing.
-2. It deletes the **Venue**'s D1 rows: `venues`, `memberships`, `roles` and `invites`. This is the D1 write of `VenueDeleted.v1`, so a failure is retried from the alarm like any other. The `VenueObject` sends its D1 writes one at a time, so a write already on its way lands before the delete and can't bring a row back.
+2. It marks the **Venue** deleted in D1, with `venues.deleted_at`. This is the D1 write of `VenueDeleted.v1`, so a failure is retried from the alarm like any other. From then on every D1 read of **Venues** skips it: the list of **Venues**, **Memberships**, the one-**Venue** rule and **Receipts**. An **Invite** link still finds it in `invites`, and its `VenueObject` answers 404. So the delete feels done at once.
 3. Once nothing is behind and the queue has accepted every **Event**, `VenueDeleted.v1` too, it erases its storage with `deleteAll()`, the **Event** log too, and deletes its alarm. The alarm sends `VenueDeleted.v1` about 10 seconds after the delete, then erases. If the queue refuses, the storage waits for the retry.
 
-In M1 the `VenueObject` deletes the D1 rows itself (ADR 0007). M4 moves that into the `cleanup` **Handler**, which also deletes receipts and read models. Until then a deleted **Venue**'s **Receipts** stay in D1, but reading one joins `venues`, so each answers 404 as soon as step 2 is done. It gets `VenueDeleted.v1` from the queue, because step 3 waits until the queue has it.
+The D1 rows go through the queue, in two parts (#104):
 
-While D1 is down, D1 still lists the deleted **Venue**, the way it lags after any **Command** ([ADR 0007](./adr/0007-venue-object-writes-its-d1-rows.md)). Every page that asks the `VenueObject` gets 404. The former **Owner** can create a new **Venue** once the `venues` row is gone, because the one-**Venue** rule reads `venues.owner_id`.
+- **The `cleanup` Handler** gets `VenueDeleted.v1` a few seconds later. In one batch it deletes the **Venue**'s `venues`, `memberships`, `roles` and `invites` rows, and lists the **Venue** in `venue_cleanups`. Each statement is safe to repeat.
+- **Cron's sweep** (`apps/api/src/cleanup/sweep.ts`) erases the rest: `receipts`, `receipt_history`, every `report_` table, `invite_emails`, `failed_messages` and `outboxes_behind`, and `invites`, `memberships` and `roles` again. Each run takes the 2 **Venues** swept longest ago and deletes at most 20 rows of each table for each, in one D1 batch: at most 680 rows a run. A **Venue** with a long history takes several runs, so one delete never uses a large part of the 100,000 rows D1 writes a day.
+- **Late rows.** A message that failed before the delete can still arrive and write a **Receipt** or a **Read model**. So a **Venue** leaves `venue_cleanups` only once a sweep finds nothing left and it was deleted 24 hours ago, the time the queue keeps a message.
+- **What stays.** `handled_events` rows hold no **Venue** id and no personal data, so they stay.
+
+While D1 is down, D1 still lists the deleted **Venue** until the mark lands, the way it lags after any **Command** ([ADR 0007](./adr/0007-venue-object-writes-its-d1-rows.md)). Every page that asks the `VenueObject` gets 404. The former **Owner** can create a new **Venue** once the mark lands, because the one-**Venue** rule reads `venues.owner_id` and skips a deleted **Venue**.
 
 ### Deleting an account
 
@@ -504,7 +529,7 @@ A **User** deletes their account on the Account page, after typing their own ema
 
 The `users` row stays, with only its id, because removed `memberships` rows point at it, and they keep a late older **Event** from bringing the **Member** back ([ADR 0007](./adr/0007-venue-object-writes-its-d1-rows.md)). Deleting the row would cascade to them. The email can sign up again, by **Magic link** or Google, as a new **User** with a new id and no **Memberships**. Pending **Invites** to the email stay, so the new **User** can accept them, and **Invites** the **User** sent stay valid.
 
-**Events** never change, so the **Event** logs of the **Venues** keep the old **User** id, such as the actor of each **Event**. Nothing links that id to a person any more, but `MemberInvited.v1` holds the invited email, and so does D1's copy in `invites`.
+**Events** never change, so the **Event** logs of the **Venues** keep the old **User** id, such as the actor of each **Event**. Nothing links that id to a person any more, but `MemberInvited` holds the invited email, and so does D1's copy in `invites`.
 
 One request leaves at most 20 **Venues**, 5 at a time. Each is one call to a `VenueObject`, and the Worker's own work is a few D1 queries, whatever the count, so a request stays far inside the Free plan's 50 D1 queries and 1,000 calls to Cloudflare services per request, and its 10 ms of CPU: the Worker only encodes each call and waits. A **User** in more than 20 **Venues** gets "try again", and each try leaves the next 20.
 
@@ -514,7 +539,7 @@ What it doesn't cover: a **Venue** D1 doesn't list yet, because the `VenueObject
 
 - **Google**: OpenID Connect with PKCE, a nonce, and a `state` kept in a signed cookie for 10 minutes. A Google account joins the User with the same verified email. After that, the account finds its User even if its email changes.
 - **Magic link**: a random token, stored only as a hash, single use, and expired after 15 minutes. Sent through Resend. A `returnTo` path in the link, such as an **Invite** link, opens after sign-in. Only a path of the app is kept.
-- **Invite**: a random token, stored only as a hash, that works once and expires after 7 days. The Worker sends the email through the `Mailer` right after the `VenueObject` saves the **Invite**, and the inviter can always copy the link. Accepting needs an **Auth session** with the invited email. The token hash is in `MemberInvited.v1`, so the link can't be rebuilt from the **Event**.
+- **Invite**: a random token, stored as a hash, that works once and expires after 7 days. `MemberInvited.v2` also carries it sealed with `INVITE_TOKEN_KEY`, and the `email` **Handler** opens it to email the link (see [Invite emails](#invite-emails)). The inviter can always copy the link. Accepting needs an **Auth session** with the invited email.
 - **Auth session**: a random token in an `HttpOnly`, `Secure`, `SameSite=Lax` cookie, stored as a hash in D1.
 - **Operator**: a platform right, not a **Venue** **Permission**, so it never goes through `can()`. The `RequireOperator` middleware lets a request through only with an auth session of a **User** whose id is in `OPERATOR_USER_IDS`, and answers 404 to everyone else, signed out included. See [ADR 0011](./adr/0011-operator-pages-are-a-platform-check.md).
 - **Policy**: one pure function, `can(actor, action, resource)`, in `packages/domain`. The `VenueObject` finds the actor for a **Command** in its own `members` and `roles` tables, not in the D1 copy. Before that, the Worker checks the membership in D1, so a **User** who isn't a **Member** gets 404. A **Member** without the **Permission** gets 403 with the reason from `can()`. Each **Venue** makes its own **Roles** from a fixed list of **Permissions**. The built-in **Owner** holds every **Permission**. Rules on top: only the **Owner** deletes the **Venue** or hands over the **Owner** **Role**, nobody grants a **Permission** they don't hold, nobody edits the **Role** they hold or changes their own **Role**, the **Owner** can't be removed or given another **Role**, a new **Owner** can't own another **Venue**, any **Member** but the **Owner** may leave without a **Permission**, an **Owner** can't delete their account, a **Role** that **Members** or pending **Invites** hold can't be deleted, a paid **Bill** changes only through a **Correction**, and **Demo venues** can't send email or **Invites**. See [ADR 0006](./adr/0006-custom-roles-with-a-built-in-owner.md) and [ADR 0009](./adr/0009-overrides-and-corrections.md).
@@ -544,7 +569,7 @@ A public request that costs us something goes through one guard (`apps/api/src/a
 
 Every answer is the same whether or not the email has an account.
 
-Invite emails are capped at 20 a UTC day for all **Venues**, counted from the `invites` table in D1. Past the cap the **Invite** is still saved, and the inviter copies the link. With the magic link cap of 80, that keeps Qulo inside Resend's 100 emails a day.
+Invite emails are capped at 20 a UTC day for all **Venues**, counted from the `email` **Handler**'s claims in `invite_emails`. Past the cap the **Invite** is still saved, and the inviter copies the link. With the magic link cap of 80, that keeps Qulo inside Resend's 100 emails a day.
 
 The Rate Limiting binding works on the Free plan. Cloudflare's docs didn't say. On 11 December 2026 the production deploy created the binding on the Free account, and the 7th request from one browser in a minute got a 429. It let 6 through, not 5, because Cloudflare counts per location and the count is eventually consistent. That is fine for a per-address limit. If the binding fails at runtime, the guard lets the request through and logs a warning.
 
@@ -571,6 +596,8 @@ Integration tests run in Node with `vp test`, not inside workerd. Chosen in M1 w
 - **Event schemas** are checked by `tests/event-schemas.test.ts`. It compares the JSON Schema of every member of `VenueEvent` with its snapshot in `event-schemas/`, and fails when a snapshot has no member left. See [Releases](./engineering/releases.md#add-an-event-version).
 - **The consumer** is checked by `tests/consumer.test.ts`, with test **Handlers** that count their writes in a scratch table, so a repeat shows as a second row. It checks that each **Handler** gets only what it wants, that a repeated or repacked message changes nothing, a delivery that loses a race, a **Handler** that fails, dies or answers a write D1 refuses, a message that doesn't decode, and the dead-letter consumer.
 - **The reports Handler** is checked by `tests/reports.test.ts`. A night of **Sessions**, a move, **Overrides** of times, voided **Orders**, a discount, a **Counter sale**, a **Tip**, a **Balance owed** collected and written off the next day, and **Corrections** under both answers of "Corrections count toward" runs through the HTTP API with the alarm held back, so every **Event** waits in the log. Then the consumer gets the whole log, and the report must match the paid **Bills**. It feeds every **Event** alone, twice and out of order across **Bills**, and must build the same rows, and it checks that a **Session**'s usage waits for its missing move, and that no **Event** answers more than 5 statements, so the worst message's batch stays at 300. `packages/domain/tests/report.test.ts` checks what each **Event** adds.
+- **The email Handler** is checked by `tests/email-handler.test.ts`, over a stand-in Resend that sends once per idempotency key, as Resend does. It feeds each **Event** twice, and checks a batch that fails after the send, Resend down, a claim too old to send again, the skips, the daily limit and the cap of 2 a message. `tests/invites.test.ts` checks that the emailed link joins the **Venue**, and that no stored row or queue message holds the token. `tests/invite-seal.test.ts` checks the seal.
+- **The cleanup Handler and the sweep** are checked by `tests/cleanup.test.ts`, with two **Venues** that played, paid and failed a message: only the deleted one is erased, twice changes nothing, a run deletes at most 20 rows a table, and a late row is still erased. `tests/delete-venue.test.ts` checks the mark.
 - **The operator page** is checked by `tests/operator.test.ts`: 404 for everyone but an **Operator**, the list, and replay, including that replaying a message already handled changes nothing.
 - **Sending Events** is checked by `tests/send-events.test.ts`, over a stand-in queue that keeps each message as JSON and can refuse sends. It checks the order, the 64 KB split, the limits of one alarm, a refused send, a send repeated after the object stopped, a **Demo venue**, cron's wake and the migrations' backlog.
 - **The live Board** runs through the same app. Opening `/board/live` runs the Worker's checks, then the stand-in object's: it accepts a stand-in socket that records what it was sent and how it closed, where Cloudflare would answer 101. `hibernate()` drops the object's memory, and `statements` lists every SQL statement it ran, to check what a call read.
@@ -590,9 +617,9 @@ What it doesn't prove: that workerd's storage, alarms and RPC behave like the st
 | Durable Objects: 100,000 requests a day, counting RPC calls, WebSocket upgrades, incoming WebSocket messages (20 messages count as 1) and alarms | One RPC per **Command**, one alarm per event flush, and one more for each 200 **Events** of a long outbox. Cron wakes only the **Venues** D1 lists, at most 20 a run every 15 minutes: one RPC and one alarm each, until their outbox is empty. With none listed, cron costs no Durable Object request. Deleting an account makes one RPC per **Venue** the **User** leaves, at most 20 a request. The live **Board** adds one request per socket opened, and the tablets' pings: 3 tablets pinging once a minute for a 12-hour night send 2,160 messages, at most 108 requests, if auto-answered pings count at all. Polling made 2,160 requests a day for the same 3 tablets. | Tablets send **Commands** over HTTP and only `ping` on the **Board** WebSocket. Outgoing messages are free. |
 | Durable Objects: 13,000 GB-s of duration a day | Objects sleep between **Commands**, and **Board** sockets hibernate. Pings are auto-answered without waking the object. | Never keep an object awake with timers. The `VenueObject` never pushes on a timer. |
 | Durable Objects SQLite: 5 million rows read and 100,000 rows written a day, 5 GB stored per account | A night of play writes a few hundred rows per venue. Building a **Board** of 30 playing **Tables** and 10 **Packages** reads an estimated 260 rows. A busy night of about 240 **Board**-changing **Commands** (120 starts, 120 stops) builds it 240 times, and about 30 cold reconnects build it 30 more: about 70,000 rows a day, 1.4% of the limit. A warm read reads about 3 rows, for `can()`. | Before #22, 3 tablets polling every 60 seconds read about 540,000 rows a day, so about 9 busy **Venues** fit. Now about 70 fit. The figures are estimates from the queries: the local runtime doesn't report rows read. |
-| Resend: 3,000 emails a month, 100 a day | Magic links and invites | **Demo venues** send nothing. |
+| Resend: 3,000 emails a month, 100 a day | Magic links, at most 80 a day, and invites, at most 20 | **Demo venues** send nothing. |
 | Static Assets | Free, unlimited |  |
-| Cron Triggers: 5 per account | 1: every 15 minutes, 96 runs a day | A run with nothing listed is one D1 read. |
+| Cron Triggers: 5 per account | 1: every 15 minutes, 96 runs a day. It wakes the **Venues** with old unsent **Events** and sweeps deleted **Venues**. | A run with nothing listed is two D1 reads. A sweep writes at most 680 rows. |
 
 ## CPU time
 

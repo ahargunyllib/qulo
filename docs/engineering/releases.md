@@ -79,6 +79,7 @@ Production values live in the GitHub environment `production`, which only `main`
 | `CLOUDFLARE_API_TOKEN` | secret | Lets Alchemy deploy the Worker, D1, the Durable Object class and the queues |
 | `CLOUDFLARE_ACCOUNT_ID` | variable | The Cloudflare account to deploy to |
 | `RESEND_API_KEY` | secret, optional | Sends **Magic link** emails through Resend from a verified `qulo.ahargunyllib.dev` domain. Without it, "send magic link" answers that email sign-in is unavailable. |
+| `INVITE_TOKEN_KEY` | secret, optional | Seals each **Invite** link's token in `MemberInvited.v2`, so the `email` **Handler** can email the link. Any long random string, such as the output of `openssl rand -base64 32`. Without it, or without `RESEND_API_KEY`, no invite email goes out, and the inviter copies the link. Changing it leaves the **Invites** sealed under the old key without an email. |
 | `GOOGLE_CLIENT_ID` | variable, optional | The Google Cloud OAuth client (type "Web application") for Google sign-in. Its authorized redirect URI is `https://qulo.ahargunyllib.dev/api/auth/google/callback`. |
 | `GOOGLE_CLIENT_SECRET` | secret, optional | The same OAuth client's secret. It also signs the short-lived Google sign-in state cookie. Without both Google values, "Continue with Google" answers that Google sign-in is unavailable. |
 | `TURNSTILE_SITE_KEY` | variable, optional | The public key of a Turnstile widget for `qulo.ahargunyllib.dev`, mode "Managed". The sign-in page renders the widget with it. |

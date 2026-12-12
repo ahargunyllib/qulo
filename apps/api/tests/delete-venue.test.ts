@@ -10,8 +10,10 @@ import {
 import { Option, Schema } from "effect";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import * as Cleanup from "../src/cleanup/handler.ts";
 import * as Mailer from "../src/mail/mailer.ts";
 import { cookieFrom, makeApp } from "./support/app.ts";
+import { deliverOutbox, makeConsumer } from "./support/consumer.ts";
 import { seedMember } from "./support/members.ts";
 
 /** Every Venue setting at its suggested answer, as setup sends them. */
@@ -119,6 +121,20 @@ const venueOfAna = async () => {
     roles: count("SELECT COUNT(*) AS count FROM roles WHERE venue_id = ?"),
   });
 
+  /** Whether D1's `venues` row says the Venue is deleted. */
+  const markedDeleted = () =>
+    count(
+      "SELECT COUNT(*) AS count FROM venues WHERE id = ? AND deleted_at IS NOT NULL"
+    ) === 1;
+
+  // The queue consumer with the cleanup Handler, over the same D1.
+  const consumer = makeConsumer(app.database, (client) => [
+    Cleanup.make(client),
+  ]);
+
+  /** Sends the Venue's Events on, as its alarm does, to the cleanup Handler. */
+  const cleanUp = async () => await deliverOutbox(venueObject, consumer);
+
   /** The tables left in the VenueObject's storage. */
   const storedTables = () =>
     venueObject.sqlite
@@ -147,6 +163,8 @@ const venueOfAna = async () => {
     roleId,
     deleteVenue,
     d1Rows,
+    markedDeleted,
+    cleanUp,
     storedTables,
     venuesOf,
   };
@@ -190,27 +208,36 @@ const behind = (venue: Awaited<ReturnType<typeof deletedInOutage>>) =>
     .all()
     .map((row) => String(row.type));
 
-describe("Delete Venue", () => {
-  it("deletes the Venue's D1 rows, sends its Events, then erases its storage", async () => {
-    const { deleteVenue, ana, d1Rows, storedTables, venueObject } =
-      await venueOfAna();
+/** Every D1 row the Venue had before the delete. */
+const allRows = { venues: 1, memberships: 3, invites: 1, roles: 2 };
 
-    expect(d1Rows()).toStrictEqual({
-      venues: 1,
-      memberships: 3,
-      invites: 1,
-      roles: 2,
+describe("Delete Venue", () => {
+  it("marks the Venue deleted in D1, sends its Events, then erases its storage", async () => {
+    const {
+      deleteVenue,
+      ana,
+      d1Rows,
+      markedDeleted,
+      storedTables,
+      venueObject,
+    } = await venueOfAna();
+
+    expect({ d1: d1Rows(), marked: markedDeleted() }).toStrictEqual({
+      d1: allRows,
+      marked: false,
     });
 
     // Spaces around the typed name don't count.
     const response = await deleteVenue(ana, "  Rack & Roll ");
 
     expect(response.status).toBe(204);
-    // The storage stays until the queue has VenueDeleted.v1.
-    expect({ d1: d1Rows(), erased: venueObject.erased() }).toStrictEqual({
-      d1: noRows,
-      erased: false,
-    });
+    // The rows wait for the cleanup Handler, and the storage until the
+    // queue has VenueDeleted.v1.
+    expect({
+      d1: d1Rows(),
+      marked: markedDeleted(),
+      erased: venueObject.erased(),
+    }).toStrictEqual({ d1: allRows, marked: true, erased: false });
 
     await venueObject.alarm();
 
@@ -225,6 +252,18 @@ describe("Delete Venue", () => {
       erased: venueObject.erased(),
       alarms: venueObject.alarms,
     }).toStrictEqual({ tables: [], erased: true, alarms: [] });
+  });
+
+  it("erases the Venue's D1 rows through the cleanup Handler", async () => {
+    const { deleteVenue, ana, d1Rows, cleanUp } = await venueOfAna();
+
+    await deleteVenue(ana, "Rack & Roll");
+    const deliveries = await cleanUp();
+
+    expect({
+      d1: d1Rows(),
+      retries: deliveries.flatMap((delivered) => delivered.retries),
+    }).toStrictEqual({ d1: noRows, retries: [] });
   });
 
   it("refuses a Member who isn't the Owner, even one with every Permission", async () => {
@@ -336,10 +375,11 @@ describe("Delete Venue", () => {
     );
   });
 
-  it("lists no Venue for its Members, and its Invite link stops working", async () => {
+  it("lists no Venue for its Members at once, and its Invite link stops working", async () => {
     const { app, ana, budi, signIn, inviteToken, venuesOf, deleteVenue } =
       await venueOfAna();
 
+    // No Event has reached the cleanup Handler yet.
     await deleteVenue(ana, "Rack & Roll");
 
     await expect(venuesOf(ana)).resolves.toStrictEqual([]);
@@ -362,7 +402,7 @@ describe("Delete Venue", () => {
     ]);
   });
 
-  it("lets the former Owner create a new Venue", async () => {
+  it("lets the former Owner create a new Venue at once", async () => {
     const { app, ana, deleteVenue, venuesOf } = await venueOfAna();
 
     await deleteVenue(ana, "Rack & Roll");
@@ -390,11 +430,11 @@ describe("Delete Venue", () => {
 
       expect(venue.response.status).toBe(204);
       expect({
-        d1Venues: venue.d1Rows().venues,
+        marked: venue.markedDeleted(),
         erased: venue.venueObject.erased(),
         behind: behind(venue),
       }).toStrictEqual({
-        d1Venues: 1,
+        marked: false,
         erased: false,
         behind: ["VenueDeleted.v1"],
       });
@@ -422,32 +462,36 @@ describe("Delete Venue", () => {
     });
 
     it("finishes from the alarm once D1 is back", async () => {
-      const { app, d1Rows, venueObject } = await deletedInOutage();
+      const { app, d1Rows, markedDeleted, cleanUp, venueObject } =
+        await deletedInOutage();
 
       // D1 is still down: the alarm tries again later.
       await venueObject.alarm();
 
       expect({
-        d1Venues: d1Rows().venues,
+        marked: markedDeleted(),
         erased: venueObject.erased(),
         retries: venueObject.alarms.length > 1,
-      }).toStrictEqual({ d1Venues: 1, erased: false, retries: true });
+      }).toStrictEqual({ marked: false, erased: false, retries: true });
 
       app.d1Outage.batches = false;
       await venueObject.alarm();
 
-      expect(d1Rows()).toStrictEqual(noRows);
-      expect(venueObject.erased()).toBeTruthy();
+      expect({
+        marked: markedDeleted(),
+        erased: venueObject.erased(),
+      }).toStrictEqual({ marked: true, erased: true });
 
       // An alarm after the erase finds nothing to do.
       await venueObject.alarm();
+      await cleanUp();
 
       expect(d1Rows()).toStrictEqual(noRows);
     });
   });
 
   it("drops D1 writes still behind, so none brings a row back", async () => {
-    const { app, base, ana, cici, deleteVenue, d1Rows, roleId, venueObject } =
+    const { app, base, ana, cici, deleteVenue, d1Rows, roleId, cleanUp } =
       await venueOfAna();
 
     // Cici's new Role doesn't reach D1, so it stays behind.
@@ -460,13 +504,21 @@ describe("Delete Venue", () => {
     app.d1Outage.batches = false;
 
     await deleteVenue(ana, "Rack & Roll");
-    await venueObject.alarm();
+    await cleanUp();
 
     expect(d1Rows()).toStrictEqual(noRows);
   });
 
-  it("deletes D1 rows only after a write already on its way lands", async () => {
-    const { app, ana, deleteVenue, d1Rows, venueObject } = await venueOfAna();
+  it("marks D1 only after a write already on its way lands", async () => {
+    const {
+      app,
+      ana,
+      deleteVenue,
+      d1Rows,
+      markedDeleted,
+      cleanUp,
+      venueObject,
+    } = await venueOfAna();
 
     // The object stopped after writing VenueCreated to D1 but before
     // forgetting it, so the alarm writes it again.
@@ -502,9 +554,13 @@ describe("Delete Venue", () => {
     // The next alarm sends VenueDeleted.v1, then erases.
     await venueObject.alarm();
 
-    expect({ d1: d1Rows(), erased: venueObject.erased() }).toStrictEqual({
-      d1: noRows,
-      erased: true,
-    });
+    expect({
+      marked: markedDeleted(),
+      erased: venueObject.erased(),
+    }).toStrictEqual({ marked: true, erased: true });
+
+    await cleanUp();
+
+    expect(d1Rows()).toStrictEqual(noRows);
   });
 });

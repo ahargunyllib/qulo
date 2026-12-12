@@ -2,6 +2,7 @@ import { D1Client } from "@effect/sql-d1";
 import type {
   InviteRevoked,
   MemberInvited,
+  MemberInvitedV1,
   MemberJoined,
   MemberRemoved,
   MemberRoleChanged,
@@ -21,8 +22,8 @@ import type { SqlError } from "effect/sql";
  * Writes a Venue's D1 rows (`venues`, `roles`, `memberships`, `invites`) from the Events
  * its VenueObject wrote (ADR 0007). Every write is safe to repeat, and a row
  * that more than one Event changes keeps the id of the newest, so an older
- * Event written late never undoes a newer one. `VenueDeleted.v1` deletes
- * them all, until the M4 `cleanup` Handler does it.
+ * Event written late never undoes a newer one. `VenueDeleted.v1` marks the
+ * Venue deleted, and the `cleanup` Handler erases the rows (#104).
  */
 export class D1Rows extends Context.Service<
   D1Rows,
@@ -53,6 +54,7 @@ export const hasD1Rows = Match.type<VenueEvent>().pipe(
     // Settings live only in the VenueObject.
     "VenueSettingsChanged.v1": () => false,
     "MemberInvited.v1": () => true,
+    "MemberInvited.v2": () => true,
     "InviteRevoked.v1": () => true,
     "MemberJoined.v1": () => true,
     "RoleSaved.v1": () => true,
@@ -151,7 +153,11 @@ export const layer = Layer.effect(
 
     // An Invite is sent once, so its row only ever inserts. A repeat never
     // undoes a later revoke or accept.
-    const memberInvited = ({ venueId, occurredAt, payload }: MemberInvited) => [
+    const memberInvited = ({
+      venueId,
+      occurredAt,
+      payload,
+    }: MemberInvited | MemberInvitedV1) => [
       d1`INSERT INTO invites
            (venue_id, id, email, role_id, token_hash, expires_at, created_at)
          VALUES (${venueId}, ${payload.inviteId}, ${payload.email},
@@ -268,12 +274,13 @@ export const layer = Layer.effect(
       d1`DELETE FROM roles WHERE venue_id = ${venueId} AND id = ${payload.roleId}`,
     ];
 
-    // Every row the Venue has in D1. A repeat deletes nothing.
-    const venueDeleted = ({ venueId }: VenueDeleted) => [
-      d1`DELETE FROM invites WHERE venue_id = ${venueId}`,
-      d1`DELETE FROM memberships WHERE venue_id = ${venueId}`,
-      d1`DELETE FROM roles WHERE venue_id = ${venueId}`,
-      d1`DELETE FROM venues WHERE id = ${venueId}`,
+    // Marks the Venue deleted, so every list and the one-Venue rule skip it
+    // at once. The `cleanup` Handler erases its rows from the queue. A
+    // repeat keeps the first time, and one after the erase changes nothing.
+    const venueDeleted = ({ venueId, occurredAt }: VenueDeleted) => [
+      d1`UPDATE venues
+         SET deleted_at = COALESCE(deleted_at, ${DateTime.formatIso(occurredAt)})
+         WHERE id = ${venueId}`,
     ];
 
     const statementsFor = Match.type<VenueEvent>().pipe(
@@ -282,6 +289,7 @@ export const layer = Layer.effect(
         "VenueCreated.v2": venueCreated,
         "VenueSettingsChanged.v1": () => [],
         "MemberInvited.v1": memberInvited,
+        "MemberInvited.v2": memberInvited,
         "InviteRevoked.v1": inviteRevoked,
         "MemberJoined.v1": memberJoined,
         "RoleSaved.v1": roleSaved,

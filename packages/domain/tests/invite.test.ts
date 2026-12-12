@@ -28,6 +28,38 @@ describe("the Invite Events", () => {
       },
     },
     {
+      type: "MemberInvited.v2",
+      id: "01960000-0000-7000-8000-000000000013",
+      actorId: "user-ana",
+      ...envelope,
+      payload: {
+        inviteId: "invite-2",
+        email: "cici@example.com",
+        roleId: "role-cashier",
+        tokenHash: "b".repeat(64),
+        expiresAt: "2026-12-19T09:00:00.000Z",
+        roleName: "Cashier",
+        venueName: "Rack & Roll",
+        sealedToken: "sealed-token-of-cici",
+      },
+    },
+    {
+      type: "MemberInvited.v2",
+      id: "01960000-0000-7000-8000-000000000014",
+      actorId: "user-ana",
+      ...envelope,
+      payload: {
+        inviteId: "invite-3",
+        email: "dodi@example.com",
+        roleId: "role-cashier",
+        tokenHash: "c".repeat(64),
+        expiresAt: "2026-12-19T09:00:00.000Z",
+        roleName: "Cashier",
+        venueName: "Rack & Roll",
+        sealedToken: null,
+      },
+    },
+    {
       type: "InviteRevoked.v1",
       id: "01960000-0000-7000-8000-000000000011",
       actorId: "user-ana",
@@ -46,7 +78,7 @@ describe("the Invite Events", () => {
       },
     },
   ] satisfies readonly (typeof VenueEvent.Encoded)[])(
-    "$type decodes as it was written",
+    "$type ($id) decodes as it was written",
     (written) => {
       expect(roundTrip(written)).toStrictEqual(written);
     }

@@ -47,6 +47,8 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           # Optional. Unset, the app still deploys and says email sign-in is unavailable.
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          # Optional. Unset, invite emails don't go out and the inviter copies the link.
+          INVITE_TOKEN_KEY: ${{ secrets.INVITE_TOKEN_KEY }}
           GOOGLE_CLIENT_ID: ${{ vars.GOOGLE_CLIENT_ID }}
           GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
           TURNSTILE_SITE_KEY: ${{ vars.TURNSTILE_SITE_KEY }}
