@@ -341,8 +341,8 @@ export const watchBoard = Effect.fn("VenueObject.watchBoard")(function* (
  *
  * - The Venue was deleted: every socket closes.
  * - Who may watch changed: each socket's Member is checked again, and a
- *   socket whose User may no longer see the Board closes (Proposed: close,
- *   not downgrade). Today any Member may see it, so only removed Members'
+ *   socket whose User may no longer see the Board closes (close, not
+ *   downgrade). Today any Member may see it, so only removed Members'
  *   sockets close.
  * - The Board changed: it is built once, from SQLite, and the same text goes
  *   to every socket. With no socket open, nothing is read: the next read

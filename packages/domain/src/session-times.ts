@@ -9,8 +9,8 @@ import type { Membership } from "./venue.ts";
 import { actorOfMembership } from "./venue.ts";
 
 /**
- * The most characters an Override's reason holds (Proposed). Enough for a
- * sentence such as "Started late: the cashier forgot to press Start at 19:00".
+ * The most characters an Override's reason holds. Enough for a sentence
+ * such as "Started late: the cashier forgot to press Start at 19:00".
  */
 export const overrideReasonMaxLength = 200;
 
@@ -29,9 +29,9 @@ export const OverrideReasonInput = Schema.String.pipe(
 );
 
 /**
- * How far an Override may move a time from the one Qulo recorded, in hours
- * (Proposed). A typo such as last year's date would otherwise make a
- * Session a year long, which pricing can't split inside the CPU limit.
+ * How far an Override may move a time from the one Qulo recorded, in hours.
+ * A typo such as last year's date would otherwise make a Session a year
+ * long, which pricing can't split inside the CPU limit.
  */
 export const overrideMaxHours = 24;
 

@@ -6,7 +6,7 @@ import type { Membership } from "./venue.ts";
 import { actorOfMembership } from "./venue.ts";
 
 /**
- * The most characters a Reserved flag's note holds (Proposed). It fits on a
+ * The most characters a Reserved flag's note holds. It fits on a
  * Table's card on the Board, and is enough for a name and a time, such as
  * "Budi, 20:00, 4 people".
  */

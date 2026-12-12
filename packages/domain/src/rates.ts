@@ -129,6 +129,5 @@ export const byDate = (
 
 /**
  * The hourly rate setup suggests for each Table type, for the whole week.
- * Proposed: the owner hasn't confirmed the amount.
  */
 export const suggestedHourlyRate = 30_000;

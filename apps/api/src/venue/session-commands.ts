@@ -743,7 +743,7 @@ const requireSession = Effect.fn("VenueObject.requireSession")(function* (
 /**
  * Read a Session's times: each Segment's recorded and effective times, and
  * every Override with who made it and why. Any Member who may see the
- * Board may see them (Proposed).
+ * Board may see them.
  */
 export const readSessionTimes = Effect.fn("VenueObject.readSessionTimes")(
   function* (request: ReadSessionTimes) {
@@ -761,7 +761,7 @@ export const readSessionTimes = Effect.fn("VenueObject.readSessionTimes")(
  * is a row in `session_time_overrides`, and the recorded times stay. A
  * stopped Session is priced again with the effective times: each Segment by
  * the Rate rules version in force when it first started, and the Venue's
- * pricing settings as they are now (Proposed). Writes
+ * pricing settings as they are now. Writes
  * `SessionTimesOverridden.v1`, which changes the Board.
  */
 export const overrideSessionTimes = Effect.fn(
