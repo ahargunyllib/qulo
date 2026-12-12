@@ -1,5 +1,5 @@
-import { User } from "@qulo/domain";
-import { Match, Option, Schema } from "effect";
+import { Timestamp, User } from "@qulo/domain";
+import { DateTime, Match, Option, Schema } from "effect";
 import { Command, Component, Router, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
@@ -154,10 +154,32 @@ const pageFor = (
     })
   );
 
-/** The signed-in frame: who is signed in, the way out, and the page for the route. */
+/** When the demo ends, in the browser's own time zone: "Sun 13 Dec, 15:02". */
+const demoEndText = (endsAt: DateTime.Utc) =>
+  DateTime.formatIntl(
+    endsAt,
+    new Intl.DateTimeFormat("en-GB", {
+      weekday: "short",
+      day: "numeric",
+      month: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+    })
+  );
+
+/**
+ * The signed-in frame: who is signed in, the way out, and the page for the
+ * route. A Demo venue's visitor sees a banner instead of an email: it says
+ * when the demo is deleted, and signing out leads to signing up.
+ */
 export const ShellNoDeps = Html.component({
   name: "Shell",
-  props: Schema.Struct({ user: User, route: AppRoute }),
+  props: Schema.Struct({
+    user: User,
+    /** When the visitor's Demo venue is deleted. None for everyone else. */
+    demoEndsAt: Schema.Option(Timestamp),
+    route: AppRoute,
+  }),
   model: Schema.Struct({ signingOut: Schema.Boolean, failed: Schema.Boolean }),
   message: ShellMessage,
 }).make({
@@ -183,10 +205,12 @@ export const ShellNoDeps = Html.component({
       h.header.class("shell-bar").children(
         h.span.class("wordmark wordmark-small").children("Qulo"),
         h.div.class("shell-account").children(
-          h.a
-            .class("shell-email")
-            .attrs({ href: "/account", title: "Your account" })
-            .children(h.props.user.email),
+          Option.isSome(h.props.demoEndsAt)
+            ? h.span.class("shell-email").children("Demo visitor")
+            : h.a
+                .class("shell-email")
+                .attrs({ href: "/account", title: "Your account" })
+                .children(h.props.user.email),
           h.button
             .class("button button-quiet")
             .attr("type", "button")
@@ -194,6 +218,16 @@ export const ShellNoDeps = Html.component({
             .children(model.signingOut ? "Signing out…" : "Sign out")
         )
       ),
+      Option.match(h.props.demoEndsAt, {
+        onNone: () => null,
+        onSome: (endsAt) =>
+          h.p
+            .class("demo-banner")
+            .children(
+              h.strong.children("This is a demo. "),
+              `It and everything in it is deleted on ${demoEndText(endsAt)}. To run your own hall, sign out and sign in with your email or Google. It’s free.`
+            ),
+      }),
       model.failed
         ? h.p
             .class("alert")

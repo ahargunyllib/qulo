@@ -426,6 +426,18 @@ select.input {
   text-wrap: pretty;
 }
 
+/* Turnstile shows here only if the visitor has to do something. The
+   negative margin cancels the row's gap while it is empty. */
+.try-demo-check {
+  flex-basis: 100%;
+  order: 2;
+  margin-top: -0.75rem;
+}
+
+.try-demo-check > * {
+  margin-top: 0.75rem;
+}
+
 /* The Board, still: real Board cards with sample Tables. Two across on a
    phone and beside the pitch, four across on a tablet held upright. */
 .landing-board {
@@ -596,6 +608,15 @@ select.input {
   color: var(--text-muted);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* A Demo venue's banner, under the bar on every page of the demo. */
+.demo-banner {
+  padding: 0.75rem 1rem;
+  background: color-mix(in oklch, var(--accent) 12%, transparent);
+  font-size: 0.9375rem;
+  text-align: center;
+  text-wrap: pretty;
 }
 
 .shell-main {

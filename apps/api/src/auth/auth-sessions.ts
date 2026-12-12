@@ -17,7 +17,7 @@ const extendBelow = Duration.days(15);
  * Whether using the auth session extends it. One that started shorter than
  * `extendBelow`, such as a Demo venue visitor's, ends when it was set to.
  */
-const isExtendable = (authSession: AuthSession) =>
+export const isExtendable = (authSession: AuthSession) =>
   Duration.isGreaterThanOrEqualTo(
     DateTime.distance(authSession.createdAt, authSession.expiresAt),
     extendBelow

@@ -8,13 +8,13 @@ import {
   TooManySignInRequests,
 } from "@qulo/api";
 import type { SignInErrorCode } from "@qulo/api";
-import { Effect, Redacted } from "effect";
+import { Effect, Option, Redacted } from "effect";
 import { HttpServerResponse } from "effect/http";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
 import { Guard } from "../../abuse/guard.ts";
 import { Turnstile } from "../../abuse/turnstile.ts";
-import { AuthSessions } from "../auth-sessions.ts";
+import { AuthSessions, isExtendable } from "../auth-sessions.ts";
 import { GoogleSignIn } from "../google-sign-in.ts";
 import { MagicLinks } from "../magic-links.ts";
 import {
@@ -114,9 +114,15 @@ export const layer = HttpApiBuilder.group(
           effect.pipe(Effect.catchTag("GoogleSignInFailed", redirectWithError))
       ),
       me: Effect.fn("api.auth.me")(function* () {
-        const { user } = yield* CurrentUser;
+        const { user, authSession } = yield* CurrentUser;
 
-        return { user };
+        // Only a Demo venue's visitor has an auth session that never extends.
+        return {
+          user,
+          demoEndsAt: isExtendable(authSession)
+            ? Option.none()
+            : Option.some(authSession.expiresAt),
+        };
       }),
       signOut: Effect.fn("api.auth.signOut")(function* () {
         const { authSession } = yield* CurrentUser;

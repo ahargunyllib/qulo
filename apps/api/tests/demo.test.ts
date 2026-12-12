@@ -42,6 +42,14 @@ const decodeReason = Schema.decodeUnknownSync(
   Schema.Struct({ reason: Schema.String })
 );
 
+const decodeMe = Schema.decodeUnknownSync(
+  Schema.Struct({ demoEndsAt: Schema.NullOr(Schema.String) })
+);
+
+const decodeDemoEnd = Schema.decodeUnknownSync(
+  Schema.Struct({ expires_at: Schema.String })
+);
+
 const decodeId = Schema.decodeUnknownSync(Schema.Struct({ id: Schema.String }));
 
 const today = BusinessDay.make("2026-12-12");
@@ -123,6 +131,19 @@ describe("Try the demo", () => {
     );
 
     expect(venue).toStrictEqual({ demo: 1, expires_at: visitor.expires_at });
+  });
+
+  it("tells the web app when the demo ends", async () => {
+    const app = makeApp();
+    const { cookie } = await startDemo(app);
+    const me = await app.call("/api/auth/me", { cookie });
+    const { demoEndsAt } = decodeMe(await me.json());
+
+    const visitor = decodeDemoEnd(
+      app.sqlite.prepare("SELECT expires_at FROM users").get()
+    );
+
+    expect(demoEndsAt).toStrictEqual(visitor.expires_at);
   });
 
   it("opens on a Board that is already busy", async () => {

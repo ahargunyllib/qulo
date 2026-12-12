@@ -1,5 +1,5 @@
 import type { AuthSession } from "@qulo/domain";
-import { EmailInput, User } from "@qulo/domain";
+import { EmailInput, Timestamp, User } from "@qulo/domain";
 import { Context, Schema } from "effect";
 import { HttpStatus } from "effect/http";
 import {
@@ -141,7 +141,14 @@ export class AuthApiGroup extends HttpApiGroup.make("auth")
   )
   .add(
     HttpApiEndpoint.get("me", "/me", {
-      success: Schema.Struct({ user: User }),
+      success: Schema.Struct({
+        user: User,
+        /**
+         * When a Demo venue visitor's auth session ends, with the Demo
+         * venue. Null for everyone else.
+         */
+        demoEndsAt: Schema.OptionFromNullOr(Timestamp),
+      }),
     }).middleware(RequireAuth)
   )
   .add(
