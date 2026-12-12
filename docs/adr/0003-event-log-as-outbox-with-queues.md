@@ -17,5 +17,5 @@ Cloudflare Queues have been part of the Workers Free plan since February 2026, w
 
 - Every **Handler** must give the same result when it sees an event twice. Tests replay messages to prove it.
 - Event schemas are a permanent contract. Types are versioned, such as `SessionStarted.v1`. Merged versions never change, and CI checks this.
-- Read models lag a few seconds behind. The receipt page shows "Preparing receipt" until its snapshot arrives.
+- Read models lag a few seconds behind. The **Receipt** page says the **Receipt** is on its way until its snapshot arrives.
 - Queue messages are kept for 24 hours on the Free plan, so a long outage of the consumer needs the cron resend to recover.

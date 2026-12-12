@@ -42,6 +42,7 @@ import {
 } from "./pricing/rate-rules.ts";
 import { PricingSettings } from "./pricing/settings.ts";
 import { RateRulesVersion, SpecialDateId, SpecialDateName } from "./rates.ts";
+import { ReceiptLine, ReceiptToken, ReceiptVenue } from "./receipt.ts";
 import { ReservationNote } from "./reservation.ts";
 import { OverriddenTime, OverrideReason } from "./session-times.ts";
 import { SegmentId, SessionId, SessionKind } from "./session.ts";
@@ -777,8 +778,10 @@ export type LineOverridden = typeof LineOverridden.Type;
  * gives it up as a `writeOff`. The Payments less change and Tip, plus the
  * Balance owed or Write-off, come to the total. A Bill with a Balance owed
  * counts as closed.
+ *
+ * Written until #103, which writes `BillPaid.v2` with the Receipt.
  */
-export const BillPaid = makeEvent("BillPaid.v1", {
+const billPaidFields = {
   billId: BillId,
   sessionId: Schema.OptionFromNullOr(SessionId),
   businessDay: BusinessDay,
@@ -818,6 +821,29 @@ export const BillPaid = makeEvent("BillPaid.v1", {
   writeOff: Schema.OptionFromNullOr(
     Schema.Struct({ amount: Rupiah, reason: WriteOffReason })
   ),
+};
+
+export const BillPaidV1 = makeEvent("BillPaid.v1", billPaidFields);
+
+export type BillPaidV1 = typeof BillPaidV1.Type;
+
+/**
+ * A Member closed a Bill, as `BillPaid.v1` says, with what its Receipt
+ * keeps (#103). `receipt.token` is the Receipt's link, made at close and
+ * kept on the Bill, so a repeat of this Event finds the same Receipt.
+ * `receipt.venue` is the Venue's Receipt details from its settings then,
+ * `receipt.timeZone` the Venue's time zone for showing times, and
+ * `receipt.lines` the paid Lines as the Receipt prints them, so the
+ * `receipts` Handler reads no other row.
+ */
+export const BillPaid = makeEvent("BillPaid.v2", {
+  ...billPaidFields,
+  receipt: Schema.Struct({
+    token: ReceiptToken,
+    venue: ReceiptVenue,
+    timeZone: Schema.TimeZoneNamedFromString,
+    lines: Schema.Array(ReceiptLine),
+  }),
 });
 
 export type BillPaid = typeof BillPaid.Type;
@@ -935,6 +961,7 @@ export const VenueEvent = Schema.Union([
   DiscountRemoved,
   OrderOverridden,
   LineOverridden,
+  BillPaidV1,
   BillPaid,
   BalanceOwedCollected,
   BalanceOwedWrittenOff,

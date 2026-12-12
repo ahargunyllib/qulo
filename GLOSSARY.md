@@ -96,7 +96,7 @@ Use these words in code, events, the UI and docs. When a word under _Avoid_ show
 
 **Correction**: A change to a paid **Bill**, added after its paid **Lines** with a reason: a refund, an extra **Payment**, a change of **Payment method**, or a price fix. The **Lines** and **Payments** that were paid never change. A refund can't make the **Bill** pay out more than it took in. _Avoid_: Amendment, revision, edit, adjustment
 
-**Receipt**: A copy of a paid **Bill** and its **Corrections**, shown at a link that is hard to guess. _Avoid_: Invoice, nota (in code)
+**Receipt**: A copy of a paid **Bill** for its customer, frozen when it closed, with each later collection, **Write-off** and **Correction** added below. Anyone with its link reads it without signing in, so the link ends in a token that is hard to guess. It names no **Member** and gives no reasons. _Avoid_: Invoice, nota (in code)
 
 **Business day**: The day a sale counts toward, based on the **Venue**'s cutoff time (06:00 by default). Anything before the cutoff belongs to the previous day, so a **Bill** paid at 02:00 on Saturday counts toward Friday. _Avoid_: Date, calendar day
 

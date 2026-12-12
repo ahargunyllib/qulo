@@ -5,7 +5,7 @@ import type { Correction } from "./correction.ts";
 import type {
   BalanceOwedCollected,
   BalanceOwedWrittenOff,
-  BillPaid,
+  BillPaidV1,
 } from "./event.ts";
 import type { MenuItemId, MenuItemName } from "./menu.ts";
 import { Rupiah } from "./pricing/money.ts";
@@ -69,7 +69,7 @@ export const noRevenue: Revenue = {
  * one Bill and its money, its Tip, and any Balance owed or Write-off left
  * when it closed.
  */
-export const revenueOfBillPaid = (paid: BillPaid["payload"]): Revenue => ({
+export const revenueOfBillPaid = (paid: BillPaidV1["payload"]): Revenue => ({
   ...noRevenue,
   bills: 1,
   tableTime: paid.sales.tableTime,
@@ -117,7 +117,7 @@ export interface ItemSale {
  * last Order of the Menu item copied.
  */
 export const itemSalesOf = (
-  orders: BillPaid["payload"]["orders"]
+  orders: BillPaidV1["payload"]["orders"]
 ): readonly ItemSale[] => {
   const sales = new Map<MenuItemId, ItemSale>();
 

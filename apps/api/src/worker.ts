@@ -30,6 +30,7 @@ import { DeadEvents, Events } from "./events/queues.ts";
 import * as Resend from "./events/resend.ts";
 import * as Mailer from "./mail/mailer.ts";
 import * as Operator from "./operator/http.ts";
+import * as Receipts from "./receipts/http.ts";
 import {
   BalanceOwedOutcome,
   BalancesOwedOutcome,
@@ -323,6 +324,7 @@ export default Cloudflare.Worker(
           ),
           Layer.provide([
             Account.layer,
+            Receipts.layer,
             Operator.layer.pipe(
               Layer.provide([
                 Operator.operators(operatorIds),

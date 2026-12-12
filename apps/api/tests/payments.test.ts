@@ -293,7 +293,7 @@ const venueOfAna = async () => {
     )(
       venueObject.sqlite
         .prepare(
-          "SELECT actor_id, occurred_at, payload FROM events WHERE type = 'BillPaid.v1' ORDER BY id"
+          "SELECT actor_id, occurred_at, payload FROM events WHERE type = 'BillPaid.v2' ORDER BY id"
         )
         .all()
     );
@@ -900,7 +900,7 @@ describe("paying is one Command", () => {
     });
   });
 
-  it("writes BillPaid.v1 with what the reports need", async () => {
+  it("writes BillPaid.v2 with what the reports and the Receipt need", async () => {
     const venue = await awaitingPayment();
     const { session, billId, ordered, coffee, venueObject } = venue;
 
@@ -981,6 +981,47 @@ describe("paying is one Command", () => {
         tip: 2000,
         balanceOwed: null,
         writeOff: null,
+        // The Receipt: its token, kept on the Bill, the Venue's Receipt
+        // details now, and the paid Lines as it prints them.
+        receipt: {
+          token: Option.getOrThrow(
+            Option.flatMap(answered.paid, (done) => done.receiptToken)
+          ),
+          venue: {
+            name: "Rack & Roll",
+            address: null,
+            taxId: null,
+            footer: null,
+          },
+          timeZone: "Asia/Jakarta",
+          lines: [
+            {
+              kind: "table-time",
+              label: "Table time",
+              tableName: "1",
+              startedAt: "2026-12-11T09:00:00.000Z",
+              endedAt: "2026-12-11T10:00:00.000Z",
+              minutes: 60,
+              billedMinutes: 60,
+              amount: 30_000,
+            },
+            {
+              kind: "order",
+              label: "Iced tea",
+              quantity: 2,
+              unitPrice: 8000,
+              amount: 16_000,
+            },
+            { kind: "discount", label: "Discount", amount: -4600 },
+            {
+              kind: "service-charge",
+              label: "Service charge 10%",
+              amount: 4140,
+            },
+            { kind: "tax", label: "Tax 11%", included: false, amount: 5009 },
+            { kind: "total-rounding", label: "Rounding", amount: 451 },
+          ],
+        },
       },
     });
     expect(payments.map((payment) => payment.method)).toStrictEqual([
@@ -989,9 +1030,14 @@ describe("paying is one Command", () => {
     ]);
     expect({
       ...venueObject.sqlite
-        .prepare("SELECT business_day FROM bills WHERE id = ?")
+        .prepare("SELECT business_day, receipt_token FROM bills WHERE id = ?")
         .get(billId),
-    }).toStrictEqual({ business_day: "2026-12-11" });
+    }).toStrictEqual({
+      business_day: "2026-12-11",
+      receipt_token: Option.getOrNull(
+        Option.flatMap(answered.paid, (done) => done.receiptToken)
+      ),
+    });
   });
 });
 

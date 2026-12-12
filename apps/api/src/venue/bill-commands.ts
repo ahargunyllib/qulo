@@ -41,6 +41,10 @@ import {
   paymentsInForce,
   pricedOrder,
   pricingSettingKeys,
+  ReceiptToken,
+  receiptLinesOf,
+  receiptTokenBytes,
+  receiptVenueOf,
   recordPayment,
   Rupiah,
   sameDiscount,
@@ -51,11 +55,13 @@ import {
   showBill,
   UserId,
   VenueId,
+  VenueName,
   viewBoard,
 } from "@qulo/domain";
 import { DateTime, Effect, Option, Result, Schema, Struct } from "effect";
 import { SecureRandom } from "effect/crypto";
-import { SqlClient } from "effect/sql";
+import { Base64Url } from "effect/encoding";
+import { SqlClient, SqlSchema } from "effect/sql";
 
 import { actorOf } from "./actors.ts";
 import { loadBalanceOwedOfBill } from "./balance-owed-rows.ts";
@@ -456,6 +462,7 @@ export const paidBillView = Effect.fn("VenueObject.paidBillView")(function* (
       correctedTotal: corrected.total,
       takenIn: corrected.takenIn,
       paymentsInForce: payments,
+      receiptToken: stored.receiptToken,
     }),
   });
 });
@@ -903,10 +910,12 @@ export const overrideLine = Effect.fn("VenueObject.overrideLine")(function* (
  * Write-off needs its own Permission.
  *
  * Keeps the Lines as they were paid, records each Payment with its method's
- * name, the change and the Tip, any Balance owed or Write-off, and the
- * Business day by the Venue's time zone and cutoff now, and sets `paid_at`,
- * which locks the Bill. Writes `BillPaid.v1`, which takes the Bill off the
- * Board's "Awaiting payment". Answers the paid Bill.
+ * name, the change and the Tip, any Balance owed or Write-off, the
+ * Business day by the Venue's time zone and cutoff now, and a new
+ * Receipt's token, and sets `paid_at`, which locks the Bill. Writes
+ * `BillPaid.v2`, which takes the Bill off the Board's "Awaiting payment"
+ * and carries the Receipt: its token, the Venue's Receipt details now and
+ * the paid Lines. Answers the paid Bill, with the Receipt's token.
  */
 export const payBill = Effect.fn("VenueObject.payBill")(function* (
   command: PayBill
@@ -931,6 +940,10 @@ export const payBill = Effect.fn("VenueObject.payBill")(function* (
   );
 
   const shortfallId = yield* random.uuidV7();
+
+  const receiptToken = ReceiptToken.make(
+    Base64Url.encode(yield* random.randomBytes(receiptTokenBytes))
+  );
 
   return yield* sql.withTransaction(
     Effect.gen(function* () {
@@ -1021,7 +1034,14 @@ export const payBill = Effect.fn("VenueObject.payBill")(function* (
         businessDay,
         paidAt: iso(now),
         paidBy: command.actorId,
+        receiptToken,
       });
+
+      const venue = yield* SqlSchema.findOne({
+        Request: Schema.Void,
+        Result: Schema.Struct({ name: VenueName }),
+        execute: () => sql`SELECT name FROM venue`,
+      })(undefined);
 
       yield* appendEvents([
         BillPaid.make({
@@ -1068,6 +1088,12 @@ export const payBill = Effect.fn("VenueObject.payBill")(function* (
                 ? Option.some({ amount: rest.amount, reason: rest.reason })
                 : Option.none()
             ),
+            receipt: {
+              token: receiptToken,
+              venue: receiptVenueOf(venue.name, settings),
+              timeZone: settings.timeZone,
+              lines: receiptLinesOf(lines),
+            },
           },
         }),
       ]);

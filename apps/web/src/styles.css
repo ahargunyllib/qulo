@@ -1710,3 +1710,156 @@ select.input {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+/* A paid Bill's Receipt link: the QR code beside the link and Copy link.
+   The code stays black on white in dark mode, so every phone scans it. */
+
+.receipt-link {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: 1rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--line);
+}
+
+.receipt-qr {
+  flex: none;
+  width: 9rem;
+  height: 9rem;
+  border-radius: 0.5rem;
+  background: white;
+  image-rendering: pixelated;
+}
+
+.receipt-link-text {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+
+.receipt-url {
+  overflow-wrap: anywhere;
+  font-size: 0.9375rem;
+}
+
+/* The Receipt page, for anyone with the link. One narrow column, as a paper
+   receipt is, centered on a phone or a tablet. */
+
+.receipt-page {
+  display: grid;
+  align-content: start;
+  justify-items: center;
+  min-height: 100dvh;
+  padding: 1.5rem 1rem 3rem;
+}
+
+.receipt-sheet {
+  width: min(100%, 24rem);
+}
+
+.receipt-waiting {
+  width: min(100%, 26rem);
+  align-self: start;
+}
+
+.receipt {
+  display: grid;
+  align-content: start;
+  gap: 1rem;
+  padding: 1.5rem 1.25rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.receipt-head {
+  display: grid;
+  gap: 0.25rem;
+  text-align: center;
+}
+
+.receipt-venue {
+  font-size: 1.375rem;
+}
+
+.receipt-address {
+  white-space: pre-line;
+}
+
+.receipt-paid {
+  margin-top: 0.25rem;
+}
+
+.receipt-lines {
+  padding-top: 0.5rem;
+  border-top: 1px dashed var(--line);
+}
+
+.receipt-title {
+  font-size: 1rem;
+}
+
+.receipt-footer {
+  text-align: center;
+  white-space: pre-line;
+}
+
+.receipt-by {
+  font-size: 0.8125rem;
+  text-align: center;
+}
+
+.receipt-actions {
+  justify-content: center;
+}
+
+/* Printing a Receipt: only the Receipt, in black on white, edge to edge on
+   a 58 or 80 mm receipt printer, and no wider than a receipt on A4. Each
+   line stays whole across a page break. */
+
+@media print {
+  @page {
+    margin: 4mm;
+  }
+
+  :root {
+    color-scheme: light;
+
+    --bg: white;
+    --text: black;
+    --text-muted: black;
+    --surface: white;
+    --line: black;
+  }
+
+  html {
+    font-size: 10pt;
+  }
+
+  .receipt-page {
+    display: block;
+    min-height: 0;
+    padding: 0;
+  }
+
+  .receipt-sheet {
+    width: 100%;
+    max-width: 80mm;
+    margin: 0 auto;
+  }
+
+  .receipt {
+    gap: 3mm;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+  }
+
+  .receipt-actions {
+    display: none;
+  }
+
+  .receipt-line {
+    break-inside: avoid;
+  }
+}

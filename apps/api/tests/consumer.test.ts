@@ -170,7 +170,7 @@ const handledRows = (handler: string, ids: readonly string[]) =>
   rows(handler, ids).map(({ times: _, ...row }) => row);
 
 describe("The Handler registry", () => {
-  it("runs the reports Handler: the next tickets add theirs", async () => {
+  it("runs the reports and receipts Handlers: the next tickets add theirs", async () => {
     const handlers = await Effect.runPromise(
       Effect.provide(
         Effect.gen(function* () {
@@ -180,7 +180,10 @@ describe("The Handler registry", () => {
       )
     );
 
-    expect(handlers.map((handler) => handler.name)).toStrictEqual(["reports"]);
+    expect(handlers.map((handler) => handler.name)).toStrictEqual([
+      "reports",
+      "receipts",
+    ]);
   });
 
   it("gives each Handler only the Event types it wants", async () => {
