@@ -1,11 +1,16 @@
-import { Api, RequireAuth } from "@qulo/api";
+import { Api, RequireAuth, RequireOperator } from "@qulo/api";
 import { Context, Layer } from "effect";
 import { HttpApiClient, HttpApiMiddleware } from "effect/http-api";
 
 // The browser sends the `qulo_auth` cookie with every same-origin request,
-// so the client side of `RequireAuth` adds nothing.
+// so the client side of `RequireAuth` and `RequireOperator` adds nothing.
 const RequireAuthClient = HttpApiMiddleware.layerClient(
   RequireAuth,
+  ({ next, request }) => next(request)
+);
+
+const RequireOperatorClient = HttpApiMiddleware.layerClient(
+  RequireOperator,
   ({ next, request }) => next(request)
 );
 
@@ -20,5 +25,5 @@ export class ApiClient extends Context.Service<
       ApiClient,
       HttpApiClient.make(Api, { baseUrl: globalThis.location.origin })
     )
-  ).pipe(Layer.provide(RequireAuthClient));
+  ).pipe(Layer.provide([RequireAuthClient, RequireOperatorClient]));
 }

@@ -81,6 +81,12 @@ export const AppRoute = Route.union({
   VenueMembers: Route.make("/venues/:venueId/members", {
     params: { venueId: Schema.String },
   }),
+  /**
+   * The dead letters, for an Operator: queue messages that failed every
+   * try, each with a Replay button. Anyone else sees the home page, as for
+   * a path that doesn't exist (ADR 0011).
+   */
+  OperatorDeadLetters: Route.make("/operator/dead-letters"),
   /** The signed-in User's account, where they can delete it. */
   Account: Route.make("/account"),
   /** One Venue the signed-in User is a Member of. */

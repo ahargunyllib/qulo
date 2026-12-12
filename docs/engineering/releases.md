@@ -83,6 +83,7 @@ Production values live in the GitHub environment `production`, which only `main`
 | `GOOGLE_CLIENT_SECRET` | secret, optional | The same OAuth client's secret. It also signs the short-lived Google sign-in state cookie. Without both Google values, "Continue with Google" answers that Google sign-in is unavailable. |
 | `TURNSTILE_SITE_KEY` | variable, optional | The public key of a Turnstile widget for `qulo.ahargunyllib.dev`, mode "Managed". The sign-in page renders the widget with it. |
 | `TURNSTILE_SECRET_KEY` | secret, optional | The same widget's secret. "Send magic link" checks the widget's token with it. Without both Turnstile values, the check is off and the rate limits still apply. |
+| `OPERATOR_USER_IDS` | variable, optional | The **User** ids of the **Operators**, separated by commas. Only they can open the hidden operator pages, such as the [dead letters](./dead-letters.md). Unset, nobody can. |
 
 The Worker reads these when it deploys and has defaults, so they need no GitHub value: `APP_URL` (`https://qulo.ahargunyllib.dev`, the origin that **Magic links** and the Google redirect URI point to) and `MAIL_FROM` (`Qulo <sign-in@qulo.ahargunyllib.dev>`).
 

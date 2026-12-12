@@ -7,6 +7,7 @@ import { SignOut } from "../api/auth.ts";
 import { AccountPage } from "../pages/account.ts";
 import { HomePage } from "../pages/home.ts";
 import { InvitePage } from "../pages/invite.ts";
+import { OperatorDeadLettersPage } from "../pages/operator-dead-letters.ts";
 import { VenueBalancesOwedPage } from "../pages/venue-balances-owed.ts";
 import { VenueDeletePage } from "../pages/venue-delete.ts";
 import { VenueInvitesPage } from "../pages/venue-invites.ts";
@@ -105,6 +106,7 @@ const pageFor = (
               props: { token: search.token, user },
             }),
       Account: () => AccountPage(h, { props: { user } }),
+      OperatorDeadLetters: () => OperatorDeadLettersPage(h, {}),
       Home: ({ search }) =>
         HomePage(h, {
           key: search.notice ?? "",

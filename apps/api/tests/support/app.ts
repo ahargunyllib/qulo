@@ -1,4 +1,4 @@
-import { Api } from "@qulo/api";
+import { Api, ReplayFailed } from "@qulo/api";
 import { Effect, FileSystem, Layer, Option, Path } from "effect";
 import { Digest, SecureRandom } from "effect/crypto";
 import type { HttpClient } from "effect/http";
@@ -18,7 +18,9 @@ import * as Turnstile from "../../src/abuse/turnstile.ts";
 import * as Account from "../../src/account/http.ts";
 import * as Auth from "../../src/auth/auth.ts";
 import type { GoogleClient } from "../../src/auth/google-sign-in.ts";
+import type { MessageBody } from "../../src/events/message.ts";
 import * as Mailer from "../../src/mail/mailer.ts";
+import * as Operator from "../../src/operator/http.ts";
 import {
   BalanceOwedOutcome,
   BalancesOwedOutcome,
@@ -130,6 +132,8 @@ export interface AppOptions {
   readonly perAddress?: number;
   /** Answers the app's outgoing requests, such as Google's token endpoint. */
   readonly httpClient?: Layer.Layer<HttpClient.HttpClient>;
+  /** The User ids in `OPERATOR_USER_IDS`. None by default. */
+  readonly operators?: readonly string[];
 }
 
 /** The Worker's HTTP app over an in-memory D1, with fakes for the outside world. */
@@ -151,6 +155,11 @@ export const makeApp = (options: AppOptions = {}) => {
 
     return created;
   };
+
+  // What the operator page sent to `qulo-events`, as the queue would carry
+  // it. While `replayOutage.sends` is true, the queue refuses.
+  const replays: MessageBody[] = [];
+  const replayOutage = { sends: false };
 
   // Venues whose VenueObject a test made unreachable: leaving one dies, as a
   // failed RPC does in the Worker.
@@ -187,6 +196,21 @@ export const makeApp = (options: AppOptions = {}) => {
     Layer.provide(SystemStub),
     Layer.provide(Venues.layer({ appUrl })),
     Layer.provide(Account.layer),
+    Layer.provide(
+      Operator.layer.pipe(
+        Layer.provide([
+          Operator.operators(options.operators ?? []),
+          Layer.succeed(Operator.EventReplays)({
+            send: (body) =>
+              replayOutage.sends
+                ? Effect.fail(new ReplayFailed())
+                : Effect.sync(() => {
+                    replays.push(structuredClone(body));
+                  }),
+          }),
+        ])
+      )
+    ),
     // Packages and the Menu.
     Layer.provide([
       Packages.layer.pipe(
@@ -675,6 +699,10 @@ export const makeApp = (options: AppOptions = {}) => {
     holdNextD1Batch: database.holdNextBatch,
     venueObject,
     unreachable,
+    /** The in-memory D1, for a queue consumer over the same rows. */
+    database,
+    replays,
+    replayOutage,
   };
 };
 

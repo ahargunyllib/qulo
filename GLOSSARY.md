@@ -110,4 +110,8 @@ Use these words in code, events, the UI and docs. When a word under _Avoid_ show
 
 **Handler**: Code that reacts to **Events** from the queue, such as the reports **Handler**. Every **Handler** must give the same result when it sees the same **Event** twice. _Avoid_: Listener, subscriber, worker
 
+**Dead letter**: A queue message that failed every try. Qulo keeps it in D1, with its tries and last error, until an **Operator** replays it. _Avoid_: Failed event (the **Event** is fine, its message failed), poison message
+
+**Operator**: A **User** who runs Qulo itself, listed by id in `OPERATOR_USER_IDS`. Only an **Operator** can open the hidden operator pages, such as the **Dead letters**. It isn't a **Role**, and no **Venue** grants it. _Avoid_: Admin (a starter **Role**), superuser, staff
+
 **Read model**: Data in D1 built by a **Handler** from **Events**, such as daily revenue. It can lag a few seconds behind. _Avoid_: Projection (fine in docs about the pattern), view, cache

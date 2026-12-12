@@ -124,6 +124,11 @@ Real nights go wrong: a cashier forgets to press start, a customer pays with the
 - "Try the demo" on the landing page creates a **Demo venue** from seed data with no sign-up: tables, rates, a menu, live **Sessions** and two weeks of past sales.
 - The visitor is its **Owner**. The **Demo venue** is deleted after 24 hours.
 
+### Behind the scenes
+
+- Reports and **Receipts** are built from **Events** after the fact, so they can lag a few seconds behind the **Board**.
+- A queue message that fails every try waits on a hidden page for an **Operator**, who fixes the cause and replays it. A replay never counts anything twice.
+
 ## How pricing works
 
 Every rule in _italics_ is a **Venue setting**. The steps show the suggested answer. See [Pricing rules](#pricing-rules).
