@@ -6,6 +6,8 @@ export * from "./invite.ts";
 
 export * from "./member.ts";
 
+export * from "./menu.ts";
+
 export * from "./package.ts";
 
 export * from "./permission.ts";

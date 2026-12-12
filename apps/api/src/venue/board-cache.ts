@@ -47,6 +47,14 @@ export const boardEffectOf = Match.type<VenueEvent>().pipe(
     // The start picker lists the active Packages.
     "PackageSaved.v1": () => "board" as const,
     "PackageArchived.v1": () => "board" as const,
+    // The Board doesn't show the Menu yet.
+    "MenuCategorySaved.v1": () => "none" as const,
+    "MenuCategoryArchived.v1": () => "none" as const,
+    "MenuCategoriesReordered.v1": () => "none" as const,
+    "MenuItemSaved.v1": () => "none" as const,
+    "MenuItemArchived.v1": () => "none" as const,
+    "MenuItemsReordered.v1": () => "none" as const,
+    "MenuItemAvailabilityChanged.v1": () => "none" as const,
     // Whether a Table type has Rate rules is on the Board.
     "RateRulesChanged.v1": () => "board" as const,
     // A running Segment keeps its Rate rules version, so a Special date

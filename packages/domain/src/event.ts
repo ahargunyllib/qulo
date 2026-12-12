@@ -2,6 +2,13 @@ import { Schema } from "effect";
 
 import { BusinessDayCutoff } from "./business-day.ts";
 import { InviteId } from "./invite.ts";
+import {
+  MenuCategoryId,
+  MenuCategoryName,
+  MenuItemId,
+  MenuItemName,
+  MenuItemPrice,
+} from "./menu.ts";
 import { PackageId, PackageName } from "./package.ts";
 import { Permission } from "./permission.ts";
 import { Rupiah } from "./pricing/money.ts";
@@ -311,6 +318,107 @@ export const PackageArchived = makeEvent("PackageArchived.v1", {
 export type PackageArchived = typeof PackageArchived.Type;
 
 /**
+ * A Member added a Menu category or renamed one. `previous` is the Menu
+ * category before a rename, and empty when it is new. A new one goes last in
+ * the Venue's order.
+ */
+export const MenuCategorySaved = makeEvent("MenuCategorySaved.v1", {
+  menuCategoryId: MenuCategoryId,
+  name: MenuCategoryName,
+  previous: Schema.OptionFromNullOr(Schema.Struct({ name: MenuCategoryName })),
+});
+
+export type MenuCategorySaved = typeof MenuCategorySaved.Type;
+
+/**
+ * A Member archived a Menu category that no active Menu item used. It leaves
+ * the Menu, and past Orders still name their Menu items. `name` is its name
+ * then.
+ */
+export const MenuCategoryArchived = makeEvent("MenuCategoryArchived.v1", {
+  menuCategoryId: MenuCategoryId,
+  name: MenuCategoryName,
+});
+
+export type MenuCategoryArchived = typeof MenuCategoryArchived.Type;
+
+/**
+ * A Member put the active Menu categories in a new order. `menuCategoryIds`
+ * lists every active Menu category once, first to last, and `previous` the
+ * order before.
+ */
+export const MenuCategoriesReordered = makeEvent("MenuCategoriesReordered.v1", {
+  menuCategoryIds: Schema.Array(MenuCategoryId),
+  previous: Schema.Array(MenuCategoryId),
+});
+
+export type MenuCategoriesReordered = typeof MenuCategoriesReordered.Type;
+
+/**
+ * A Member added a Menu item, or edited its name, Menu category or price.
+ * `previous` is the Menu item before an edit, and empty when it is new. A new
+ * Menu item is available, and goes last in the Venue's order, as does one
+ * moved to another Menu category. An Order copies the price when it is
+ * added, so a new price never changes an Order.
+ */
+export const MenuItemSaved = makeEvent("MenuItemSaved.v1", {
+  menuItemId: MenuItemId,
+  name: MenuItemName,
+  menuCategoryId: MenuCategoryId,
+  price: MenuItemPrice,
+  previous: Schema.OptionFromNullOr(
+    Schema.Struct({
+      name: MenuItemName,
+      menuCategoryId: MenuCategoryId,
+      price: MenuItemPrice,
+    })
+  ),
+});
+
+export type MenuItemSaved = typeof MenuItemSaved.Type;
+
+/**
+ * A Member archived a Menu item. It leaves the Menu and can't be ordered,
+ * and past Orders still name it. `name` and `menuCategoryId` are the Menu
+ * item's then.
+ */
+export const MenuItemArchived = makeEvent("MenuItemArchived.v1", {
+  menuItemId: MenuItemId,
+  name: MenuItemName,
+  menuCategoryId: MenuCategoryId,
+});
+
+export type MenuItemArchived = typeof MenuItemArchived.Type;
+
+/**
+ * A Member put the active Menu items in a new order. `menuItemIds` lists
+ * every active Menu item once, first to last, and `previous` the order
+ * before. The Menu shows each Menu category's items in this order.
+ */
+export const MenuItemsReordered = makeEvent("MenuItemsReordered.v1", {
+  menuItemIds: Schema.Array(MenuItemId),
+  previous: Schema.Array(MenuItemId),
+});
+
+export type MenuItemsReordered = typeof MenuItemsReordered.Type;
+
+/**
+ * A Member marked a Menu item sold out (`available` false) or available
+ * again (true). It was the other way before. A sold-out Menu item can't be
+ * ordered until it is back.
+ */
+export const MenuItemAvailabilityChanged = makeEvent(
+  "MenuItemAvailabilityChanged.v1",
+  {
+    menuItemId: MenuItemId,
+    available: Schema.Boolean,
+  }
+);
+
+export type MenuItemAvailabilityChanged =
+  typeof MenuItemAvailabilityChanged.Type;
+
+/**
  * A Member set a Table type's weekly Time windows and their rates, which
  * cover the week exactly once. `version` is the Rate rules' new version, in
  * force from `occurredAt`. `previous` is the weekly windows before, and empty
@@ -504,6 +612,13 @@ export const VenueEvent = Schema.Union([
   TablesReordered,
   PackageSaved,
   PackageArchived,
+  MenuCategorySaved,
+  MenuCategoryArchived,
+  MenuCategoriesReordered,
+  MenuItemSaved,
+  MenuItemArchived,
+  MenuItemsReordered,
+  MenuItemAvailabilityChanged,
   RateRulesChanged,
   SpecialDateSaved,
   SpecialDateRemoved,

@@ -30,6 +30,16 @@ import {
   RemoveMember,
 } from "../src/venue/member-commands.ts";
 import {
+  ArchiveMenuCategory,
+  ArchiveMenuItem,
+  ListMenu,
+  ReorderMenuCategories,
+  ReorderMenuItems,
+  SaveMenuCategory,
+  SaveMenuItem,
+  SetMenuItemAvailability,
+} from "../src/venue/menu-commands.ts";
+import {
   ArchivePackage,
   ListPackages,
   SavePackage,
@@ -182,7 +192,8 @@ const createRackAndRoll = (correlationId: string) =>
  * Owner and Budi a Cashier. Cici has a pending Invite. Regular has Tables 1
  * to 4, a Package and a Special date, and Spare has no Tables. The Floor
  * Role has no holders. A Session runs on Table 1 since 30 minutes ago, and
- * Table 2 is Reserved.
+ * Table 2 is Reserved. The Menu has Drinks, with Iced tea and Coffee, and
+ * Seasonal, with no Menu items.
  */
 const rackAndRoll = async (): Promise<World> => {
   const world = blankWorld();
@@ -268,6 +279,41 @@ const rackAndRoll = async (): Promise<World> => {
     )
   );
 
+  for (const name of ["Drinks", "Seasonal"]) {
+    done(
+      // oxlint-disable-next-line no-await-in-loop -- in order, so Drinks comes first
+      await venue.saveMenuCategory(
+        Schema.decodeSync(SaveMenuCategory)({
+          ...base,
+          menuCategoryId: null,
+          name,
+        })
+      )
+    );
+  }
+
+  for (const [name, price] of [
+    ["Iced tea", 8000],
+    ["Coffee", 12_000],
+  ] as const) {
+    done(
+      // oxlint-disable-next-line no-await-in-loop -- in order, so Iced tea comes first
+      await venue.saveMenuItem(
+        Schema.decodeSync(SaveMenuItem)({
+          ...base,
+          menuItemId: null,
+          input: {
+            name,
+            menuCategoryId: idOf(
+              "SELECT id FROM menu_categories WHERE name = 'Drinks'"
+            ),
+            price,
+          },
+        })
+      )
+    );
+  }
+
   venue.clock.advance(30);
 
   return world;
@@ -283,6 +329,12 @@ const roleId = (world: World, name: string) =>
   world.idOf("SELECT id FROM roles WHERE name = ?", name);
 
 const sessionId = (world: World) => world.idOf("SELECT id FROM sessions");
+
+const menuCategoryId = (world: World, name: string) =>
+  world.idOf("SELECT id FROM menu_categories WHERE name = ?", name);
+
+const menuItemId = (world: World, name: string) =>
+  world.idOf("SELECT id FROM menu_items WHERE name = ?", name);
 
 interface Case {
   /** A read: it writes nothing at all, not even bookkeeping. */
@@ -557,6 +609,92 @@ const cases = {
           ...asAna,
           correlationId,
           packageId: world.idOf("SELECT id FROM packages"),
+        })
+      ),
+  },
+  listMenu: {
+    reads: true,
+    call: async ({ venue }) =>
+      await venue.listMenu(Schema.decodeSync(ListMenu)(asAna)),
+  },
+  saveMenuCategory: {
+    call: async ({ venue }, correlationId) =>
+      await venue.saveMenuCategory(
+        Schema.decodeSync(SaveMenuCategory)({
+          ...asAna,
+          correlationId,
+          menuCategoryId: null,
+          name: "Food",
+        })
+      ),
+  },
+  archiveMenuCategory: {
+    call: async (world, correlationId) =>
+      await world.venue.archiveMenuCategory(
+        Schema.decodeSync(ArchiveMenuCategory)({
+          ...asAna,
+          correlationId,
+          menuCategoryId: menuCategoryId(world, "Seasonal"),
+        })
+      ),
+  },
+  reorderMenuCategories: {
+    call: async (world, correlationId) =>
+      await world.venue.reorderMenuCategories(
+        Schema.decodeSync(ReorderMenuCategories)({
+          ...asAna,
+          correlationId,
+          menuCategoryIds: ["Seasonal", "Drinks"].map((name) =>
+            menuCategoryId(world, name)
+          ),
+        })
+      ),
+  },
+  saveMenuItem: {
+    call: async (world, correlationId) =>
+      await world.venue.saveMenuItem(
+        Schema.decodeSync(SaveMenuItem)({
+          ...asAna,
+          correlationId,
+          menuItemId: null,
+          input: {
+            name: "Lemon tea",
+            menuCategoryId: menuCategoryId(world, "Drinks"),
+            price: 10_000,
+          },
+        })
+      ),
+  },
+  archiveMenuItem: {
+    call: async (world, correlationId) =>
+      await world.venue.archiveMenuItem(
+        Schema.decodeSync(ArchiveMenuItem)({
+          ...asAna,
+          correlationId,
+          menuItemId: menuItemId(world, "Iced tea"),
+        })
+      ),
+  },
+  reorderMenuItems: {
+    call: async (world, correlationId) =>
+      await world.venue.reorderMenuItems(
+        Schema.decodeSync(ReorderMenuItems)({
+          ...asAna,
+          correlationId,
+          menuItemIds: ["Coffee", "Iced tea"].map((name) =>
+            menuItemId(world, name)
+          ),
+        })
+      ),
+  },
+  setMenuItemAvailability: {
+    call: async (world, correlationId) =>
+      await world.venue.setMenuItemAvailability(
+        Schema.decodeSync(SetMenuItemAvailability)({
+          ...asAna,
+          correlationId,
+          menuItemId: menuItemId(world, "Iced tea"),
+          available: false,
         })
       ),
   },

@@ -418,6 +418,22 @@ const table: Table = {
     { _tag: "SetMenuAvailability" },
     "set-menu-availability"
   ),
+  ViewMenu: [
+    row("the Owner", owner, { _tag: "ViewMenu" }, "allowed"),
+    row(
+      "a Member with every Permission",
+      member(...permissions),
+      { _tag: "ViewMenu" },
+      "allowed"
+    ),
+    row("a Member without any", nobody, { _tag: "ViewMenu" }, "allowed"),
+    row(
+      "a User who isn't a Member",
+      user,
+      { _tag: "ViewMenu" },
+      "not-a-member"
+    ),
+  ],
   ReserveTable: simple({ _tag: "ReserveTable" }, "reserve-tables"),
   ViewBoard: [
     row("the Owner", owner, { _tag: "ViewBoard" }, "allowed"),

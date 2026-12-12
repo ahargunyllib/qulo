@@ -2,9 +2,11 @@ import {
   actorOfMembership,
   can,
   canManageMembers,
+  canManageMenu,
   canManageRates,
   canManageRoles,
   canManageTables,
+  canSetMenuAvailability,
   canReserveTables,
   canMoveSessions,
   canOverrideSessionTimes,
@@ -211,6 +213,12 @@ export const VenuePageNoDeps = Html.component({
                       .class("button button-quiet")
                       .attr("href", `/venues/${value.venue.id}/packages`)
                       .children("Packages")
+                  : null,
+                canManageMenu(value) || canSetMenuAvailability(value)
+                  ? h.a
+                      .class("button button-quiet")
+                      .attr("href", `/venues/${value.venue.id}/menu`)
+                      .children("Menu")
                   : null,
                 canManageMembers(value)
                   ? h.a

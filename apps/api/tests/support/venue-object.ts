@@ -44,6 +44,17 @@ import type {
 } from "../../src/venue/member-commands.ts";
 import * as Members from "../../src/venue/member-commands.ts";
 import type {
+  ArchiveMenuCategory,
+  ArchiveMenuItem,
+  ListMenu,
+  ReorderMenuCategories,
+  ReorderMenuItems,
+  SaveMenuCategory,
+  SaveMenuItem,
+  SetMenuItemAvailability,
+} from "../../src/venue/menu-commands.ts";
+import * as Menu from "../../src/venue/menu-commands.ts";
+import type {
   ArchivePackage,
   ListPackages,
   SavePackage,
@@ -315,6 +326,35 @@ export const makeVenueObject = (d1: ReturnType<typeof makeDatabase>) => {
     archivePackage: async (command: ArchivePackage) =>
       await run(
         Packages.ArchivedPackageOutcome.to(Packages.archivePackage(command))
+      ),
+    /** Each Menu call answers its encoded outcome, as the real object does. */
+    listMenu: async (request: ListMenu) =>
+      await run(Menu.MenuOutcome.to(Menu.listMenu(request))),
+    saveMenuCategory: async (command: SaveMenuCategory) =>
+      await run(
+        Menu.SavedMenuCategoryOutcome.to(Menu.saveMenuCategory(command))
+      ),
+    archiveMenuCategory: async (command: ArchiveMenuCategory) =>
+      await run(
+        Menu.ArchivedMenuCategoryOutcome.to(Menu.archiveMenuCategory(command))
+      ),
+    reorderMenuCategories: async (command: ReorderMenuCategories) =>
+      await run(
+        Menu.OrderedMenuCategoriesOutcome.to(
+          Menu.reorderMenuCategories(command)
+        )
+      ),
+    saveMenuItem: async (command: SaveMenuItem) =>
+      await run(Menu.SavedMenuItemOutcome.to(Menu.saveMenuItem(command))),
+    archiveMenuItem: async (command: ArchiveMenuItem) =>
+      await run(Menu.ArchivedMenuItemOutcome.to(Menu.archiveMenuItem(command))),
+    reorderMenuItems: async (command: ReorderMenuItems) =>
+      await run(
+        Menu.OrderedMenuItemsOutcome.to(Menu.reorderMenuItems(command))
+      ),
+    setMenuItemAvailability: async (command: SetMenuItemAvailability) =>
+      await run(
+        Menu.SavedMenuItemOutcome.to(Menu.setMenuItemAvailability(command))
       ),
     /** Each Rate call answers its encoded outcome, as the real object does. */
     listRates: async (request: ListRates) =>

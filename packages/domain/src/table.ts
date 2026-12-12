@@ -156,12 +156,13 @@ export const suggestedTableSetup: TableSetup = [
 
 /**
  * Whether `order` lists every one of `active` exactly once, and nothing
- * else. A new order for the Tables must, so that a stale list, made before
- * someone added or archived a Table, is refused instead of guessed at.
+ * else. A new order for the Tables, the Menu categories or the Menu items
+ * must, so that a stale list, made before someone added or archived one, is
+ * refused instead of guessed at.
  */
-export const isOrderOf = (
-  order: readonly TableId[],
-  active: readonly TableId[]
+export const isOrderOf = <Id extends string>(
+  order: readonly Id[],
+  active: readonly Id[]
 ) => {
   const wanted = new Set(active);
 
