@@ -92,8 +92,9 @@ const hasStatusText = (
 ): status is keyof typeof statusText => Object.hasOwn(statusText, status);
 
 /**
- * The page a signed-out visitor sees: type an email, get a Magic link.
- * It says the same thing whether or not the email has an account.
+ * The sign-in page: Google, or type an email and get a Magic link. It says
+ * the same thing whether or not the email has an account. The wordmark goes
+ * back to the landing page, and the Terms and Privacy Policy are linked.
  */
 export const SignInPageNoDeps = Html.component({
   name: "SignInPage",
@@ -180,7 +181,9 @@ export const SignInPageNoDeps = Html.component({
   view: (h, model) =>
     h.main.class("sign-in").children(
       h.div.class("card sign-in-card").children(
-        h.h1.class("wordmark").children("Qulo"),
+        h.h1
+          .class("wordmark")
+          .children(h.a.class("site-home").attr("href", "/").children("Qulo")),
         model.status === "sent"
           ? h.div
               .attr("role", "status")
@@ -304,7 +307,19 @@ export const SignInPageNoDeps = Html.component({
                       ? "Sending…"
                       : "Email me a sign-in link"
                   )
-              )
+              ),
+        h.p
+          .class("muted sign-in-legal")
+          .children(
+            "By signing in, you agree to the ",
+            h.a.class("site-link").attr("href", "/terms").children("Terms"),
+            ". The ",
+            h.a
+              .class("site-link")
+              .attr("href", "/privacy")
+              .children("Privacy Policy"),
+            " says what Qulo keeps about you."
+          )
       )
     ),
 });

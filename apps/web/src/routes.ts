@@ -1,17 +1,31 @@
-import { Schema } from "effect";
+import { Option, Schema } from "effect";
 import { Route } from "effect/ui";
 
 // `/api/*` belongs to the Worker and never reaches the app.
 export const AppRoute = Route.union({
   /**
-   * `signInError` explains why a Google sign-in came back here. `notice`
-   * says why a Venue page sent the User here, such as after they left it,
-   * or, on the sign-in page, that they deleted their account.
+   * The landing page when signed out, and the User's Venues when signed in.
+   * `notice` says why a Venue page sent the User here, such as after they
+   * left it. Signed out, a `signInError` or a `notice` shows the sign-in
+   * page, as links from before `/sign-in` expect, and so does the notice
+   * that the User just deleted their account.
    */
   Home: Route.make("/", {
     search: {
       signInError: Schema.optional(Schema.String),
       notice: Schema.optional(Schema.String),
+    },
+  }),
+  /**
+   * The sign-in page. `signInError` explains why a Google sign-in came back
+   * here, and `returnTo` is the page to open after, such as an Invite. A
+   * signed-in User goes on to `returnTo`, or home.
+   */
+  SignIn: Route.make("/sign-in", {
+    search: {
+      signInError: Schema.optional(Schema.String),
+      notice: Schema.optional(Schema.String),
+      returnTo: Schema.optional(Schema.String),
     },
   }),
   /**
@@ -31,6 +45,10 @@ export const AppRoute = Route.union({
   Receipt: Route.make("/receipts/:token", {
     params: { token: Schema.String },
   }),
+  /** The Privacy Policy, for anyone, signed in or not. */
+  Privacy: Route.make("/privacy"),
+  /** The Terms, for anyone, signed in or not. */
+  Terms: Route.make("/terms"),
   /** Where an Invite link points. The person joins only when they press Join. */
   Invite: Route.make("/invite", {
     search: { token: Schema.optional(Schema.String) },
@@ -111,3 +129,15 @@ export const AppRoute = Route.union({
 });
 
 export type AppRoute = typeof AppRoute.Type;
+
+/**
+ * The page of the app at `path`, such as an Invite to open after sign-in.
+ * Anything else, such as another site, `//host` or `/\host`, is none.
+ */
+export const appRouteAt = (path: string | undefined): Option.Option<AppRoute> =>
+  path !== undefined &&
+  path.startsWith("/") &&
+  path.charAt(1) !== "/" &&
+  path.charAt(1) !== "\\"
+    ? AppRoute.parse(path)
+    : Option.none();

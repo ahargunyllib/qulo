@@ -17,6 +17,9 @@ export const returnToPath = (raw: string | undefined): string => {
   return second === "/" || second === "\\" ? HOME : raw;
 };
 
-/** The web app reads `signInError` from the URL and explains what went wrong. */
+/**
+ * The web app's sign-in page reads `signInError` from the URL and explains
+ * what went wrong.
+ */
 export const errorPath = (code: SignInErrorCode): string =>
-  `${HOME}?${new URLSearchParams({ signInError: code }).toString()}`;
+  `/sign-in?${new URLSearchParams({ signInError: code }).toString()}`;

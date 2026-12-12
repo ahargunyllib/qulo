@@ -130,6 +130,12 @@ Real nights go wrong: a cashier forgets to press start, a customer pays with the
 - "Try the demo" on the landing page creates a **Demo venue** from seed data with no sign-up: tables, rates, a menu, live **Sessions** and two weeks of past sales.
 - The visitor is its **Owner**. The **Demo venue** is deleted after 24 hours.
 
+### Public pages
+
+- The landing page at `/` shows a signed-out visitor what Qulo does, a still picture of the **Board**, "Try the demo", "Sign in", and how Qulo is built. A signed-in **User** at `/` sees their **Venues**.
+- Sign-in is at `/sign-in`. A signed-in **User** who opens it goes home, or on to the page it was asked to return to.
+- The [Privacy Policy](https://qulo.ahargunyllib.dev/privacy) is at `/privacy` and the [Terms](https://qulo.ahargunyllib.dev/terms) are at `/terms`. Both show whether or not anyone is signed in, and print. Their text is Markdown in `apps/web/src/legal`. Change the "Last updated" date with the text.
+
 ### Behind the scenes
 
 - Reports and **Receipts** are built from **Events** after the fact, so they can lag a few seconds behind the **Board**.
