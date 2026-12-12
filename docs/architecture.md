@@ -102,7 +102,7 @@ The `events` table in each venue's SQLite is append-only. It is the audit log an
 
 Each ticket fixes the exact name and fields of its **Events** before they merge.
 
-Every type ends in `.v1`. A merged event version never changes. A breaking change adds `.v2`, and **Handlers** accept both. CI fails when a merged event schema changes, the same way `padukan` protects merged migrations.
+Every type ends in `.v1`. A merged event version never changes. A breaking change adds `.v2`, and **Handlers** accept both. `apps/api/event-schemas` holds a snapshot of each version's encoded schema, and CI fails when a merged one changes or goes away, the same way it protects merged migrations. See [Releases](./engineering/releases.md#add-an-event-version).
 
 ### Events after M2
 
@@ -473,6 +473,7 @@ Integration tests run in Node with `vp test`, not inside workerd. Chosen in M1 w
 - **D1** is `tests/support/sqlite-d1.ts`, a `node:sqlite` database behind the part of the D1 binding that `@effect/sql-d1` calls. It can make every batch fail, to test a D1 outage.
 - **The HTTP API** runs through `tests/support/app.ts`: the Worker's HTTP app with a stand-in `VenueObject` binding that gives each **Venue** id its own stand-in object over the same D1.
 - **The outbox** is checked by `tests/outbox.test.ts`. It runs every `VenueObject` method, taken from the class's type, so a new **Command** fails type checking until it has a case. For each one it compares every table of the object's SQLite before and after. A write that changes a state table must add an `events` row with `sent_at` null, and one that changes none must add no row. It runs each write a second time to check the same rule. A read must change nothing at all, not even `d1_behind`. Every row it writes must decode as a member of `VenueEvent`, and a sample of every member must decode from its stored row.
+- **Event schemas** are checked by `tests/event-schemas.test.ts`. It compares the JSON Schema of every member of `VenueEvent` with its snapshot in `event-schemas/`, and fails when a snapshot has no member left. See [Releases](./engineering/releases.md#add-an-event-version).
 - **The live Board** runs through the same app. Opening `/board/live` runs the Worker's checks, then the stand-in object's: it accepts a stand-in socket that records what it was sent and how it closed, where Cloudflare would answer 101. `hibernate()` drops the object's memory, and `statements` lists every SQL statement it ran, to check what a call read.
 
 Why not `@cloudflare/vitest-pool-workers`: version 0.23 needs Vitest 4, and Vite+ 1.9 ships Vitest 5. Alchemy also declares the Worker's bindings in code, so the pool would need them described a second time. The Node harness runs in `vp run ready` and CI with nothing else to start.

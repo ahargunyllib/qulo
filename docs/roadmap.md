@@ -53,7 +53,7 @@ From M2 onward, every **Command** writes its **Events** to the outbox, even befo
 - Handlers: `reports`, `receipts`, `email` and `cleanup`.
 - **Receipt** page with print styles and a QR code.
 - Report pages for revenue, table usage and best sellers, per **Business day**. **Corrections** count toward the **Business day** the **Venue setting** chooses, and **Balances owed**, **Write-offs** and **Tips** show apart from sales.
-- CI check that merged event schemas never change.
+- ~~CI check that merged event schemas never change.~~ Done: a JSON Schema snapshot per **Event** version in `apps/api/event-schemas` (see [Releases](./engineering/releases.md#add-an-event-version)).
 - **Exit:** the morning after a test night, the reports match the paid **Bills** and their **Corrections**, and replaying a queue message changes nothing.
 
 ## M5: Demo and launch

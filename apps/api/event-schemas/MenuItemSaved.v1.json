@@ -1,0 +1,104 @@
+{
+  "dialect": "draft-2020-12",
+  "schema": {
+    "type": "object",
+    "properties": {
+      "type": {
+        "type": "string",
+        "enum": [
+          "MenuItemSaved.v1"
+        ]
+      },
+      "id": {
+        "type": "string",
+        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+        "format": "uuid"
+      },
+      "venueId": {
+        "type": "string"
+      },
+      "actorId": {
+        "type": "string"
+      },
+      "correlationId": {
+        "type": "string"
+      },
+      "occurredAt": {
+        "type": "string"
+      },
+      "payload": {
+        "type": "object",
+        "properties": {
+          "menuItemId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+            "minLength": 1,
+            "maxLength": 40
+          },
+          "menuCategoryId": {
+            "type": "string"
+          },
+          "price": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100000000
+          },
+          "previous": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+                    "minLength": 1,
+                    "maxLength": 40
+                  },
+                  "menuCategoryId": {
+                    "type": "string"
+                  },
+                  "price": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100000000
+                  }
+                },
+                "required": [
+                  "name",
+                  "menuCategoryId",
+                  "price"
+                ],
+                "additionalProperties": true
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "menuItemId",
+          "name",
+          "menuCategoryId",
+          "price",
+          "previous"
+        ],
+        "additionalProperties": true
+      }
+    },
+    "required": [
+      "type",
+      "id",
+      "venueId",
+      "actorId",
+      "correlationId",
+      "occurredAt",
+      "payload"
+    ],
+    "additionalProperties": true
+  },
+  "definitions": {}
+}

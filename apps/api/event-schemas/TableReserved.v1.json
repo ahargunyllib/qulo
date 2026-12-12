@@ -1,0 +1,98 @@
+{
+  "dialect": "draft-2020-12",
+  "schema": {
+    "type": "object",
+    "properties": {
+      "type": {
+        "type": "string",
+        "enum": [
+          "TableReserved.v1"
+        ]
+      },
+      "id": {
+        "type": "string",
+        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+        "format": "uuid"
+      },
+      "venueId": {
+        "type": "string"
+      },
+      "actorId": {
+        "type": "string"
+      },
+      "correlationId": {
+        "type": "string"
+      },
+      "occurredAt": {
+        "type": "string"
+      },
+      "payload": {
+        "type": "object",
+        "properties": {
+          "tableId": {
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+                "minLength": 1,
+                "maxLength": 40
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "previous": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "note": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+                        "minLength": 1,
+                        "maxLength": 40
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "note"
+                ],
+                "additionalProperties": true
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "tableId",
+          "note",
+          "previous"
+        ],
+        "additionalProperties": true
+      }
+    },
+    "required": [
+      "type",
+      "id",
+      "venueId",
+      "actorId",
+      "correlationId",
+      "occurredAt",
+      "payload"
+    ],
+    "additionalProperties": true
+  },
+  "definitions": {}
+}

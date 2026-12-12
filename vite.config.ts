@@ -7,6 +7,8 @@ import { defineConfig } from "vite-plus";
 const ignorePatterns = [
   ...(core.ignorePatterns ?? []),
   ...(ultracite.ignorePatterns ?? []),
+  // Written by the Event schema test, byte for byte, and append-only once merged.
+  "apps/api/event-schemas",
 ];
 
 export default defineConfig({
