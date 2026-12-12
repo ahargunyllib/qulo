@@ -136,6 +136,7 @@ describe("a Counter sale's Bill", () => {
   const priced = (settings: Parameters<typeof settingsWith>[0]) =>
     computeBill({
       settings: settingsWith(settings),
+      tableTimeSettings: Option.none(),
       rateRules,
       session: { kind: "counter-sale" },
       segments: [example],
@@ -181,6 +182,7 @@ describe("a Counter sale's Bill", () => {
   it("takes a discount, service charge and tax like any Bill", () => {
     const bill = computeBill({
       settings: settingsWith({ serviceCharge: 1000, tax: 1100 }),
+      tableTimeSettings: Option.none(),
       rateRules: new Map(),
       session: { kind: "counter-sale" },
       segments: [],

@@ -11,6 +11,13 @@ import { HttpServerRequest, HttpServerResponse } from "effect/http";
 import * as Str from "effect/String";
 
 import { Database } from "../database.ts";
+import {
+  BillViewOutcome,
+  ReadCounterSaleBill,
+  readCounterSaleBill,
+  ReadSessionBill,
+  readSessionBill,
+} from "./bill-commands.ts";
 import { BoardCache } from "./board-cache.ts";
 import type { BoardWatcher } from "./board-feed.ts";
 import {
@@ -257,6 +264,11 @@ const decodeAddCounterSaleOrder =
 const decodeReadCounterSaleOrders = Schema.decodeUnknownEffect(
   ReadCounterSaleOrders
 );
+
+const decodeReadSessionBill = Schema.decodeUnknownEffect(ReadSessionBill);
+
+const decodeReadCounterSaleBill =
+  Schema.decodeUnknownEffect(ReadCounterSaleBill);
 
 const decodeOverrideSessionTimes =
   Schema.decodeUnknownEffect(OverrideSessionTimes);
@@ -858,6 +870,23 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
             Effect.orDie,
             Effect.flatMap(addCounterSaleOrder),
             BillOrdersOutcome.to,
+            afterCall,
+            Effect.provide(services)
+          ),
+        /** Each Bill read answers an encoded outcome: the Bill, or why it was refused. */
+        readSessionBill: (request: typeof ReadSessionBill.Encoded) =>
+          decodeReadSessionBill(request).pipe(
+            Effect.orDie,
+            Effect.flatMap(readSessionBill),
+            BillViewOutcome.to,
+            afterCall,
+            Effect.provide(services)
+          ),
+        readCounterSaleBill: (request: typeof ReadCounterSaleBill.Encoded) =>
+          decodeReadCounterSaleBill(request).pipe(
+            Effect.orDie,
+            Effect.flatMap(readCounterSaleBill),
+            BillViewOutcome.to,
             afterCall,
             Effect.provide(services)
           ),

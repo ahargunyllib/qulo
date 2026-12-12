@@ -65,7 +65,11 @@ Defaults fit Indonesian venues: prices in rupiah, the Asia/Jakarta time zone, an
 
 ### Check out
 
-- Stop the **Session** and see the **Bill**: one **Line** per **Segment**, the **Orders**, then discount, service charge and tax.
+- Stop the **Session** and see the **Bill**: one **Line** per **Segment**, the **Orders**, then discount, service charge, tax and total rounding. "See the Bill" after a stop, or "Bill" on an "Awaiting payment" row, opens it. Any **Member** who can see the **Board** can see it.
+- A Playing or Time's up **Table**'s card shows "Bill so far" once there are **Orders** or charges, and its "Bill" opens an estimate of the same **Bill** up to now, which updates every minute while it is open.
+- A **Counter sale**'s "Bill" shows its **Orders**, then service charge, tax and total rounding.
+- The table time on the **Bill** is the one priced at the stop, or at an **Override** of the times, with the pricing settings then. A change of settings later never changes it. The **Orders**, discount, service charge, tax and total rounding follow the **Venue settings** in force when the **Bill** is shown, until it is paid. A voided **Order** stays in the **Orders** list and isn't on the **Bill**.
+- Each table time **Line** shows the minutes billed and played, and "Show how table time was priced" lists each piece with its times, minutes and hourly rate. The amounts line up in one column on a tablet and on a phone.
 - Add a discount, as a percentage or an amount, with a reason, if the **Role** allows it.
 - Record one or more **Payments**, each with its **Payment method**. Qulo records them by hand and never moves money.
 - If the customer paid too little, keep a **Balance owed** under their name or make a **Write-off**. If they paid too much, give change or record a **Tip**.

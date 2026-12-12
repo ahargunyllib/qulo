@@ -67,7 +67,20 @@ export type Discount = typeof Discount.Type;
 
 /** Everything a Bill is priced from. */
 export interface BillInput {
+  /**
+   * The Venue's pricing settings in force when the Bill is priced. They
+   * price the Orders, discount, service charge, tax and total rounding until
+   * the Bill is paid, and the table time unless `tableTimeSettings` has some.
+   */
   readonly settings: PricingSettings;
+  /**
+   * The pricing settings a stopped Session's table time was priced with, at
+   * the stop or at an Override of its times. They price the table time, the
+   * Package and the Minimum charge (steps 1 to 5), so a later change to the
+   * Venue settings never reprices them. None prices them with `settings`, as
+   * the estimate of a running Session does.
+   */
+  readonly tableTimeSettings: Option.Option<PricingSettings>;
   readonly rateRules: ReadonlyMap<TableTypeId, RateRules>;
   /** The Session's terms, or a Counter sale's, which has no Session. */
   readonly session: SessionTerms | CounterSaleTerms;
@@ -646,14 +659,25 @@ const totalOf = (lines: readonly Line[]) =>
  * Prices a Session or a Counter sale, as in "How pricing works" in
  * docs/product.md. Each step rounds to the nearest rupiah, halves up. A
  * Counter sale skips steps 1 to 5: it has only Orders, then the discount,
- * service charge, tax and total rounding.
+ * service charge, tax and total rounding. A stopped Session's table time is
+ * priced with `tableTimeSettings`, the settings it was priced with at the
+ * stop, and everything after it with `settings`, the ones in force now.
  *
  * It throws when a Segment's Table type has no Rate rules, or Rate rules that
  * leave a gap or overlap. Validate Rate rules before saving them.
  */
 export const computeBill = (input: BillInput): Bill => {
   // A Counter sale has no table time, so no Minimum charge either.
-  const table = isSessionBill(input) ? tableLines(input) : [];
+  const table = isSessionBill(input)
+    ? tableLines({
+        ...input,
+        settings: Option.getOrElse(
+          input.tableTimeSettings,
+          () => input.settings
+        ),
+      })
+    : [];
+
   const orders = orderLines(input.orders);
 
   const subtotals = {

@@ -24,6 +24,12 @@ import * as Auth from "./auth/auth.ts";
 import { Database } from "./database.ts";
 import * as Consumer from "./events/consumer.ts";
 import * as Mailer from "./mail/mailer.ts";
+import {
+  BillViewOutcome,
+  ReadCounterSaleBill,
+  ReadSessionBill,
+} from "./venue/bill-commands.ts";
+import * as Bills from "./venue/bill-http.ts";
 import { boardWatcherHeader } from "./venue/board-feed.ts";
 import * as BoardLive from "./venue/board-live-http.ts";
 import {
@@ -523,6 +529,26 @@ export default Cloudflare.Worker(
                         Effect.orDie,
                         Effect.flatMap(BillOrdersOutcome.from)
                       ),
+                })
+              )
+            ),
+            Bills.layer.pipe(
+              Layer.provide(
+                Layer.succeed(Bills.BillReads)({
+                  readSessionBill: (request) =>
+                    venues
+                      .getByName(request.venueId)
+                      .readSessionBill(
+                        Schema.encodeSync(ReadSessionBill)(request)
+                      )
+                      .pipe(Effect.orDie, Effect.flatMap(BillViewOutcome.from)),
+                  readCounterSaleBill: (request) =>
+                    venues
+                      .getByName(request.venueId)
+                      .readCounterSaleBill(
+                        Schema.encodeSync(ReadCounterSaleBill)(request)
+                      )
+                      .pipe(Effect.orDie, Effect.flatMap(BillViewOutcome.from)),
                 })
               )
             ),

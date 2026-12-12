@@ -6,6 +6,10 @@ import { Arbitrary, Effect, Option, Predicate, Schema } from "effect";
 import * as Str from "effect/String";
 import { describe, expect, it } from "vite-plus/test";
 
+import {
+  ReadCounterSaleBill,
+  ReadSessionBill,
+} from "../src/venue/bill-commands.ts";
 import { WatchBoard } from "../src/venue/board-feed.ts";
 import {
   ChangeSettings,
@@ -935,6 +939,26 @@ const cases = {
           menuItemId: menuItemId(world, "Iced tea"),
           quantity: 1,
           note: null,
+        })
+      ),
+  },
+  readSessionBill: {
+    reads: true,
+    call: async (world) =>
+      await world.venue.readSessionBill(
+        Schema.decodeSync(ReadSessionBill)({
+          ...asAna,
+          sessionId: sessionId(world),
+        })
+      ),
+  },
+  readCounterSaleBill: {
+    reads: true,
+    call: async (world) =>
+      await world.venue.readCounterSaleBill(
+        Schema.decodeSync(ReadCounterSaleBill)({
+          ...asAna,
+          billId: counterSaleId(world),
         })
       ),
   },

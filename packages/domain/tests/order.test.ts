@@ -216,6 +216,7 @@ describe(ordersTotal, () => {
 
     const bill = computeBill({
       settings: suggestedVenueSettings,
+      tableTimeSettings: Option.none(),
       rateRules: new Map(),
       session: { kind: "open" },
       segments: [],
