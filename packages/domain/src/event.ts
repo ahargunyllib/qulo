@@ -821,6 +821,47 @@ export const BillPaid = makeEvent("BillPaid.v1", {
 
 export type BillPaid = typeof BillPaid.Type;
 
+/**
+ * A Member recorded a Payment for a Balance owed at `occurredAt` by the
+ * server clock: part of it, or all that was left. The paid Bill never
+ * changes: the collection adds to its history. `businessDay` is the
+ * Business day it was paid, by the Venue's time zone and cutoff then, which
+ * reports show as collected that day, not as new sales (the owner decided
+ * so on 12 December 2026). The Payment copies its Payment method's name,
+ * and `left` is what the customer still owes after it: 0 settles the
+ * Balance owed. `sessionId` is the Session whose Bill it is, and empty for
+ * a Counter sale.
+ */
+export const BalanceOwedCollected = makeEvent("BalanceOwedCollected.v1", {
+  balanceOwedId: BalanceOwedId,
+  billId: BillId,
+  sessionId: Schema.OptionFromNullOr(SessionId),
+  businessDay: BusinessDay,
+  paymentId: PaymentId,
+  method: PaymentMethodName,
+  amount: PaymentAmount,
+  left: Rupiah,
+});
+
+export type BalanceOwedCollected = typeof BalanceOwedCollected.Type;
+
+/**
+ * A Member gave up what was left of a Balance owed, `amount`, with a
+ * reason, at `occurredAt` by the server clock. It settles the Balance owed.
+ * `businessDay` is the Business day of the Write-off, as for a collection,
+ * and the paid Bill never changes.
+ */
+export const BalanceOwedWrittenOff = makeEvent("BalanceOwedWrittenOff.v1", {
+  balanceOwedId: BalanceOwedId,
+  billId: BillId,
+  sessionId: Schema.OptionFromNullOr(SessionId),
+  businessDay: BusinessDay,
+  amount: Rupiah,
+  reason: WriteOffReason,
+});
+
+export type BalanceOwedWrittenOff = typeof BalanceOwedWrittenOff.Type;
+
 /** Every Event a Venue writes. */
 export const VenueEvent = Schema.Union([
   VenueCreatedV1,
@@ -867,6 +908,8 @@ export const VenueEvent = Schema.Union([
   OrderOverridden,
   LineOverridden,
   BillPaid,
+  BalanceOwedCollected,
+  BalanceOwedWrittenOff,
 ]);
 
 export type VenueEvent = typeof VenueEvent.Type;

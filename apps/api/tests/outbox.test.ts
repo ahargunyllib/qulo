@@ -7,6 +7,11 @@ import * as Str from "effect/String";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  CollectBalanceOwed,
+  ListBalancesOwed,
+  WriteOffBalanceOwed,
+} from "../src/venue/balance-owed-commands.ts";
+import {
   ApplyDiscount,
   OverrideLine,
   OverrideOrder,
@@ -220,7 +225,8 @@ const stoppedSessionId = (world: World) =>
  * Table 2 is Reserved. The Menu has Drinks, with Iced tea and Coffee, and
  * Seasonal, with no Menu items. The Session's Bill has one Coffee. A
  * Counter sale, "Bar", is open with no Orders. A Session on Table 4 played
- * 30 minutes and is awaiting payment.
+ * 30 minutes and is awaiting payment. A Counter sale, "Tab", had a Coffee
+ * and is paid with Rp2,000 in cash, leaving Dodi a Balance owed of Rp10,000.
  */
 const rackAndRoll = async (): Promise<World> => {
   const world = blankWorld();
@@ -377,13 +383,48 @@ const rackAndRoll = async (): Promise<World> => {
       })
     )
   );
+  done(
+    await venue.startCounterSale(
+      Schema.decodeSync(StartCounterSale)({ ...base, label: "Tab" })
+    )
+  );
+
+  const tab = idOf("SELECT id FROM bills WHERE label = 'Tab'");
+
+  done(
+    await venue.addCounterSaleOrder(
+      Schema.decodeSync(AddCounterSaleOrder)({
+        ...base,
+        billId: tab,
+        menuItemId: idOf("SELECT id FROM menu_items WHERE name = 'Coffee'"),
+        quantity: 1,
+        note: null,
+      })
+    )
+  );
+  done(
+    await venue.payBill(
+      Schema.decodeSync(PayBill)({
+        ...base,
+        billId: tab,
+        total: 12_000,
+        payments: [{ method: "Cash", amount: 2000 }],
+        tip: 0,
+        shortfall: { kind: "balance-owed", customerName: "Dodi", note: null },
+      })
+    )
+  );
 
   return world;
 };
 
 /** The open Counter sale's Bill. */
 const counterSaleId = (world: World) =>
-  world.idOf("SELECT id FROM bills WHERE session_id IS NULL");
+  world.idOf("SELECT id FROM bills WHERE label = 'Bar'");
+
+/** Dodi's Balance owed, Rp10,000 left of the paid Counter sale "Tab". */
+const balanceOwedId = (world: World) =>
+  world.idOf("SELECT id FROM balances_owed");
 
 const tableId = (world: World, name: string) =>
   world.idOf("SELECT id FROM tables WHERE name = ?", name);
@@ -1055,6 +1096,38 @@ const cases = {
           payments: [{ method: "Cash", amount: 20_000 }],
           tip: 0,
           shortfall: null,
+        })
+      ),
+  },
+  listBalancesOwed: {
+    reads: true,
+    call: async (world) =>
+      await world.venue.listBalancesOwed(
+        Schema.decodeSync(ListBalancesOwed)(asAna)
+      ),
+  },
+  collectBalanceOwed: {
+    call: async (world, correlationId) =>
+      await world.venue.collectBalanceOwed(
+        Schema.decodeSync(CollectBalanceOwed)({
+          ...asAna,
+          correlationId,
+          balanceOwedId: balanceOwedId(world),
+          left: 10_000,
+          method: "Cash",
+          amount: 4000,
+        })
+      ),
+  },
+  writeOffBalanceOwed: {
+    call: async (world, correlationId) =>
+      await world.venue.writeOffBalanceOwed(
+        Schema.decodeSync(WriteOffBalanceOwed)({
+          ...asAna,
+          correlationId,
+          balanceOwedId: balanceOwedId(world),
+          left: 10_000,
+          reason: "Dodi moved away",
         })
       ),
   },

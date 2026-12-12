@@ -92,11 +92,14 @@ Real nights go wrong: a cashier forgets to press start, a customer pays with the
 - Fixing a stopped **Session**'s times prices its table time again and drops every **Line** **Override** on that **Session**. The **Bill** says which ones were dropped and when, and the **Member** can make them again.
 - No **Override** once the **Bill** is paid: that is a **Correction**.
 - A paid **Bill** is never edited. A **Correction** adds a refund, an extra **Payment**, a change of **Payment method** or a price fix as new **Lines**. The **Receipt** shows the history.
-- Collect a **Balance owed** later.
+- Collect a **Balance owed** later. "Balances owed" on the **Venue**'s page lists every open one, newest first, for any **Member**: the customer's name, the note, what is left of how much, the **Bill**'s **Table** or **Counter sale**, and when and by whom it closed. "Bill" shows the paid **Bill** with its history.
+- A **Member** with `collect-balances-owed` presses "Collect" and records one **Payment** with one of the **Venue**'s **Payment methods**, from Rp1 up to what is left. Part of it leaves the rest owed, and all of it settles the **Balance owed**: it leaves the list and stays on its **Bill**'s history. If the customer hands over more, the **Member** gives back the change. The **Payment** copies its method's name. The Cashier **Role** starts without `collect-balances-owed`.
+- A **Member** with `record-write-offs` presses "Write off the rest" and gives up all that is left, with a reason of up to 200 characters. It settles the **Balance owed** too.
+- Each collection and **Write-off** counts on the **Business day** it happens: reports show it as collected that day, not as new sales. The paid **Bill** never changes: its **Lines**, **Payments** and total stay, and its **Balance owed** shows each collection, any **Write-off** of the rest, and what is still owed. When another tablet collected first, Qulo refuses and shows what is left now.
 
 ### Reports
 
-- Revenue per **Business day**, split into table time and food and drinks, with **Corrections**, **Balances owed**, **Write-offs** and **Tips** shown apart.
+- Revenue per **Business day**, split into table time and food and drinks, with **Corrections**, **Balances owed**, **Write-offs** and **Tips** shown apart. A **Balance owed** shows as unpaid on the day its **Bill** closed. Collecting it later shows as collected on the day it is paid, not as new sales.
 - Table usage: hours played and **Sessions** per **Table**.
 - Best-selling **Menu items**.
 - Each **Role** has a **Permission** for today's report and one for any range.

@@ -1,10 +1,8 @@
 import {
-  BalanceOwedNote,
   BillDiscount,
   BillId,
   BillLineView,
   BusinessDay,
-  CustomerName,
   DiscountInput,
   LineOverrideInput,
   LineRef,
@@ -32,6 +30,7 @@ import * as HttpApiEndpoint from "effect/http-api/HttpApiEndpoint";
 import * as HttpApiGroup from "effect/http-api/HttpApiGroup";
 
 import { RequireAuth } from "./auth.ts";
+import { BalanceOwedHistory } from "./balances-owed.ts";
 import { SessionNotFound } from "./board.ts";
 import { CounterSaleNotFound } from "./counter-sales.ts";
 import { OrderAlreadyVoided, OrderNotFound } from "./orders.ts";
@@ -133,7 +132,9 @@ export class PaymentRefused extends Schema.TaggedError<PaymentRefused>()(
  * Business day it counts toward. Each Payment has the name its Payment
  * method had then. `change` went back to the customer and `tip` stayed as
  * a Tip. Paid short, the rest is a `balanceOwed` under the customer's name
- * or a `writeOff` with its reason.
+ * or a `writeOff` with its reason. A Balance owed carries its history:
+ * each collection since, any Write-off of the rest, and what is left. The
+ * Lines and Payments of the Bill never change.
  */
 export const PaidView = Schema.Struct({
   paidAt: Timestamp,
@@ -150,13 +151,7 @@ export const PaidView = Schema.Struct({
   ),
   change: Rupiah,
   tip: Rupiah,
-  balanceOwed: Schema.OptionFromNullOr(
-    Schema.Struct({
-      customerName: CustomerName,
-      note: Schema.OptionFromNullOr(BalanceOwedNote),
-      amount: Rupiah,
-    })
-  ),
+  balanceOwed: Schema.OptionFromNullOr(BalanceOwedHistory),
   writeOff: Schema.OptionFromNullOr(
     Schema.Struct({ amount: Rupiah, reason: WriteOffReason })
   ),

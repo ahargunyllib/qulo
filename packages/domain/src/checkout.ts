@@ -72,6 +72,11 @@ export const WriteOffReason = text(checkoutLimits.reason).pipe(
 
 export type WriteOffReason = typeof WriteOffReason.Type;
 
+/** A Write-off's reason as a person types it: trimmed on decode. */
+export const WriteOffReasonInput = Schema.String.pipe(
+  Schema.decodeTo(WriteOffReason, SchemaTransformation.trim())
+);
+
 /** One Payment as a Member records it: the Payment method and the amount. */
 export const PaymentInput = Schema.Struct({
   method: PaymentMethodName,
@@ -117,9 +122,7 @@ export const ShortfallInput = Schema.Union([
   }),
   Schema.Struct({
     kind: Schema.Literal("write-off"),
-    reason: Schema.String.pipe(
-      Schema.decodeTo(WriteOffReason, SchemaTransformation.trim())
-    ),
+    reason: WriteOffReasonInput,
   }),
 ]);
 
@@ -209,8 +212,11 @@ export interface Settlement {
   readonly shortfall: Option.Option<Shortfall & { readonly amount: number }>;
 }
 
-/** The Venue's own name for a Payment method, compared without case. */
-const acceptedName = (
+/**
+ * The Venue's own name for a Payment method, compared without case, or none
+ * when the Venue doesn't accept it.
+ */
+export const acceptedName = (
   accepted: readonly PaymentMethodName[],
   method: PaymentMethodName
 ) =>

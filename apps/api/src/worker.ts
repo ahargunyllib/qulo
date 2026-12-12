@@ -25,6 +25,14 @@ import { Database } from "./database.ts";
 import * as Consumer from "./events/consumer.ts";
 import * as Mailer from "./mail/mailer.ts";
 import {
+  BalanceOwedOutcome,
+  BalancesOwedOutcome,
+  CollectBalanceOwed,
+  ListBalancesOwed,
+  WriteOffBalanceOwed,
+} from "./venue/balance-owed-commands.ts";
+import * as BalancesOwed from "./venue/balance-owed-http.ts";
+import {
   ApplyDiscount,
   BillViewOutcome,
   OverrideLine,
@@ -573,6 +581,42 @@ export default Cloudflare.Worker(
                       .getByName(command.venueId)
                       .payBill(Schema.encodeSync(PayBill)(command))
                       .pipe(Effect.orDie, Effect.flatMap(BillViewOutcome.from)),
+                })
+              )
+            ),
+            BalancesOwed.layer.pipe(
+              Layer.provide(
+                Layer.succeed(BalancesOwed.BalanceOwedCommands)({
+                  listBalancesOwed: (request) =>
+                    venues
+                      .getByName(request.venueId)
+                      .listBalancesOwed(
+                        Schema.encodeSync(ListBalancesOwed)(request)
+                      )
+                      .pipe(
+                        Effect.orDie,
+                        Effect.flatMap(BalancesOwedOutcome.from)
+                      ),
+                  collectBalanceOwed: (command) =>
+                    venues
+                      .getByName(command.venueId)
+                      .collectBalanceOwed(
+                        Schema.encodeSync(CollectBalanceOwed)(command)
+                      )
+                      .pipe(
+                        Effect.orDie,
+                        Effect.flatMap(BalanceOwedOutcome.from)
+                      ),
+                  writeOffBalanceOwed: (command) =>
+                    venues
+                      .getByName(command.venueId)
+                      .writeOffBalanceOwed(
+                        Schema.encodeSync(WriteOffBalanceOwed)(command)
+                      )
+                      .pipe(
+                        Effect.orDie,
+                        Effect.flatMap(BalanceOwedOutcome.from)
+                      ),
                 })
               )
             ),

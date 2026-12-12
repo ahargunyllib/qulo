@@ -499,6 +499,15 @@ const table: Table = {
     { _tag: "CollectBalanceOwed" },
     "collect-balances-owed"
   ),
+  WriteOffBalanceOwed: [
+    ...simple({ _tag: "WriteOffBalanceOwed" }, "record-write-offs"),
+    row(
+      "a Member with collect-balances-owed only",
+      member("collect-balances-owed"),
+      { _tag: "WriteOffBalanceOwed" },
+      "missing-permission"
+    ),
+  ],
   CorrectBill: [
     ...simple({ _tag: "CorrectBill", billPaid: true }, "correct-bills"),
     row(

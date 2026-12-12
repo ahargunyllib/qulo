@@ -199,62 +199,65 @@ export const VenuePageNoDeps = Html.component({
                   )
               ),
             // Only what the Member can use. The VenueObject checks again.
-            h.div
-              .class("venue-actions")
-              .children(
-                canManageTables(value)
-                  ? h.a
-                      .class("button button-quiet")
-                      .attr("href", `/venues/${value.venue.id}/tables`)
-                      .children("Tables")
-                  : null,
-                canManageRates(value)
-                  ? h.a
-                      .class("button button-quiet")
-                      .attr("href", `/venues/${value.venue.id}/rates`)
-                      .children("Rates")
-                  : null,
-                canManageRates(value)
-                  ? h.a
-                      .class("button button-quiet")
-                      .attr("href", `/venues/${value.venue.id}/packages`)
-                      .children("Packages")
-                  : null,
-                canManageMenu(value) || canSetMenuAvailability(value)
-                  ? h.a
-                      .class("button button-quiet")
-                      .attr("href", `/venues/${value.venue.id}/menu`)
-                      .children("Menu")
-                  : null,
-                canManageMembers(value)
-                  ? h.a
-                      .class("button button-quiet")
-                      .attr("href", membersHref)
-                      .children("Members")
-                  : null,
-                can(
-                  actor,
-                  { _tag: "InviteMember", role: { permissions: new Set() } },
-                  { demo: false }
-                ).allowed
-                  ? h.a
-                      .class("button button-quiet")
-                      .attr("href", `/venues/${value.venue.id}/invites`)
-                      .children("Invites")
-                  : null,
-                canManageRoles(value)
-                  ? h.a
-                      .class("button button-quiet")
-                      .attr("href", `/venues/${value.venue.id}/roles`)
-                      .children("Roles")
-                  : null,
-                can(actor, { _tag: "EditSettings" }, { demo: false }).allowed
-                  ? h.a
-                      .class("button button-quiet")
-                      .attr("href", `/venues/${value.venue.id}/settings`)
-                      .children("Venue settings")
-                  : null
-              )
+            h.div.class("venue-actions").children(
+              // Any Member may see who owes what, as on a paid Bill.
+              h.a
+                .class("button button-quiet")
+                .attr("href", `/venues/${value.venue.id}/balances-owed`)
+                .children("Balances owed"),
+              canManageTables(value)
+                ? h.a
+                    .class("button button-quiet")
+                    .attr("href", `/venues/${value.venue.id}/tables`)
+                    .children("Tables")
+                : null,
+              canManageRates(value)
+                ? h.a
+                    .class("button button-quiet")
+                    .attr("href", `/venues/${value.venue.id}/rates`)
+                    .children("Rates")
+                : null,
+              canManageRates(value)
+                ? h.a
+                    .class("button button-quiet")
+                    .attr("href", `/venues/${value.venue.id}/packages`)
+                    .children("Packages")
+                : null,
+              canManageMenu(value) || canSetMenuAvailability(value)
+                ? h.a
+                    .class("button button-quiet")
+                    .attr("href", `/venues/${value.venue.id}/menu`)
+                    .children("Menu")
+                : null,
+              canManageMembers(value)
+                ? h.a
+                    .class("button button-quiet")
+                    .attr("href", membersHref)
+                    .children("Members")
+                : null,
+              can(
+                actor,
+                { _tag: "InviteMember", role: { permissions: new Set() } },
+                { demo: false }
+              ).allowed
+                ? h.a
+                    .class("button button-quiet")
+                    .attr("href", `/venues/${value.venue.id}/invites`)
+                    .children("Invites")
+                : null,
+              canManageRoles(value)
+                ? h.a
+                    .class("button button-quiet")
+                    .attr("href", `/venues/${value.venue.id}/roles`)
+                    .children("Roles")
+                : null,
+              can(actor, { _tag: "EditSettings" }, { demo: false }).allowed
+                ? h.a
+                    .class("button button-quiet")
+                    .attr("href", `/venues/${value.venue.id}/settings`)
+                    .children("Venue settings")
+                : null
+            )
           ),
           BoardView(h, {
             key: value.venue.id,

@@ -1,3 +1,4 @@
+import type { BalanceOwedHistory } from "@qulo/api";
 import {
   BillOrders,
   BillView,
@@ -52,6 +53,9 @@ const at1600 = "2026-12-11T09:00:00Z";
 
 /** An instant on 11 December 2026, from `HH:MM` in UTC. */
 const utc = (time: string) => `2026-12-11T${time}:00.000Z`;
+
+/** A Balance owed as a paid Bill shows it, without its generated id. */
+const owedOf = ({ balanceOwedId: _, ...owed }: BalanceOwedHistory) => owed;
 
 /** Each Line as `kind label amount`. */
 const linesOf = (bill: BillView) =>
@@ -490,12 +494,18 @@ describe("a Bill paid too little", () => {
       },
     });
 
-    expect(Option.map(answered.paid, (done) => done.balanceOwed)).toStrictEqual(
+    expect(
+      Option.map(answered.paid, (done) => Option.map(done.balanceOwed, owedOf))
+    ).toStrictEqual(
       Option.some(
         Option.some({
           customerName: "Budi",
           note: Option.some("Pays on Friday"),
           amount: 16_000,
+          left: 16_000,
+          collections: [],
+          writeOff: Option.none(),
+          settledAt: Option.none(),
         })
       )
     );
@@ -531,7 +541,10 @@ describe("a Bill paid too little", () => {
     });
 
     expect(
-      Option.map(answered.paid, (done) => [done.payments, done.balanceOwed])
+      Option.map(answered.paid, (done) => [
+        done.payments,
+        Option.map(done.balanceOwed, owedOf),
+      ])
     ).toStrictEqual(
       Option.some([
         [],
@@ -539,6 +552,10 @@ describe("a Bill paid too little", () => {
           customerName: "Budi",
           note: Option.none(),
           amount: 46_000,
+          left: 46_000,
+          collections: [],
+          writeOff: Option.none(),
+          settledAt: Option.none(),
         }),
       ])
     );

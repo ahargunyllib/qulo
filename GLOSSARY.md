@@ -82,13 +82,13 @@ Use these words in code, events, the UI and docs. When a word under _Avoid_ show
 
 **Discount**: An amount taken off a **Bill**'s subtotal, given as a percentage or an amount, with a reason, by a **Member** whose **Role** allows it. A **Bill** has at most one, which can change or come off until it is paid. An amount never takes off more than the subtotal. _Avoid_: Promo, markdown, voucher, rebate
 
-**Payment**: One amount received for a **Bill**, with its **Payment method**. A **Bill** can have several **Payments**. A **Payment** copies its method's name when it is recorded. Qulo records them by hand and never moves money. _Avoid_: Transaction, charge
+**Payment**: One amount received for a **Bill**, or later for its **Balance owed**, with its **Payment method**. A **Bill** can have several **Payments**. A **Payment** copies its method's name when it is recorded. Qulo records them by hand and never moves money. _Avoid_: Transaction, charge
 
 **Payment method**: A way to pay that a **Venue** accepts, such as Cash, QRIS or an e-wallet. Each **Venue** keeps its own list. _Avoid_: Payment type, channel
 
-**Balance owed**: The part of a **Bill** that a customer didn't pay, kept under the customer's name, with an optional note, until someone pays it. A **Bill** with a **Balance owed** counts as closed. _Avoid_: Debt, kasbon (in code), credit
+**Balance owed**: The part of a **Bill** that a customer didn't pay, kept under the customer's name, with an optional note, until someone pays it. A **Bill** with a **Balance owed** counts as closed. Collecting it later records a **Payment** for it, in full or in part, on the **Business day** it is paid, shown as "collected", not as a new sale. What is left can be given up as a **Write-off**. Either way the paid **Bill** never changes: the collections add to its history. _Avoid_: Debt, kasbon (in code), credit, repayment
 
-**Write-off**: An amount of a **Bill** that the **Venue** gives up, with a reason. _Avoid_: Bad debt, loss
+**Write-off**: An amount of a **Bill** that the **Venue** gives up, with a reason: the rest when it closes, or what is left of a **Balance owed** later. _Avoid_: Bad debt, loss
 
 **Tip**: Money paid above a **Bill** that the customer leaves for the **Venue** instead of taking change. The **Member** who closes the **Bill** picks change or a **Tip**, whatever the **Payment method**. _Avoid_: Gratuity, overpayment (that is either change or a **Tip**)
 

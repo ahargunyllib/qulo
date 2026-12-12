@@ -19,6 +19,11 @@ import * as Account from "../../src/account/http.ts";
 import * as Auth from "../../src/auth/auth.ts";
 import type { GoogleClient } from "../../src/auth/google-sign-in.ts";
 import * as Mailer from "../../src/mail/mailer.ts";
+import {
+  BalanceOwedOutcome,
+  BalancesOwedOutcome,
+} from "../../src/venue/balance-owed-commands.ts";
+import * as BalancesOwed from "../../src/venue/balance-owed-http.ts";
 import { BillViewOutcome } from "../../src/venue/bill-commands.ts";
 import * as Bills from "../../src/venue/bill-http.ts";
 import { WatchBoard } from "../../src/venue/board-feed.ts";
@@ -400,6 +405,29 @@ export const makeApp = (options: AppOptions = {}) => {
               Effect.promise(
                 async () => await venueObject(command.venueId).payBill(command)
               ).pipe(Effect.flatMap(BillViewOutcome.from)),
+          })
+        )
+      ),
+      BalancesOwed.layer.pipe(
+        Layer.provide(
+          Layer.succeed(BalancesOwed.BalanceOwedCommands)({
+            listBalancesOwed: (request) =>
+              Effect.promise(
+                async () =>
+                  await venueObject(request.venueId).listBalancesOwed(request)
+              ).pipe(Effect.flatMap(BalancesOwedOutcome.from)),
+            collectBalanceOwed: (command) =>
+              Effect.promise(
+                async () =>
+                  await venueObject(command.venueId).collectBalanceOwed(command)
+              ).pipe(Effect.flatMap(BalanceOwedOutcome.from)),
+            writeOffBalanceOwed: (command) =>
+              Effect.promise(
+                async () =>
+                  await venueObject(command.venueId).writeOffBalanceOwed(
+                    command
+                  )
+              ).pipe(Effect.flatMap(BalanceOwedOutcome.from)),
           })
         )
       ),
