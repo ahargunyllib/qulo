@@ -61,8 +61,8 @@ From M2 onward, every **Command** writes its **Events** to the outbox, even befo
 - ~~"Try the demo": a **Demo venue** with seed data and history, deleted after 24 hours.~~ Done: `POST /api/demo` creates one (#114), cron deletes it with its visitor (#115), and the landing page's button opens its **Board**, with a banner that says when it is deleted (#116). See [Demo venues](./architecture.md#demo-venues).
 - ~~The landing page at `/`.~~ Done: what Qulo does, a still picture of the **Board**, "Try the demo" and "Sign in", and sign-in moved to `/sign-in`.
 - ~~Privacy Policy and Terms pages.~~ Done: `/privacy` and `/terms`, public and printable, linked from the landing page and the sign-in page.
-- The Google OAuth consent screen with the homepage and privacy policy links.
-- A README that tells the story: what Qulo is, the demo link, and the architecture in one picture.
+- The Google OAuth consent screen with the homepage and privacy policy links. The owner sets it up by hand: see [Google OAuth consent screen](./engineering/google-oauth.md).
+- ~~A README that tells the story: what Qulo is, the demo link, and the architecture in one picture.~~ Done: the [README](../README.md).
 - **Exit:** a reviewer goes from the landing page to starting a **Session** in under 10 seconds, on a phone and on a tablet.
 
 ## Later
