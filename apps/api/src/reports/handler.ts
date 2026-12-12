@@ -182,38 +182,51 @@ export const make = (d1: D1Client.D1Client): Handler => {
     ...tableUsageOf(venueId, payload.sessionId),
   ];
 
+  // A list from the payload goes in as one JSON value, so an Event with
+  // many changes or Menu items is still one statement: see
+  // `maxStatementsPerEvent`.
   const timesOverridden = ({
     id,
     venueId,
     payload,
   }: SessionTimesOverridden) => [
-    ...payload.changes.map(
-      (change) => d1`INSERT INTO report_time_overrides
-          (venue_id, segment_id, edge, event_id, at_minute)
-        VALUES (${venueId}, ${change.segmentId}, ${change.edge}, ${id},
-                ${playedMinuteOf(change.at)})
-        ON CONFLICT (venue_id, segment_id, edge, event_id) DO NOTHING`
-    ),
+    d1`INSERT INTO report_time_overrides
+         (venue_id, segment_id, edge, event_id, at_minute)
+       SELECT ${venueId}, json_extract(change.value, '$.segmentId'),
+         json_extract(change.value, '$.edge'), ${id},
+         json_extract(change.value, '$.atMinute')
+       FROM json_each(${JSON.stringify(
+         payload.changes.map((change) => ({
+           segmentId: change.segmentId,
+           edge: change.edge,
+           atMinute: playedMinuteOf(change.at),
+         }))
+       )}) change
+       WHERE true
+       ON CONFLICT (venue_id, segment_id, edge, event_id) DO NOTHING`,
     ...tableUsageOf(venueId, payload.sessionId),
   ];
 
   const billPaid = ({ id, venueId, payload }: BillPaid) => [
     addRevenue(venueId, payload.businessDay, revenueOfBillPaid(payload)),
-    ...itemSalesOf(payload.orders).map(
-      (sale) => d1`INSERT INTO report_item_sales (
-          venue_id, business_day, menu_item_id, name, named_by, quantity,
-          amount
-        ) VALUES (
-          ${venueId}, ${payload.businessDay}, ${sale.menuItemId},
-          ${sale.name}, ${id}, ${sale.quantity}, ${sale.amount}
-        )
-        ON CONFLICT (venue_id, business_day, menu_item_id) DO UPDATE SET
-          quantity = quantity + excluded.quantity,
-          amount = amount + excluded.amount,
-          name = CASE WHEN excluded.named_by > named_by
-            THEN excluded.name ELSE name END,
-          named_by = MAX(named_by, excluded.named_by)`
-    ),
+    // `WHERE true` tells SQLite the ON CONFLICT belongs to the INSERT.
+    d1`INSERT INTO report_item_sales (
+         venue_id, business_day, menu_item_id, name, named_by, quantity,
+         amount
+       )
+       SELECT ${venueId}, ${payload.businessDay},
+         json_extract(sale.value, '$.menuItemId'),
+         json_extract(sale.value, '$.name'), ${id},
+         json_extract(sale.value, '$.quantity'),
+         json_extract(sale.value, '$.amount')
+       FROM json_each(${JSON.stringify(itemSalesOf(payload.orders))}) sale
+       WHERE true
+       ON CONFLICT (venue_id, business_day, menu_item_id) DO UPDATE SET
+         quantity = quantity + excluded.quantity,
+         amount = amount + excluded.amount,
+         name = CASE WHEN excluded.named_by > named_by
+           THEN excluded.name ELSE name END,
+         named_by = MAX(named_by, excluded.named_by)`,
     ...Option.match(payload.sessionId, {
       onNone: () => [],
       onSome: (sessionId) => [

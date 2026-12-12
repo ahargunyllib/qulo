@@ -1,3 +1,4 @@
+import { D1Client } from "@effect/sql-d1";
 import {
   BillOrders,
   BillView,
@@ -8,18 +9,31 @@ import {
 } from "@qulo/api";
 import {
   BusinessDay,
+  EventId,
   MenuCategory,
   MenuItem,
+  MenuItemId,
+  MenuItemName,
   Membership,
   noRevenue,
+  OrderId,
+  SegmentId,
   suggestedVenueSettings,
+  VenueEvent,
   VenueSettings,
 } from "@qulo/domain";
-import type { VenueId } from "@qulo/domain";
-import { Effect, Option, Schema } from "effect";
+import type {
+  BillPaid,
+  OverriddenTime,
+  SessionTimesOverridden,
+  VenueId,
+} from "@qulo/domain";
+import { DateTime, Effect, Option, Schema } from "effect";
 import { describe, expect, it } from "vite-plus/test";
 
+import { maxStatementsPerEvent } from "../src/events/handlers.ts";
 import type { MessageBody } from "../src/events/message.ts";
+import { maxEventsPerMessage } from "../src/events/message.ts";
 import * as Mailer from "../src/mail/mailer.ts";
 import * as Reports from "../src/reports/handler.ts";
 import { readReport } from "../src/reports/read.ts";
@@ -37,6 +51,9 @@ const decodeStarted = Schema.decodeUnknownSync(StartedSession);
 const decodeTables = Schema.decodeUnknownSync(VenueTables);
 
 const decodeBody = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json));
+
+const decodeEvent = Schema.decodeUnknownSync(VenueEvent);
+const encodeEvent = Schema.encodeSync(VenueEvent);
 
 /** A message's Events, each as the JSON it went out as. */
 const decodeSent = Schema.decodeUnknownSync(
@@ -477,6 +494,14 @@ const scrambled = <A>(items: readonly A[], seed: number): A[] => {
     .map(({ item }) => item);
 };
 
+/** A time an Override changed, on a Segment of its own. */
+const changeOf = (index: number): OverriddenTime => ({
+  segmentId: SegmentId.make(`segment-${index}`),
+  edge: "start",
+  previous: DateTime.makeUnsafe("2026-12-11T09:00:00Z"),
+  at: DateTime.makeUnsafe("2026-12-11T09:05:00Z"),
+});
+
 describe("The reports Handler", () => {
   it("builds Friday's revenue from the Events already in the log", async () => {
     const world = await night();
@@ -771,5 +796,102 @@ describe("The reports Handler", () => {
       Option.some("3"),
       Option.some("VIP 1"),
     ]);
+  });
+
+  it("answers a few statements for any Event, so the worst message stays a small D1 batch", async () => {
+    const world = await night();
+    const d1 = makeDatabase();
+
+    const handler = Reports.make(
+      await Effect.runPromise(
+        Effect.provide(
+          Effect.map(D1Client.D1Client, (client) => client),
+          d1.layer
+        )
+      )
+    );
+
+    const events = eachEventOf(world).map(({ body }) =>
+      decodeEvent(body.events[0])
+    );
+
+    const paid = events.find(
+      (event): event is BillPaid =>
+        event.type === "BillPaid.v1" && Option.isSome(event.payload.sessionId)
+    );
+
+    const overridden = events.find(
+      (event): event is SessionTimesOverridden =>
+        event.type === "SessionTimesOverridden.v1"
+    );
+
+    if (paid === undefined || overridden === undefined) {
+      throw new Error("The night has no paid Session or Override");
+    }
+
+    // A Session's Bill with 200 different Menu items, and an Override that
+    // changes 100 times: a list in a payload still adds no statement.
+    const crowdedBill: BillPaid = {
+      ...paid,
+      payload: {
+        ...paid.payload,
+        orders: Array.from({ length: 200 }, (_, index) => ({
+          orderId: OrderId.make(`order-${index}`),
+          menuItemId: MenuItemId.make(`item-${index}`),
+          name: MenuItemName.make(`Item ${index}`),
+          unitPrice: 1000,
+          quantity: 1,
+        })),
+      },
+    };
+
+    const manyChanges: SessionTimesOverridden = {
+      ...overridden,
+      payload: {
+        ...overridden.payload,
+        changes: [
+          changeOf(0),
+          ...Array.from({ length: 99 }, (_, index) => changeOf(index + 1)),
+        ],
+      },
+    };
+
+    const statementsOf = async (event: VenueEvent) => {
+      const statements = await Effect.runPromise(handler.handle(event));
+
+      return statements.length;
+    };
+
+    const counts = await Promise.all(
+      [...events, crowdedBill, manyChanges].map(statementsOf)
+    );
+
+    expect(Math.max(...counts)).toBe(maxStatementsPerEvent);
+
+    // The worst message: as many of the costliest Event as a message holds,
+    // each with its own id. Its batch has each Event's statements and its
+    // `handled_events` row.
+    const worst = Array.from({ length: maxEventsPerMessage }, (_, index) => ({
+      ...crowdedBill,
+      id: EventId.make(
+        `${crowdedBill.id.slice(0, 24)}${index.toString(16).padStart(12, "0")}`
+      ),
+    }));
+
+    const perEvent = await Promise.all(worst.map(statementsOf));
+    const batch = perEvent.reduce((sum, count) => sum + count + 1, 0);
+
+    expect(batch).toBeLessThanOrEqual(300);
+
+    const models = readModels();
+
+    await models.receive({
+      venueId: world.venueId,
+      events: worst.map((event) => encodeEvent(event)),
+    });
+
+    const report = await models.report(world.venueId, paid.payload.businessDay);
+
+    expect(report.revenue.bills).toBe(maxEventsPerMessage);
   });
 });

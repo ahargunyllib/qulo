@@ -32,6 +32,15 @@ export interface Handler {
   ) => Effect.Effect<readonly Statement.Statement<unknown>[], HandlerFailed>;
 }
 
+/**
+ * The most D1 statements a Handler answers for one Event. With the
+ * `handled_events` row, a Handler's batch for a message holds at most
+ * `maxEventsPerMessage` times one more than this: 300 statements. A list
+ * in a payload, such as a Bill's Orders, goes into one statement as JSON,
+ * so a long one never adds statements.
+ */
+export const maxStatementsPerEvent = 5;
+
 /** Every Handler, in the order the consumer runs them. */
 export class Handlers extends Context.Service<Handlers, readonly Handler[]>()(
   "api/events/Handlers"

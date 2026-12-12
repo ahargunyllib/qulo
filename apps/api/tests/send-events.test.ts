@@ -13,7 +13,11 @@ import {
 import { DateTime, Effect, Layer, Option, Schema } from "effect";
 import { describe, expect, it } from "vite-plus/test";
 
-import { maxMessageBytes, packMessages } from "../src/events/message.ts";
+import {
+  maxEventsPerMessage,
+  maxMessageBytes,
+  packMessages,
+} from "../src/events/message.ts";
 import * as Resend from "../src/events/resend.ts";
 import {
   ChangeSettings,
@@ -327,7 +331,7 @@ describe("The alarm", () => {
 
   it("sends a long outbox over several alarms, each with at most 200 Events in up to 4 messages", async () => {
     const { venue, d1 } = await setUp();
-    // Small Events: 200 fit in one message.
+    // Small Events: 200 fit in 64 KB, so the 50 a message holds split them.
     writeOldEvents(venue, "TableTypeSaved.v1", 450);
     const all = idsIn(venue, "all");
 
@@ -339,7 +343,7 @@ describe("The alarm", () => {
       // At once: the next alarm sends the rest with its own CPU.
       next: venue.nextAlarm(),
     }).toStrictEqual({
-      sent: [1],
+      sent: [4],
       unsent: all.length - 200,
       next: Option.some(DateTime.makeUnsafe(now)),
     });
@@ -630,6 +634,16 @@ describe("Packing messages", () => {
     expect(packed[0]?.bytes).toBe(
       Buffer.byteLength(JSON.stringify(packed[0]?.body))
     );
+  });
+
+  it("puts at most 50 Events in a message, however small they are", () => {
+    const events = Array.from({ length: 120 }, (_, index) =>
+      fakeEvent(index + 1, 10)
+    );
+
+    expect(
+      packMessages(venueId, events).map((message) => message.body.events.length)
+    ).toStrictEqual([maxEventsPerMessage, maxEventsPerMessage, 20]);
   });
 
   it("sends an Event larger than a message alone", () => {
