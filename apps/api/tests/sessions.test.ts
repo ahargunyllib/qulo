@@ -798,31 +798,36 @@ describe("Read the Board", () => {
 
     const runs = 20;
 
-    /** Reads the Board this many times, one after another. */
-    const read = async (left: number, cold: boolean): Promise<void> => {
+    /**
+     * Reads the Board this many times, one after another, and returns the
+     * fastest read in ms. The fastest is the closest to the read's own cost:
+     * other test files share the machine, and a slow run measures them.
+     */
+    const fastestRead = async (
+      left: number,
+      cold: boolean,
+      fastest = Number.POSITIVE_INFINITY
+    ): Promise<number> => {
       if (left === 0) {
-        return;
+        return fastest;
       }
 
       if (cold) {
         await venueObject.hibernate();
       }
 
+      const startedAt = performance.now();
+
       await venueObject.readBoard(request);
-      await read(left - 1, cold);
+
+      const took = performance.now() - startedAt;
+
+      return await fastestRead(left - 1, cold, Math.min(fastest, took));
     };
 
-    const startedAt = performance.now();
+    const perRead = await fastestRead(runs, true);
 
-    await read(runs, true);
-
-    const perRead = (performance.now() - startedAt) / runs;
-
-    const warmStartedAt = performance.now();
-
-    await read(runs, false);
-
-    const perWarmRead = (performance.now() - warmStartedAt) / runs;
+    const perWarmRead = await fastestRead(runs, false);
 
     const watched = await venueObject.watch(
       new WatchBoard({ venueId: request.venueId, actorId: request.actorId })
@@ -831,7 +836,8 @@ describe("Read the Board", () => {
     const pushBytes =
       "socket" in watched ? (watched.socket.received[0]?.length ?? 0) : 0;
 
-    // Wall time in Node is an upper bound on CPU time. Reported in the PR.
+    // Wall time in Node is an upper bound on CPU time. Each figure is the
+    // fastest of its runs. Reported in the PR.
     console.info(
       `Board with 30 playing Tables: built in ${perRead.toFixed(2)} ms, from memory in ${perWarmRead.toFixed(2)} ms, pushed as ${pushBytes} bytes`
     );
