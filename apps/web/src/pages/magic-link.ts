@@ -5,7 +5,7 @@ import { Command, Component, Router, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { RedeemMagicLink } from "../api/auth.ts";
-import { AppRoute } from "../routes.ts";
+import { AppRoute, appRouteAt } from "../routes.ts";
 
 const AppNavigation = Router.navigable(AppRoute);
 
@@ -24,17 +24,10 @@ const Message = MagicLinkMessage;
  * home page.
  */
 const goOn = (returnTo: string | undefined) =>
-  Option.match(
-    Option.flatMap(Option.fromNullishOr(returnTo), (path) =>
-      path.startsWith("/") && !path.startsWith("//")
-        ? AppRoute.parse(path)
-        : Option.none()
-    ),
-    {
-      onNone: () => AppNavigation.Home.replace({}),
-      onSome: (route) => Router.replace(AppRoute, route),
-    }
-  ).pipe(Command.map(() => Message.Navigated()));
+  Option.match(appRouteAt(returnTo), {
+    onNone: () => AppNavigation.Home.replace({}),
+    onSome: (route) => Router.replace(AppRoute, route),
+  }).pipe(Command.map(() => Message.Navigated()));
 
 const problemText: Record<MagicLinkProblem, string> = {
   expired: "This link has expired. A sign-in link works for 15 minutes.",

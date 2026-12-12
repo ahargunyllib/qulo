@@ -151,7 +151,7 @@ describe("Google sign-in", () => {
       cookie
     );
 
-    expect(location(declined)).toBe("/?signInError=google_cancelled");
+    expect(location(declined)).toBe("/sign-in?signInError=google_cancelled");
   });
 
   it("refuses a state that doesn't match the cookie", async () => {
@@ -164,7 +164,7 @@ describe("Google sign-in", () => {
       cookie
     );
 
-    expect(location(mismatched)).toBe("/?signInError=google_failed");
+    expect(location(mismatched)).toBe("/sign-in?signInError=google_failed");
     expect(authCookie(mismatched)).toBe("");
   });
 
@@ -180,7 +180,7 @@ describe("Google sign-in", () => {
       forged
     );
 
-    expect(location(refused)).toBe("/?signInError=google_failed");
+    expect(location(refused)).toBe("/sign-in?signInError=google_failed");
   });
 
   it("refuses an ID token minted for another sign-in", async () => {
@@ -188,7 +188,7 @@ describe("Google sign-in", () => {
     const app = makeApp({ google: client, httpClient: fake.layer });
     const refused = await signIn(app, fake);
 
-    expect(location(refused)).toBe("/?signInError=google_failed");
+    expect(location(refused)).toBe("/sign-in?signInError=google_failed");
   });
 
   it("refuses an ID token for another app", async () => {
@@ -196,7 +196,7 @@ describe("Google sign-in", () => {
     const app = makeApp({ google: client, httpClient: fake.layer });
     const refused = await signIn(app, fake);
 
-    expect(location(refused)).toBe("/?signInError=google_failed");
+    expect(location(refused)).toBe("/sign-in?signInError=google_failed");
   });
 
   it("refuses a Google account whose email isn't verified", async () => {
@@ -204,7 +204,9 @@ describe("Google sign-in", () => {
     const app = makeApp({ google: client, httpClient: fake.layer });
     const refused = await signIn(app, fake);
 
-    expect(location(refused)).toBe("/?signInError=google_email_unverified");
+    expect(location(refused)).toBe(
+      "/sign-in?signInError=google_email_unverified"
+    );
     expect(app.sqlite.prepare("SELECT id FROM users").all()).toHaveLength(0);
   });
 
@@ -213,7 +215,7 @@ describe("Google sign-in", () => {
     const app = makeApp({ google: client, httpClient: fake.layer });
     const refused = await signIn(app, fake);
 
-    expect(location(refused)).toBe("/?signInError=google_failed");
+    expect(location(refused)).toBe("/sign-in?signInError=google_failed");
   });
 
   it("says Google sign-in is unavailable until it is set up", async () => {
@@ -222,7 +224,7 @@ describe("Google sign-in", () => {
 
     expect([started.status, location(started)]).toStrictEqual([
       302,
-      "/?signInError=google_unavailable",
+      "/sign-in?signInError=google_unavailable",
     ]);
   });
 });

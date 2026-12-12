@@ -6,6 +6,8 @@ import { Html, HtmlHead } from "effect/ui/html";
 import { ApiClient } from "./api/api-client.ts";
 import { GetMe } from "./api/auth.ts";
 import { Shell } from "./components/shell.ts";
+import { LandingPage } from "./pages/landing.ts";
+import { LegalPage } from "./pages/legal.ts";
 import { MagicLinkPage } from "./pages/magic-link.ts";
 import { ReceiptPage } from "./pages/receipt.ts";
 import { SignInPage } from "./pages/sign-in.ts";
@@ -24,9 +26,35 @@ export const AppMessage = UiSchema.TaggedEnum({
 });
 
 /**
- * The root: it holds the route and chooses the sign-in page or the signed-in
- * Shell from the `GetMe` query. A Magic link page and a Receipt show either
- * way.
+ * What a signed-out visitor sees. `/` is the landing page, unless it
+ * carries a `signInError` or a `notice`, as links from before `/sign-in`
+ * and the account-deleted notice do: those show the sign-in page. Every
+ * other page asks them to sign in, and an Invite opens again after.
+ */
+const signedOutPage = (h: Html.H<typeof AppMessage.Type>, route: AppRoute) => {
+  if (route._tag === "Home") {
+    const { signInError, notice } = route.search;
+
+    return signInError === undefined && notice === undefined
+      ? LandingPage(h, {})
+      : SignInPage(h, { props: { signInError, notice } });
+  }
+
+  if (route._tag === "SignIn") {
+    return SignInPage(h, { props: route.search });
+  }
+
+  return SignInPage(h, {
+    props: {
+      returnTo: route._tag === "Invite" ? AppRoute.print(route) : undefined,
+    },
+  });
+};
+
+/**
+ * The root: it holds the route and chooses the signed-out page or the
+ * signed-in Shell from the `GetMe` query. A Magic link page, a Receipt, the
+ * Privacy Policy and the Terms show either way.
  */
 export const AppNoDeps = Html.component({
   name: "App",
@@ -49,7 +77,7 @@ export const AppNoDeps = Html.component({
     HtmlHead.lang("en"),
   ],
   view: (h, { route }) => {
-    // A Magic link and a Receipt show whether or not anyone is signed in.
+    // These show whether or not anyone is signed in.
     if (route._tag === "MagicLink") {
       return MagicLinkPage(h, {
         props: { token: route.search.token, returnTo: route.search.returnTo },
@@ -60,20 +88,18 @@ export const AppNoDeps = Html.component({
       return ReceiptPage(h, { props: { token: route.params.token } });
     }
 
+    if (route._tag === "Privacy" || route._tag === "Terms") {
+      return LegalPage(h, {
+        key: route._tag,
+        props: { document: route._tag === "Privacy" ? "privacy" : "terms" },
+      });
+    }
+
     return AsyncResult.match(h.queries.me, {
       onInitial: () => h.p.class("loading").children("Loading…"),
       onFailure: (failure) =>
         isSignedOut(failure)
-          ? SignInPage(h, {
-              props: {
-                signInError:
-                  route._tag === "Home" ? route.search.signInError : undefined,
-                notice: route._tag === "Home" ? route.search.notice : undefined,
-                // An Invite link opens again after sign-in.
-                returnTo:
-                  route._tag === "Invite" ? AppRoute.print(route) : undefined,
-              },
-            })
+          ? signedOutPage(h, route)
           : h.main
               .class("sign-in")
               .children(

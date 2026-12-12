@@ -1,6 +1,6 @@
 import { User } from "@qulo/domain";
-import { Match, Schema } from "effect";
-import { Command, Component, UiSchema } from "effect/ui";
+import { Match, Option, Schema } from "effect";
+import { Command, Component, Router, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { SignOut } from "../api/auth.ts";
@@ -21,7 +21,32 @@ import { VenueRolesPage } from "../pages/venue-roles.ts";
 import { VenueSettingsPage } from "../pages/venue-settings.ts";
 import { VenueTablesPage } from "../pages/venue-tables.ts";
 import { VenuePage } from "../pages/venue.ts";
-import { AppRoute } from "../routes.ts";
+import { AppRoute, appRouteAt } from "../routes.ts";
+
+const AppNavigation = Router.navigable(AppRoute);
+
+export const SignedInMessage = UiSchema.TaggedEnum({ Navigated: {} });
+
+/**
+ * The sign-in page, opened by a User who is signed in already: it goes on
+ * to `returnTo`, such as an Invite, or else home.
+ */
+const SignedIn = Html.component({
+  name: "SignedIn",
+  props: Schema.Struct({ returnTo: Schema.optional(Schema.String) }),
+  model: Schema.Struct({}),
+  message: SignedInMessage,
+}).make({
+  init: ($) =>
+    $.set({}).run(
+      Option.match(appRouteAt($.props.returnTo), {
+        onNone: () => AppNavigation.Home.replace({}),
+        onSome: (route) => Router.replace(AppRoute, route),
+      }).pipe(Command.map(() => SignedInMessage.Navigated()))
+    ),
+  update: { Navigated: ($) => $.model },
+  view: (h) => h.p.class("loading").children("Opening Qulo…"),
+});
 
 export const ShellMessage = UiSchema.TaggedEnum({
   PressedSignOut: {},
@@ -118,9 +143,13 @@ const pageFor = (
           key: search.notice ?? "",
           props: { notice: search.notice },
         }),
+      SignIn: ({ search }) =>
+        SignedIn(h, { props: { returnTo: search.returnTo } }),
       // The App shows these without the Shell.
       MagicLink: () => HomePage(h, {}),
       Receipt: () => HomePage(h, {}),
+      Privacy: () => HomePage(h, {}),
+      Terms: () => HomePage(h, {}),
       NotFound: () => HomePage(h, {}),
     })
   );

@@ -554,7 +554,7 @@ What it doesn't cover: a **Venue** D1 doesn't list yet, because the `VenueObject
 
 ## Sign-in and authorization
 
-- **Google**: OpenID Connect with PKCE, a nonce, and a `state` kept in a signed cookie for 10 minutes. A Google account joins the User with the same verified email. After that, the account finds its User even if its email changes.
+- **Google**: OpenID Connect with PKCE, a nonce, and a `state` kept in a signed cookie for 10 minutes. A Google account joins the User with the same verified email. After that, the account finds its User even if its email changes. A sign-in that fails comes back to `/sign-in?signInError=<code>`, and the page says why.
 - **Magic link**: a random token, stored only as a hash, single use, and expired after 15 minutes. Sent through Resend. A `returnTo` path in the link, such as an **Invite** link, opens after sign-in. Only a path of the app is kept.
 - **Invite**: a random token, stored as a hash, that works once and expires after 7 days. `MemberInvited.v2` also carries it sealed with `INVITE_TOKEN_KEY`, and the `email` **Handler** opens it to email the link (see [Invite emails](#invite-emails)). The inviter can always copy the link. Accepting needs an **Auth session** with the invited email.
 - **Auth session**: a random token in an `HttpOnly`, `Secure`, `SameSite=Lax` cookie, stored as a hash in D1.
