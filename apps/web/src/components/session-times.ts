@@ -194,7 +194,7 @@ const Message = SessionTimesMessage;
  * A Session's times and their history, opened from a Playing Table's card
  * or a Session awaiting payment. Every Member who may see the Board sees
  * each time as Qulo recorded it, the time in force, and who fixed it, when
- * and why (Proposed). A Member who may fixes the start, a move or the stop,
+ * and why. A Member who may fixes the start, a move or the stop,
  * with a reason. Qulo keeps the recorded times.
  */
 export const SessionTimesPanelNoDeps = Html.component({
