@@ -89,6 +89,8 @@ export const boardEffectOf = Match.type<VenueEvent>().pipe(
     // A Balance owed is on a paid Bill, which the Board no longer shows.
     "BalanceOwedCollected.v1": () => "none" as const,
     "BalanceOwedWrittenOff.v1": () => "none" as const,
+    // A Correction is on a paid Bill, which the Board no longer shows.
+    "BillCorrected.v1": () => "none" as const,
   })
 );
 

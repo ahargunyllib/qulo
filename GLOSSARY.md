@@ -94,7 +94,7 @@ Use these words in code, events, the UI and docs. When a word under _Avoid_ show
 
 **Override**: A change, with a reason, to something Qulo recorded or worked out, such as a **Session**'s start time or a **Line**'s amount. Only a **Member** whose **Role** has the matching **Permission** can make one. The recorded value stays: the one in force after an **Override** is the effective one, such as a **Session**'s effective start. Fixing a **Session**'s times prices its table time again and drops the **Overrides** of its **Lines**. After the **Bill** is paid, a fix is a **Correction**. _Avoid_: Manual edit, adjustment, hack
 
-**Correction**: A change to a paid **Bill**, added as new **Lines** with a reason. The **Lines** that were paid never change. _Avoid_: Amendment, revision, edit
+**Correction**: A change to a paid **Bill**, added after its paid **Lines** with a reason: a refund, an extra **Payment**, a change of **Payment method**, or a price fix. The **Lines** and **Payments** that were paid never change. A refund can't make the **Bill** pay out more than it took in. _Avoid_: Amendment, revision, edit, adjustment
 
 **Receipt**: A copy of a paid **Bill** and its **Corrections**, shown at a link that is hard to guess. _Avoid_: Invoice, nota (in code)
 

@@ -40,6 +40,11 @@ import type {
 } from "../../src/venue/commands.ts";
 import * as Commands from "../../src/venue/commands.ts";
 import type {
+  CorrectBill,
+  ListPaidBills,
+} from "../../src/venue/correction-commands.ts";
+import * as Corrections from "../../src/venue/correction-commands.ts";
+import type {
   CancelCounterSale,
   StartCounterSale,
 } from "../../src/venue/counter-sale-commands.ts";
@@ -439,6 +444,15 @@ export const makeVenueObject = (d1: ReturnType<typeof makeDatabase>) => {
         BalancesOwed.BalanceOwedOutcome.to(
           BalancesOwed.writeOffBalanceOwed(command)
         )
+      ),
+    /** Each Correction call answers its encoded outcome, as the real object does. */
+    listPaidBills: async (request: ListPaidBills) =>
+      await run(
+        Corrections.PaidBillsOutcome.to(Corrections.listPaidBills(request))
+      ),
+    correctBill: async (command: CorrectBill) =>
+      await run(
+        Corrections.CorrectedBillOutcome.to(Corrections.correctBill(command))
       ),
     /** Each Counter sale call answers its encoded outcome, as the real object does. */
     startCounterSale: async (command: StartCounterSale) =>

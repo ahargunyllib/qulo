@@ -2,6 +2,7 @@ import type {
   BalanceOwedHistory,
   BillOverride,
   BillView,
+  CorrectionView,
   PaidView,
 } from "@qulo/api";
 import type { BillDiscount, BillLineView, Discount } from "@qulo/domain";
@@ -37,6 +38,7 @@ import {
   PayBill,
 } from "../api/bills.ts";
 import { OverrideOrder } from "../api/orders.ts";
+import { CorrectionPanel } from "./correction.ts";
 import { rupiahText } from "./rate-windows.ts";
 
 /** Minutes as people say them: "45 min", "1 h", "1 h 17 min". */
@@ -565,7 +567,9 @@ const Message = BillMessage;
  * method. Paid too much, the extra is change or a Tip. Paid too little,
  * the rest is a Balance owed under the customer's name or a Write-off, as
  * the Member's Role allows. A paid Bill shows its Lines as they were paid,
- * each Payment, the change, the Tip and what was left unpaid.
+ * each Payment, the change, the Tip and what was left unpaid, then each
+ * Correction and the corrected total. A Member with `correct-bills` adds a
+ * Correction there.
  */
 export const BillPanelNoDeps = Html.component({
   name: "BillPanel",
@@ -586,6 +590,8 @@ export const BillPanelNoDeps = Html.component({
     canKeepBalances: Schema.Boolean,
     /** Whether the Member may make a Write-off: `record-write-offs`. */
     canWriteOff: Schema.Boolean,
+    /** Whether the Member may correct a paid Bill: `correct-bills`. */
+    canCorrect: Schema.Boolean,
   }),
   model: Schema.Struct({
     details: Schema.Boolean,
@@ -2030,6 +2036,85 @@ export const BillPanelNoDeps = Html.component({
           )
         );
 
+    /** What one Correction did, as a row: label, detail and amount. */
+    const correctionRow = (made: CorrectionView) => {
+      const detail = `${businessDayText(made.businessDay)} at ${time(
+        made.correctedAt
+      )} · ${Option.getOrElse(
+        made.correctedByName,
+        () => "a former Member"
+      )} · “${made.reason}”`;
+
+      const { correction } = made;
+
+      switch (correction.kind) {
+        case "refund": {
+          return row(
+            "refund",
+            `Refund, ${correction.method}`,
+            detail,
+            signedText(-correction.amount)
+          );
+        }
+
+        case "extra-payment": {
+          return row(
+            "extra-payment",
+            `Extra Payment, ${correction.method}`,
+            detail,
+            rupiahText(correction.amount)
+          );
+        }
+
+        case "payment-method": {
+          return row(
+            "payment-method",
+            `${correction.previous} → ${correction.method}`,
+            `A ${rupiahText(correction.amount)} Payment changed method · ${detail}`,
+            rupiahText(0)
+          );
+        }
+
+        case "price-fix": {
+          return row(
+            "price-fix",
+            "Price fixed",
+            detail,
+            signedText(correction.amount)
+          );
+        }
+
+        default: {
+          return correction satisfies never;
+        }
+      }
+    };
+
+    /**
+     * Each Correction after the paid Lines, oldest first, then the total
+     * with every price fix and what the Bill took in after every refund and
+     * extra Payment.
+     */
+    const correctionLines = (paid: PaidView) =>
+      paid.corrections.length === 0
+        ? null
+        : h.div.class("stack-tight bill-corrections").children(
+            h.h4.class("bill-corrections-title").children("Corrections"),
+            h.ul.class("bill-lines").children(
+              ...paid.corrections.map(correctionRow),
+              h.li
+                .class("bill-line bill-total")
+                .attr("data-kind", "corrected-total")
+                .children(
+                  h.span.class("bill-label").children("Corrected total"),
+                  h.span
+                    .class("money bill-amount")
+                    .children(rupiahText(paid.correctedTotal))
+                ),
+              row("taken-in", "Taken in", null, rupiahText(paid.takenIn))
+            )
+          );
+
     /** When the Bill was priced or paid, and what can still change it. */
     const statusText = (bill: BillView) =>
       Option.match(bill.paid, {
@@ -2145,11 +2230,33 @@ export const BillPanelNoDeps = Html.component({
           onNone: () => null,
           onSome: paidLines,
         }),
+        Option.match(bill.paid, {
+          onNone: () => null,
+          onSome: correctionLines,
+        }),
         model.history ? historyView(bill) : null,
         h.props.canDiscount && Option.isNone(bill.paid)
           ? discountArea(bill)
           : null,
-        h.props.canPay && Option.isNone(bill.paid) ? paymentArea(bill) : null
+        h.props.canPay && Option.isNone(bill.paid) ? paymentArea(bill) : null,
+        h.props.canCorrect
+          ? Option.match(bill.paid, {
+              onNone: () => null,
+              onSome: (paid) =>
+                CorrectionPanel(h, {
+                  key: bill.billId,
+                  props: {
+                    venueId: h.props.venueId,
+                    billId: bill.billId,
+                    corrections: paid.corrections.length,
+                    correctedTotal: paid.correctedTotal,
+                    takenIn: paid.takenIn,
+                    paymentMethods: bill.paymentMethods,
+                    payments: paid.paymentsInForce,
+                  },
+                }),
+            })
+          : null
       );
     };
 

@@ -114,6 +114,9 @@ export const hasD1Rows = Match.type<VenueEvent>().pipe(
     // from the queue.
     "BalanceOwedCollected.v1": () => false,
     "BalanceOwedWrittenOff.v1": () => false,
+    // A Correction adds to a paid Bill, which lives only in the VenueObject.
+    // The reports and receipts Handlers (M4) read it from the queue.
+    "BillCorrected.v1": () => false,
   })
 );
 
@@ -320,6 +323,7 @@ export const layer = Layer.effect(
         "BillPaid.v1": () => [],
         "BalanceOwedCollected.v1": () => [],
         "BalanceOwedWrittenOff.v1": () => [],
+        "BillCorrected.v1": () => [],
       })
     );
 

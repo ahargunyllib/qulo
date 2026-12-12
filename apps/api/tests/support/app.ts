@@ -30,6 +30,11 @@ import { WatchBoard } from "../../src/venue/board-feed.ts";
 import * as BoardLive from "../../src/venue/board-live-http.ts";
 import { fromSettingsOutcome } from "../../src/venue/commands.ts";
 import {
+  CorrectedBillOutcome,
+  PaidBillsOutcome,
+} from "../../src/venue/correction-commands.ts";
+import * as Corrections from "../../src/venue/correction-http.ts";
+import {
   CancelledCounterSaleOutcome,
   StartedCounterSaleOutcome,
 } from "../../src/venue/counter-sale-commands.ts";
@@ -428,6 +433,22 @@ export const makeApp = (options: AppOptions = {}) => {
                     command
                   )
               ).pipe(Effect.flatMap(BalanceOwedOutcome.from)),
+          })
+        )
+      ),
+      Corrections.layer.pipe(
+        Layer.provide(
+          Layer.succeed(Corrections.CorrectionCommands)({
+            listPaidBills: (request) =>
+              Effect.promise(
+                async () =>
+                  await venueObject(request.venueId).listPaidBills(request)
+              ).pipe(Effect.flatMap(PaidBillsOutcome.from)),
+            correctBill: (command) =>
+              Effect.promise(
+                async () =>
+                  await venueObject(command.venueId).correctBill(command)
+              ).pipe(Effect.flatMap(CorrectedBillOutcome.from)),
           })
         )
       ),

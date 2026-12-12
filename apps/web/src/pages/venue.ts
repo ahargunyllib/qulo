@@ -18,6 +18,7 @@ import {
   canStopSessions,
   canVoidOrders,
   checkoutAllowed,
+  correctionAllowed,
   ownerRoleId,
   VenueId,
 } from "@qulo/domain";
@@ -200,7 +201,11 @@ export const VenuePageNoDeps = Html.component({
               ),
             // Only what the Member can use. The VenueObject checks again.
             h.div.class("venue-actions").children(
-              // Any Member may see who owes what, as on a paid Bill.
+              // Any Member may see paid Bills and who owes what.
+              h.a
+                .class("button button-quiet")
+                .attr("href", `/venues/${value.venue.id}/paid-bills`)
+                .children("Paid Bills"),
               h.a
                 .class("button button-quiet")
                 .attr("href", `/venues/${value.venue.id}/balances-owed`)
@@ -276,6 +281,7 @@ export const VenuePageNoDeps = Html.component({
               canPay: checkoutAllowed(value).payments,
               canKeepBalances: checkoutAllowed(value).balancesOwed,
               canWriteOff: checkoutAllowed(value).writeOffs,
+              canCorrect: correctionAllowed(value),
               canSetMenuAvailability: canSetMenuAvailability(value),
               canManageRates: canManageRates(value),
               canManageTables: canManageTables(value),

@@ -51,6 +51,13 @@ import {
   ReadSettings,
 } from "./venue/commands.ts";
 import {
+  CorrectBill,
+  CorrectedBillOutcome,
+  ListPaidBills,
+  PaidBillsOutcome,
+} from "./venue/correction-commands.ts";
+import * as Corrections from "./venue/correction-http.ts";
+import {
   CancelCounterSale,
   CancelledCounterSaleOutcome,
   StartCounterSale,
@@ -616,6 +623,28 @@ export default Cloudflare.Worker(
                       .pipe(
                         Effect.orDie,
                         Effect.flatMap(BalanceOwedOutcome.from)
+                      ),
+                })
+              )
+            ),
+            Corrections.layer.pipe(
+              Layer.provide(
+                Layer.succeed(Corrections.CorrectionCommands)({
+                  listPaidBills: (request) =>
+                    venues
+                      .getByName(request.venueId)
+                      .listPaidBills(Schema.encodeSync(ListPaidBills)(request))
+                      .pipe(
+                        Effect.orDie,
+                        Effect.flatMap(PaidBillsOutcome.from)
+                      ),
+                  correctBill: (command) =>
+                    venues
+                      .getByName(command.venueId)
+                      .correctBill(Schema.encodeSync(CorrectBill)(command))
+                      .pipe(
+                        Effect.orDie,
+                        Effect.flatMap(CorrectedBillOutcome.from)
                       ),
                 })
               )

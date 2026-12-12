@@ -3,6 +3,9 @@ import {
   BillId,
   BillLineView,
   BusinessDay,
+  Correction,
+  CorrectionId,
+  CorrectionReason,
   DiscountInput,
   LineOverrideInput,
   LineRef,
@@ -128,13 +131,32 @@ export class PaymentRefused extends Schema.TaggedError<PaymentRefused>()(
 ) {}
 
 /**
+ * One Correction of a paid Bill: a refund, an extra Payment, a change of
+ * Payment method or a price fix, why, the Business day it counts toward in
+ * reports, and who made it when, by the server clock.
+ */
+export const CorrectionView = Schema.Struct({
+  correctionId: CorrectionId,
+  correction: Correction,
+  reason: CorrectionReason,
+  businessDay: BusinessDay,
+  correctedAt: Timestamp,
+  correctedBy: UserId,
+  /** Their name, or email without one. Empty for a deleted account. */
+  correctedByName: Schema.OptionFromNullOr(Schema.String),
+});
+
+export type CorrectionView = typeof CorrectionView.Type;
+
+/**
  * How a Bill was paid: who closed it, when by the server clock, and the
  * Business day it counts toward. Each Payment has the name its Payment
  * method had then. `change` went back to the customer and `tip` stayed as
  * a Tip. Paid short, the rest is a `balanceOwed` under the customer's name
  * or a `writeOff` with its reason. A Balance owed carries its history:
- * each collection since, any Write-off of the rest, and what is left. The
- * Lines and Payments of the Bill never change.
+ * each collection since, any Write-off of the rest, and what is left. Each
+ * Correction adds to the Bill. The Lines and Payments of the Bill never
+ * change.
  */
 export const PaidView = Schema.Struct({
   paidAt: Timestamp,
@@ -154,6 +176,31 @@ export const PaidView = Schema.Struct({
   balanceOwed: Schema.OptionFromNullOr(BalanceOwedHistory),
   writeOff: Schema.OptionFromNullOr(
     Schema.Struct({ amount: Rupiah, reason: WriteOffReason })
+  ),
+  /**
+   * Each Correction since it closed, oldest first. They add to the Bill:
+   * its Lines and Payments above never change.
+   */
+  corrections: Schema.Array(CorrectionView),
+  /** The total it was paid at, with every price fix. */
+  correctedTotal: Rupiah,
+  /**
+   * What the Bill took in: its Payments less the change, each collection
+   * of its Balance owed and each extra Payment, less each refund. A refund
+   * can't be more.
+   */
+  takenIn: Rupiah,
+  /**
+   * Each Payment the Bill took, at checkout, toward its Balance owed or as
+   * an extra Payment, with its Payment method in force after every change
+   * of Payment method. A change of Payment method names one of these.
+   */
+  paymentsInForce: Schema.Array(
+    Schema.Struct({
+      paymentId: PaymentId,
+      method: PaymentMethodName,
+      amount: PaymentAmount,
+    })
   ),
 });
 

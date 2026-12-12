@@ -70,6 +70,13 @@ export const AppRoute = Route.union({
   VenueBalancesOwed: Route.make("/venues/:venueId/balances-owed", {
     params: { venueId: Schema.String },
   }),
+  /**
+   * The Bills paid on a Business day, for any Member. A Member who can
+   * correct a paid Bill does it here.
+   */
+  VenuePaidBills: Route.make("/venues/:venueId/paid-bills", {
+    params: { venueId: Schema.String },
+  }),
   /** The Members of a Venue, for a Member who can manage them. */
   VenueMembers: Route.make("/venues/:venueId/members", {
     params: { venueId: Schema.String },
