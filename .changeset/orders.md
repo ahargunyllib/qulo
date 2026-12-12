@@ -1,5 +1,0 @@
----
-"api": minor
----
-
-Add and void Orders on a Session. Every Session now has exactly one Bill, opened when it starts, and migration `0011_orders.sql` gives every older Session one. "Orders" on a Playing or Time's up Table's card or an "Awaiting payment" row lists the Orders on the Session's Bill for any Member, voided ones struck through with their reason. A Member with `add-orders` picks one available Menu item, a quantity from 1 to 99 and an optional note of up to 100 characters, until the Bill is paid. The Order copies the Menu item's name and price, so a later edit or archive never changes it. The picker hides archived Menu items, marks sold-out ones, and lets a Member with `set-menu-availability` mark one sold out or available again. A Member with `void-orders` voids an Order with a reason of up to 200 characters until the Bill is paid. The card and the row show the food and drinks total, and every tablet gets it within a second. `can()` checks every Command in the Worker and again in the VenueObject, which writes `OrderAdded.v1` and `OrderVoided.v1`.

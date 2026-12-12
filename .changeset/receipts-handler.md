@@ -1,5 +1,0 @@
----
-"api": minor
----
-
-Show a Receipt for each paid Bill. Closing a Bill now makes a Receipt token of 128 random bits, keeps it on the Bill and writes `BillPaid.v2`, which adds the token, the Venue's Receipt details, its time zone and the paid Lines to what `BillPaid.v1` carried. The paid Bill shows the Receipt's link and a QR code at once. The `receipts` Handler stores the Receipt in D1, frozen as it was when the Bill closed, and adds each collection, later Write-off and Correction to its history, keyed by ids from the Events, so a repeat or a late Event gives the same Receipt. `/receipts/:token` shows it without signing in, prints on a 58 or 80 mm receipt printer and on A4, and names no Member, customer or reason. `GET /api/receipts/:token` answers the same 404 for an unknown token, a Receipt that hasn't arrived and a deleted Venue's Receipt. Migration `0011_receipts.sql` adds `receipts` and `receipt_history`, and the VenueObject migration `0019_receipt_tokens.sql` adds `bills.receipt_token`. Bills paid before this have no Receipt. The `reports` Handler reads both versions of `BillPaid`.
