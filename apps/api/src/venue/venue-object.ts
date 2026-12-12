@@ -385,6 +385,36 @@ const call =
   (input: I) =>
     WideEvent.command(name, input, method(input));
 
+const decodeApplied = Schema.decodeUnknownOption(
+  Schema.Array(Schema.Struct({ name: Schema.String }))
+);
+
+/**
+ * Whether the object already has every migration in the bundle. A woken
+ * object then starts with this one read instead of the migration runner's
+ * checks (#75). A new object has no table yet and runs them all. Merged
+ * migrations are append-only, so an applied name needs nothing more.
+ */
+const migrationsCurrent = (
+  storage: NativeDurableObjectState["storage"],
+  migrations: {
+    readonly table: string;
+    readonly records: readonly { readonly name: string }[];
+  }
+) =>
+  Effect.try(() =>
+    storage.sql.exec(`SELECT name FROM "${migrations.table}"`).toArray()
+  ).pipe(
+    Effect.map((rows) =>
+      Option.exists(decodeApplied(rows), (applied) => {
+        const names = new Set(applied.map((row) => row.name));
+
+        return migrations.records.every((record) => names.has(record.name));
+      })
+    ),
+    Effect.orElseSucceed(() => false)
+  );
+
 /** Pushes what the call's Command owes the live Board, once it committed. */
 const afterCall = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   Effect.ensuring(effect, flushBoard());
@@ -446,7 +476,9 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
     const state = yield* Cloudflare.DurableObjectState;
 
     return Effect.gen(function* () {
-      yield* migrations.apply().pipe(Effect.orDie);
+      if (!(yield* migrationsCurrent(state.raw.storage, migrations))) {
+        yield* migrations.apply().pipe(Effect.orDie);
+      }
 
       // Set once Delete Venue erases the storage. The tables are gone then, so
       // every call answers that the Venue is gone without asking them.

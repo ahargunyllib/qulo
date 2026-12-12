@@ -22,12 +22,12 @@ import {
 } from "effect";
 import type { Scope } from "effect";
 import * as Arr from "effect/Array";
-import { constVoid } from "effect/Function";
-import * as HttpApi from "effect/http-api/HttpApi";
 import * as FindMyWay from "effect/http/FindMyWay";
+import type * as HttpMethod from "effect/http/HttpMethod";
 import * as HttpServerError from "effect/http/HttpServerError";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import type * as HttpServerResponse from "effect/http/HttpServerResponse";
+import * as Records from "effect/Record";
 
 /** What a field of a line can hold. */
 const FieldValue = Schema.Union([
@@ -286,6 +286,16 @@ export const boardLiveRoute = "/api/venues/:venueId/board/live";
  */
 const routes = { table: Option.none<FindMyWay.Router<string>>() };
 
+/** What the route table reads from each group of the API. */
+interface RouteGroup {
+  readonly endpoints: Readonly<
+    Record<
+      string,
+      { readonly method: HttpMethod.HttpMethod; readonly path: string }
+    >
+  >;
+}
+
 const routeTable = () => {
   if (Option.isSome(routes.table)) {
     return routes.table.value;
@@ -293,14 +303,18 @@ const routeTable = () => {
 
   const table = FindMyWay.make<string>();
 
-  HttpApi.reflect(Api, {
-    onGroup: constVoid,
-    onEndpoint: ({ endpoint }) => {
+  // Each endpoint's path already has its group's prefix. `HttpApi.reflect`
+  // would also walk every schema, which a new isolate pays for (#75).
+  const groups: readonly RouteGroup[] = Records.values(Api.groups);
+
+  for (const group of groups) {
+    for (const endpoint of Records.values(group.endpoints)) {
       if (isPath(endpoint.path)) {
         table.on(endpoint.method, endpoint.path, endpoint.path);
       }
-    },
-  });
+    }
+  }
+
   table.on("GET", boardLiveRoute, boardLiveRoute);
   routes.table = Option.some(table);
 

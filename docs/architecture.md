@@ -663,7 +663,7 @@ What it doesn't prove: that workerd's storage, alarms and RPC behave like the st
 | Limit (Free) | Our usage | Notes |
 | --- | --- | --- |
 | 100,000 Worker requests a day | A busy venue: a few thousand | Opening a **Board** socket is one Worker request. WebSocket messages are not Worker requests. |
-| 10 ms CPU per request | Pricing and policy are small, pure functions. An **Override** of a **Session**'s times prices it once more, and can't move a time more than 24 hours. | Building a **Board** with 30 playing **Tables** and their estimates takes about 1.6 ms in Node, and a **Command** that changes the **Board** builds it once for its push. In production most requests are over 10 ms: the Worker's own overhead is 6 to 15 ms, and a new isolate or woken `VenueObject` costs 40 to 90 ms. See [CPU time](#cpu-time). |
+| 10 ms CPU per request | Pricing and policy are small, pure functions. An **Override** of a **Session**'s times prices it once more, and can't move a time more than 24 hours. | Building a **Board** with 30 playing **Tables** and their estimates takes about 1.6 ms in Node, and a **Command** that changes the **Board** builds it once for its push. In production a warm request's median is 4 to 9.5 ms, with a max up to 17 ms. A new isolate or woken `VenueObject` costs 58 to 90 ms. See [CPU time](#cpu-time). |
 | Queues: 10,000 operations a day, which is about 3,300 delivered messages, counted per 64 KB | One message per alarm, not per event: every **Command** within 10 seconds of the first shares it, up to 64,000 bytes and 50 **Events**. The 50 keeps a consumer call inside 10 ms of CPU (see [Reports](#reports)). It splits only an alarm with more than 50 **Events**, such as a backlog of 10,000 **Events**, which takes 200 messages, 600 operations, where 64 KB alone would take 50 to 100. A busy night of about 700 **Commands**, mostly a minute or more apart, sends at most about 700 messages, about 2,100 operations, so about 4 busy **Venues** fit. A failed send costs a retry, 1 minute and then longer apart. | Messages are kept for 24 hours on Free. If queue operations come near the limit, a longer wait than 10 seconds packs more **Commands** into a message, at the cost of later **Receipts** and reports. Each retry of a failed message is one more read. A dead letter costs a write, a read and a delete on `qulo-events-dlq`, and a replay costs a message on `qulo-events`. |
 | D1: 5 million rows read and 100,000 rows written a day, 500 MB per database | Read models and receipts, and the consumer's own rows. The `reports` **Handler** writes about 3,000 rows for a busy night, and a day's report reads a few hundred, a month a few thousand: see [The report pages](#the-report-pages). The `receipts` **Handler** writes about 500, and opening a **Receipt** reads a handful: see [Receipts](#receipts). A message that no **Handler** wants costs nothing. Otherwise it costs one read of its `handled_events` rows, and per **Handler** one batch with a `handled_events` row per **Event** it handled. A failed try writes one row, a dead letter one more, and a try that works after failing deletes it. The operator page reads at most 51 rows, a replay writes one. | Venue data lives in Durable Objects, not D1. `handled_events` grows by one row per **Handler** and **Event** it wants. The consumer takes 5 messages a call, so it makes at most about 30 D1 queries, inside the 50 a Free invocation may make. A batch counts as one query, and a `reports` batch holds at most 300 statements. |
 | Durable Objects: 100,000 requests a day, counting RPC calls, WebSocket upgrades, incoming WebSocket messages (20 messages count as 1) and alarms | One RPC per **Command**, and one per report opened, to learn today's **Business day**, one alarm per event flush, and one more for each 200 **Events** of a long outbox. Cron wakes only the **Venues** D1 lists, at most 20 a run every 15 minutes: one RPC and one alarm each, until their outbox is empty. With none listed, cron costs no Durable Object request. Deleting an account makes one RPC per **Venue** the **User** leaves, at most 20 a request. The live **Board** adds one request per socket opened, and the tablets' pings: 3 tablets pinging once a minute for a 12-hour night send 2,160 messages, at most 108 requests, if auto-answered pings count at all. Polling made 2,160 requests a day for the same 3 tablets. | Tablets send **Commands** over HTTP and only `ping` on the **Board** WebSocket. Outgoing messages are free. |
@@ -677,10 +677,7 @@ What it doesn't prove: that workerd's storage, alarms and RPC behave like the st
 
 Measured on production on 11 December 2026, between 21:47 and 22:25 UTC (#24). The Worker ran commit `f125e2b` until 21:50:21 and `6765baa` (#71, Move a Session) after it. Neither changed sign-in or Create Venue, so their runs are counted together.
 
-**Most paths are over the 10 ms limit.** The Worker spends 6 to 15 ms on a typical request to a **Venue**, and 39 to 89 ms on the first request in a new isolate. Opening a **Board** WebSocket costs it 53 ms at the median. The `VenueObject` spends 2 to 18 ms on a **Command**, and about 73 ms on Create Venue. Every invocation still ended `ok`: Cloudflare didn't stop any of them for CPU. We can't count on that, so these are tracked in issues:
-
-- [#74](https://github.com/ahargunyllib/qulo/issues/74): the Worker's own CPU on every request.
-- [#75](https://github.com/ahargunyllib/qulo/issues/75): the first request in a new Worker isolate, the first call to a new or woken `VenueObject`, and opening a **Board** WebSocket.
+**Warm requests now fit, cold ones don't.** Measured again on 12 December 2026, after [#74](https://github.com/ahargunyllib/qulo/issues/74) and [#75](https://github.com/ahargunyllib/qulo/issues/75). Every warm path's median is under 10 ms in both the Worker and the `VenueObject`, but the Worker's max still reaches 10 to 17 ms. The first request in a new isolate, and the first call to a woken `VenueObject`, still cost 58 to 90 ms. Opening a **Board** WebSocket often lands on a new isolate, so it pays that too. Every invocation still ended `ok`: Cloudflare didn't stop any of them for CPU. See [What is left](#what-is-left).
 
 ### Method
 
@@ -726,6 +723,24 @@ CPU time in ms, median / max. Worker and `VenueObject` are separate invocations.
 
 **The push.** Building the **Board** for 30 **Tables** and sending it to 3 sockets adds about 3 ms to a **Command** in the `VenueObject`: start Open session 5 ms without a **Board** open, 8 ms with 3.
 
+### Numbers after #74
+
+Measured on 12 December 2026 between 11:50 and 12:20 UTC, on commit `181a970` (#125). The method is the same as above, except for the **Venue**: a Demo venue from "Try the demo", grown to 36 **Tables** with 30 playing and no **Board** open. Cron deletes it when the demo ends. CPU time in ms, median / max.
+
+| Path | n | Worker | `VenueObject` | After idle: Worker / `VenueObject` |
+| --- | --- | --- | --- | --- |
+| Read the auth session (`GET /api/auth/me`) | 14 | 5 / 8 | – | 58, and 206 / – |
+| Read Board, 30 playing | 15 / 15 | 9 / 17 | 6 / 9 | 77 / 86, and 75 / 90 |
+| Open the **Board** WebSocket | 15 / 8 | 65 / 244 | 6 / 16 | 80 / 90 |
+| Start an Open session, no **Board** open | 7 / 6 | 8 / 13 | 4 / 8 | 76 / 64 |
+| Stop a **Session**, no **Board** open | 15 | 9 / 13 | 5 / 9 | – |
+| Reserve a **Table**, no **Board** open | 6 / 7 | 9.5 / 11 | 4 / 5 | – |
+| Clear a reservation, no **Board** open | 9 / 8 | 9 / 10 | 3 / 4 | – |
+
+The first request after the deploy, a `GET /api/auth/me` on a new isolate, cost 78 ms, and the first Board read on the woken `VenueObject` 108 ms.
+
+**Opening a Board WebSocket** is two kinds of invocation. On 7 of 15 tries the Worker spent 8 to 26 ms, with about 170 ms of wall time. On the other 8 it spent 65 to 244 ms, with 400 to 600 ms of wall time: a new isolate. A WebSocket can't share the page's HTTP/2 connection, so the browser opens a new one, which can reach a machine where the Worker isn't loaded yet. The Worker isn't in the socket's path after the handshake. In `alchemy dev` the whole connect, Worker and `VenueObject`, costs about 5 ms.
+
 ### Profile of a warm request
 
 On 12 December 2026 we profiled warm requests in `alchemy dev` with the V8 inspector (#74). In `alchemy dev` the Worker and the `VenueObject` share one isolate, so each number below is their total busy time. That is about a third of what production reports for the same path.
@@ -741,6 +756,19 @@ What it found and what changed:
 - **Tracing was most of it.** `Cloudflare.Telemetry` installed a hook that ran on every step of every Effect, sampled or not: about 4 of the 6.6 ms of a Board read. The Worker no longer provides it. Nothing read the traces. Workers Logs stays on through `observability.logs` on the Worker, and the wide event lines carry the fields we use (see [Observability](#observability)).
 - **The Board went through Schema twice.** The Worker decoded the `VenueObject`'s encoded **Board** and `HttpApi` encoded it again, about 0.3 ms for 30 playing **Tables** in Node. The Board's encoding is its JSON, so the Worker now sends the `VenueObject`'s answer as it came. A test in `demo.test.ts` checks that the two encodings stay equal.
 - **What is left** is spread thin: the Effect runtime, D1's own binding code (about 0.5 ms a Board read, in workerd's `withSpan`), `JSON.stringify` of the answer, and the log line. In the `VenueObject`, the time zone lookups in `splitByTimeWindows` cost about 0.2 ms for 30 **Sessions**.
+
+### Profile of a first request
+
+Profiled in `alchemy dev` the same way, on a new isolate (#75). One sample per path, so each number is rough.
+
+- **A new isolate.** The first `GET /api/auth/me` cost about 28 ms of busy time locally, and 23 ms of that came before its first D1 query. Alchemy builds the Worker's whole layer stack on the first event of an isolate, so that request pays for building every **Handler** group of the `HttpApi`, its router of about 100 routes, every layer, and the first run of code that V8 hasn't compiled yet. No single part is over 3 ms. The route table for the log line walked every schema with `HttpApi.reflect`. It now reads each endpoint's method and path, which costs about 1.2 ms on a new isolate.
+- **A woken `VenueObject`.** The first Board read cost about 22 ms of busy time locally. The reads inside its transaction from cold storage took about 6 ms, building the **Board** about 5 ms, and alchemy's object setup about 2 ms. The migration runner took about 0.2 ms. A woken object now checks with one read that it has every migration in the bundle and skips the runner. A new object, from Create Venue or a demo, still runs them all.
+
+### What is left
+
+- **A new isolate or a woken `VenueObject`** costs 58 to 90 ms in production, against a 10 ms limit. Most of it is building the Worker's layers and router, and the `VenueObject`'s, on the first event, and compiling the code that runs for the first time. Cutting it far would mean building each `HttpApi` group only when a request needs it, which changes how `worker.ts` builds its layers.
+- **Opening a Board WebSocket** pays the new-isolate cost about half the time, for the reason above.
+- **The Worker's warm requests** cost 8 to 9.5 ms at the median on a **Venue** route and up to 17 ms. What's left is the Effect runtime, alchemy's per-event bridge, D1's binding code and three D1 reads: the auth session, the membership and the **Venue**'s facts. The `VenueObject` checks the membership again from its own tables. Dropping the Worker's check would change the two-layer permission check, so that is a design decision, not a performance fix.
 
 ### Measure again
 
