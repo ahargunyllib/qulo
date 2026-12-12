@@ -97,8 +97,18 @@ export const AppNoDeps = Html.component({
 
     return AsyncResult.match(h.queries.me, {
       onInitial: () => h.p.class("loading").children("Loading…"),
-      onFailure: (failure) =>
-        isSignedOut(failure)
+      onFailure: (failure) => {
+        // Signed out, but checking again, as right after "Try the demo"
+        // signs the visitor in: wait, rather than flash the sign-in page.
+        if (
+          isSignedOut(failure) &&
+          AsyncResult.isWaiting(h.queries.me) &&
+          route._tag !== "Home"
+        ) {
+          return h.p.class("loading").children("Loading…");
+        }
+
+        return isSignedOut(failure)
           ? signedOutPage(h, route)
           : h.main
               .class("sign-in")
@@ -113,7 +123,8 @@ export const AppNoDeps = Html.component({
                         "Qulo couldn’t reach its server. Check your internet connection and reload the page."
                       )
                   )
-              ),
+              );
+      },
       onSuccess: ({ value }) =>
         Shell(h, {
           props: { user: value.user, demoEndsAt: value.demoEndsAt, route },
