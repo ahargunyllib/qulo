@@ -17,6 +17,7 @@ import {
   canStartSessions,
   canStopSessions,
   canVoidOrders,
+  checkoutAllowed,
   ownerRoleId,
   VenueId,
 } from "@qulo/domain";
@@ -269,6 +270,9 @@ export const VenuePageNoDeps = Html.component({
               canApplyDiscounts: canApplyDiscounts(value),
               canOverrideOrders: canOverrideOrders(value),
               canOverrideLines: canOverrideLines(value),
+              canPay: checkoutAllowed(value).payments,
+              canKeepBalances: checkoutAllowed(value).balancesOwed,
+              canWriteOff: checkoutAllowed(value).writeOffs,
               canSetMenuAvailability: canSetMenuAvailability(value),
               canManageRates: canManageRates(value),
               canManageTables: canManageTables(value),

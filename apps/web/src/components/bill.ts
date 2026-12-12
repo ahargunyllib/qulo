@@ -1,8 +1,9 @@
-import type { BillOverride, BillView } from "@qulo/api";
+import type { BillOverride, BillView, PaidView } from "@qulo/api";
 import type { BillDiscount, BillLineView, Discount } from "@qulo/domain";
 import {
   amountFromText,
   BillId,
+  checkoutLimits,
   discountReasonMaxLength,
   DiscountReasonInput,
   formatPercent,
@@ -11,9 +12,11 @@ import {
   orderLimits,
   overrideReasonMaxLength,
   OverrideReasonInput,
+  PaymentMethodName,
   percentFromText,
   sameLine,
   SessionId,
+  ShortfallInput,
   VenueId,
 } from "@qulo/domain";
 import { DateTime, Option, Schema } from "effect";
@@ -26,6 +29,7 @@ import {
   GetCounterSaleBill,
   GetSessionBill,
   OverrideLine,
+  PayBill,
 } from "../api/bills.ts";
 import { OverrideOrder } from "../api/orders.ts";
 import { rupiahText } from "./rate-windows.ts";
@@ -308,6 +312,165 @@ const quantityFromText = (text: string) => {
     : Option.none();
 };
 
+/** What the panel does with money paid above the total. */
+const Extra = Schema.Literals(["change", "tip"]);
+
+type Extra = typeof Extra.Type;
+
+/** What the panel does with the part the Payments don't cover. */
+const Rest = Schema.Literals(["balance-owed", "write-off"]);
+
+type Rest = typeof Rest.Type;
+
+/** One Payment as the Member types it: a Payment method and an amount. */
+const PaymentDraft = Schema.Struct({
+  method: Schema.String,
+  amount: Schema.String,
+});
+
+type PaymentDraft = typeof PaymentDraft.Type;
+
+/**
+ * What the typed Payments come to, or none while an amount doesn't read as
+ * whole rupiah of at least Rp1.
+ */
+const paidOf = (drafts: readonly PaymentDraft[]) => {
+  let paid = 0;
+
+  for (const draft of drafts) {
+    const amount = amountFromText(draft.amount);
+
+    if (Option.isNone(amount) || amount.value === 0) {
+      return Option.none<number>();
+    }
+
+    paid += amount.value;
+  }
+
+  return Option.some(paid);
+};
+
+const decodeShortfall = Schema.decodeUnknownOption(ShortfallInput);
+
+const decodePaymentRefused = Schema.decodeUnknownOption(
+  Schema.Struct({
+    _tag: Schema.Literal("PaymentRefused"),
+    message: Schema.String,
+  })
+);
+
+const decodeMissing = Schema.decodeUnknownOption(
+  Schema.Struct({
+    _tag: Schema.Literal("NotAllowed"),
+    permission: Schema.String,
+  })
+);
+
+/** The label of the Bill's total. */
+const totalLabel = (bill: BillView) => {
+  if (bill.estimate) {
+    return "Total so far";
+  }
+
+  return Option.isSome(bill.paid) ? "Total paid" : "Total";
+};
+
+/** What the Payments entered so far add up to, against the total. */
+const paidSumText = (sum: number, total: number) => {
+  if (sum > total) {
+    return `Paid ${rupiahText(sum)}, ${rupiahText(sum - total)} over.`;
+  }
+
+  if (sum < total) {
+    return `Paid ${rupiahText(sum)}, ${rupiahText(total - sum)} short.`;
+  }
+
+  return `Paid ${rupiahText(sum)}, the whole total.`;
+};
+
+/** A refused payment, in plain words. */
+const paymentProblemText = (failure: { readonly _tag: string }) => {
+  const refused = decodePaymentRefused(failure);
+
+  if (Option.isSome(refused)) {
+    return refused.value.message;
+  }
+
+  const missing = Option.map(
+    decodeMissing(failure),
+    ({ permission }) => permission
+  );
+
+  if (Option.contains(missing, "record-balances-owed")) {
+    return "Your Role can’t keep a Balance owed. Take the full amount, or ask your Venue’s Owner.";
+  }
+
+  if (Option.contains(missing, "record-write-offs")) {
+    return "Your Role can’t write off part of a Bill. Take the full amount, or ask your Venue’s Owner.";
+  }
+
+  switch (failure._tag) {
+    case "NotAllowed": {
+      return "Your Role can’t take payment. Ask your Venue’s Owner.";
+    }
+
+    case "BillAlreadyPaid": {
+      return "Someone already closed this Bill. It shows as paid now.";
+    }
+
+    case "SessionStillPlaying": {
+      return "This Session is still playing. Stop it, then take payment.";
+    }
+
+    case "BillTotalChanged": {
+      return "The Bill changed since it was shown. Check the new total, then take payment again.";
+    }
+
+    case "BillNotFound": {
+      return "This Bill is gone. Reload the Board.";
+    }
+
+    case "InvalidRequest": {
+      return `Check each amount, in whole rupiah, the customer’s name, up to ${checkoutLimits.customerName} characters, and the note or reason, up to ${checkoutLimits.reason}.`;
+    }
+
+    default: {
+      return "That didn’t go through. Check your internet connection and try again.";
+    }
+  }
+};
+
+/** A Business day for people, such as "Fri 11 Dec". */
+const businessDayText = (day: string) =>
+  new Intl.DateTimeFormat("en-GB", {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    timeZone: "UTC",
+  }).format(new Date(`${day}T00:00:00Z`));
+
+/** What the panel says once the Bill closes: what to hand back, or keep. */
+const paidText = (input: {
+  readonly over: number;
+  readonly short: number;
+  readonly extra: Extra;
+  readonly rest: Rest;
+}) => {
+  if (input.over > 0) {
+    return input.extra === "tip"
+      ? `Paid. ${rupiahText(input.over)} kept as a Tip.`
+      : `Paid. Give ${rupiahText(input.over)} change.`;
+  }
+
+  if (input.short > 0) {
+    return input.rest === "balance-owed"
+      ? `Closed. ${rupiahText(input.short)} is kept as a Balance owed.`
+      : `Closed. ${rupiahText(input.short)} is written off.`;
+  }
+
+  return "Paid in full.";
+};
+
 /** Whose Bill the panel shows: a Session's, or a Counter sale's. */
 export const BillOf = Schema.Union([
   Schema.TaggedStruct("Session", { sessionId: Schema.String }),
@@ -352,6 +515,28 @@ export const BillMessage = UiSchema.TaggedEnum({
   PressedSaveOrder: { orderId: Schema.String, name: Schema.String },
   /** Shows or hides every Override on the Bill. */
   PressedHistory: {},
+  /**
+   * Opens the payment form with one Payment of the whole total, and what
+   * to do with a part left unpaid that the Member's Role allows.
+   */
+  PressedTakePayment: {
+    method: Schema.String,
+    amount: Schema.String,
+    rest: Rest,
+  },
+  ChangedPaymentMethod: { index: Schema.Int, method: Schema.String },
+  ChangedPaymentAmount: { index: Schema.Int, value: Schema.String },
+  /** Adds a Payment of what is left to pay, with another method. */
+  PressedAddPayment: { method: Schema.String, amount: Schema.String },
+  PressedRemovePayment: { index: Schema.Int },
+  PickedExtra: { extra: Extra },
+  PickedRest: { rest: Rest },
+  ChangedCustomerName: { value: Schema.String },
+  ChangedOwedNote: { value: Schema.String },
+  ChangedWriteOffReason: { value: Schema.String },
+  PressedCancelPayment: {},
+  /** Records the Payments and closes the Bill of `total`, as shown. */
+  PressedPay: { billId: Schema.String, total: Schema.Int },
 });
 
 const Message = BillMessage;
@@ -369,6 +554,13 @@ const Message = BillMessage;
  * amount, with a reason, and changes it or takes it off until the Bill is
  * paid. The discount Line shows why, and when an amount is more than the
  * subtotal, that it stops there.
+ *
+ * A Member with `record-payments` takes payment for a stopped Session's
+ * or a Counter sale's Bill: one or more Payments, each with a Payment
+ * method. Paid too much, the extra is change or a Tip. Paid too little,
+ * the rest is a Balance owed under the customer's name or a Write-off, as
+ * the Member's Role allows. A paid Bill shows its Lines as they were paid,
+ * each Payment, the change, the Tip and what was left unpaid.
  */
 export const BillPanelNoDeps = Html.component({
   name: "BillPanel",
@@ -383,6 +575,12 @@ export const BillPanelNoDeps = Html.component({
     canOverrideOrders: Schema.Boolean,
     /** Whether the Member may change Lines: `override-lines`. */
     canOverrideLines: Schema.Boolean,
+    /** Whether the Member may take payment: `record-payments`. */
+    canPay: Schema.Boolean,
+    /** Whether the Member may keep a Balance owed: `record-balances-owed`. */
+    canKeepBalances: Schema.Boolean,
+    /** Whether the Member may make a Write-off: `record-write-offs`. */
+    canWriteOff: Schema.Boolean,
   }),
   model: Schema.Struct({
     details: Schema.Boolean,
@@ -402,6 +600,14 @@ export const BillPanelNoDeps = Html.component({
     overrideReason: Schema.String,
     /** Whether every Override on the Bill shows. */
     history: Schema.Boolean,
+    /** Whether the payment form is open. */
+    paying: Schema.Boolean,
+    payments: Schema.Array(PaymentDraft),
+    extra: Extra,
+    rest: Rest,
+    customerName: Schema.String,
+    owedNote: Schema.String,
+    writeOffReason: Schema.String,
   }),
   message: BillMessage,
   queries: {
@@ -447,6 +653,13 @@ export const BillPanelNoDeps = Html.component({
     quantity: "",
     overrideReason: "",
     history: false,
+    paying: false,
+    payments: [],
+    extra: "change" as const,
+    rest: "balance-owed" as const,
+    customerName: "",
+    owedNote: "",
+    writeOffReason: "",
   }),
   update: {
     PressedDetails: ($) => $.evolve({ details: !$.model.details }),
@@ -541,6 +754,7 @@ export const BillPanelNoDeps = Html.component({
       $.evolve({
         saving: false,
         discounting: false,
+        paying: false,
         changing: null,
         reason: "",
         overrideReason: "",
@@ -668,6 +882,133 @@ export const BillPanelNoDeps = Html.component({
       );
     },
     PressedHistory: ($) => $.evolve({ history: !$.model.history }),
+    PressedTakePayment: ($, { method, amount, rest }) =>
+      $.evolve({
+        paying: true,
+        discounting: false,
+        changing: null,
+        payments: [{ method, amount }],
+        extra: "change",
+        rest,
+        customerName: "",
+        owedNote: "",
+        writeOffReason: "",
+        problem: null,
+        notice: null,
+      }),
+    ChangedPaymentMethod: ($, { index, method }) =>
+      $.evolve({
+        payments: $.model.payments.map((draft, at) =>
+          at === index ? { ...draft, method } : draft
+        ),
+        problem: null,
+      }),
+    ChangedPaymentAmount: ($, { index, value }) =>
+      $.evolve({
+        payments: $.model.payments.map((draft, at) =>
+          at === index ? { ...draft, amount: value } : draft
+        ),
+        problem: null,
+      }),
+    PressedAddPayment: ($, { method, amount }) =>
+      $.model.payments.length >= checkoutLimits.payments
+        ? $.model
+        : $.evolve({
+            payments: [...$.model.payments, { method, amount }],
+            problem: null,
+          }),
+    PressedRemovePayment: ($, { index }) =>
+      $.evolve({
+        payments: $.model.payments.filter((_, at) => at !== index),
+        problem: null,
+      }),
+    PickedExtra: ($, { extra }) => $.evolve({ extra, problem: null }),
+    PickedRest: ($, { rest }) => $.evolve({ rest, problem: null }),
+    ChangedCustomerName: ($, { value }) =>
+      $.evolve({ customerName: value, problem: null }),
+    ChangedOwedNote: ($, { value }) =>
+      $.evolve({ owedNote: value, problem: null }),
+    ChangedWriteOffReason: ($, { value }) =>
+      $.evolve({ writeOffReason: value, problem: null }),
+    PressedCancelPayment: ($) => $.evolve({ paying: false, problem: null }),
+    PressedPay: ($, { billId, total }) => {
+      if ($.model.saving) {
+        return $.model;
+      }
+
+      const paid = paidOf($.model.payments);
+
+      if (Option.isNone(paid)) {
+        return $.evolve({
+          problem:
+            "Enter each amount in whole rupiah, like 50000 or 50.000. Remove a Payment you don’t need.",
+        });
+      }
+
+      const over = Math.max(paid.value - total, 0);
+      const short = Math.max(total - paid.value, 0);
+
+      const owedNote = $.model.owedNote.trim();
+
+      const shortfall =
+        short === 0
+          ? Option.some(Option.none())
+          : Option.map(
+              decodeShortfall(
+                $.model.rest === "balance-owed"
+                  ? {
+                      kind: "balance-owed",
+                      customerName: $.model.customerName,
+                      note: owedNote === "" ? null : owedNote,
+                    }
+                  : { kind: "write-off", reason: $.model.writeOffReason }
+              ),
+              Option.some
+            );
+
+      if (Option.isNone(shortfall)) {
+        return $.evolve({
+          problem:
+            $.model.rest === "balance-owed"
+              ? `Write the customer’s name, up to ${checkoutLimits.customerName} characters, and keep the note to ${checkoutLimits.note}.`
+              : `Write why you write it off, in up to ${checkoutLimits.reason} characters.`,
+        });
+      }
+
+      const tip = $.model.extra === "tip" ? over : 0;
+
+      return $.evolve({ saving: true, problem: null, notice: null }).run(
+        PayBill.make({
+          params: {
+            venueId: VenueId.make($.props.venueId),
+            billId: BillId.make(billId),
+          },
+          payload: {
+            total,
+            payments: $.model.payments.map((draft) => ({
+              method: PaymentMethodName.make(draft.method),
+              amount: Option.getOrElse(amountFromText(draft.amount), () => 0),
+            })),
+            tip,
+            shortfall: shortfall.value,
+          },
+        }).pipe(
+          Command.match({
+            onSuccess: () =>
+              Message.Saved({
+                text: paidText({
+                  over,
+                  short,
+                  extra: $.model.extra,
+                  rest: $.model.rest,
+                }),
+              }),
+            onFailure: (failure) =>
+              Message.NotSaved({ text: paymentProblemText(failure) }),
+          })
+        )
+      );
+    },
   },
   view: (h, model) => {
     const time = timeIn(DateTime.zoneMakeNamedUnsafe(h.props.timeZone));
@@ -976,11 +1317,13 @@ export const BillPanelNoDeps = Html.component({
       moved: boolean,
       given: Option.Option<BillDiscount>
     ) => {
-      // Only a stopped Session's table time is priced, so only it changes.
+      // Only a stopped Session's table time is priced, so only it changes,
+      // until the Bill is paid.
       const canChangeLines =
         h.props.canOverrideLines &&
         !bill.estimate &&
-        Option.isSome(bill.sessionId);
+        Option.isSome(bill.sessionId) &&
+        Option.isNone(bill.paid);
 
       switch (line.kind) {
         case "table-time": {
@@ -1085,18 +1428,19 @@ export const BillPanelNoDeps = Html.component({
                     )
                   )}`,
               }),
-              control: h.props.canOverrideOrders
-                ? changeControl(
-                    orderKey(line.orderId),
-                    line.label,
-                    () => orderForm(line),
-                    Message.PressedChangeOrder({
-                      orderId: line.orderId,
-                      unitPrice: String(line.unitPrice),
-                      quantity: String(line.quantity),
-                    })
-                  )
-                : null,
+              control:
+                h.props.canOverrideOrders && Option.isNone(bill.paid)
+                  ? changeControl(
+                      orderKey(line.orderId),
+                      line.label,
+                      () => orderForm(line),
+                      Message.PressedChangeOrder({
+                        orderId: line.orderId,
+                        unitPrice: String(line.unitPrice),
+                        quantity: String(line.quantity),
+                      })
+                    )
+                  : null,
             }
           );
         }
@@ -1290,6 +1634,377 @@ export const BillPanelNoDeps = Html.component({
               )
       );
 
+    /** One Payment's method and amount, and the button that removes it. */
+    const paymentRow = (
+      bill: BillView,
+      draft: PaymentDraft,
+      index: number,
+      disabled: string | undefined
+    ) => {
+      const id = `pay-${bill.billId}-${index}`;
+
+      const methods = bill.paymentMethods.includes(
+        PaymentMethodName.make(draft.method)
+      )
+        ? bill.paymentMethods
+        : [draft.method, ...bill.paymentMethods];
+
+      return h.div.class("payment-row").children(
+        h.div.class("stack-tight").children(
+          h.label
+            .class("field-label")
+            .attr("for", `${id}-method`)
+            .children(index === 0 ? "Payment method" : `Payment ${index + 1}`),
+          h.select
+            .class("input")
+            .attrs({ id: `${id}-method`, disabled })
+            .value(draft.method)
+            .on("change", ({ value }) =>
+              Message.ChangedPaymentMethod({ index, method: value })
+            )
+            .children(
+              ...methods.map((method) =>
+                h.option.attr("value", method).children(method)
+              )
+            )
+        ),
+        h.div.class("stack-tight").children(
+          h.label
+            .class("field-label")
+            .attr("for", `${id}-amount`)
+            .children("Amount"),
+          h.div.class("discount-value").children(
+            h.span.class("muted").attr("aria-hidden", "true").children("Rp"),
+            h.input
+              .class("input money")
+              .attrs({
+                id: `${id}-amount`,
+                type: "text",
+                inputmode: "numeric",
+                autocomplete: "off",
+                disabled,
+              })
+              .value(draft.amount)
+              .on("input", ({ value }) =>
+                Message.ChangedPaymentAmount({ index, value })
+              )
+          )
+        ),
+        model.payments.length > 1
+          ? h.button
+              .class("button button-quiet payment-remove")
+              .attrs({
+                type: "button",
+                disabled,
+                "aria-label": `Remove payment ${index + 1}`,
+              })
+              .on("click", Message.PressedRemovePayment({ index }))
+              .children("Remove")
+          : null
+      );
+    };
+
+    /** Radio choices, one per answer, as the discount form shows them. */
+    const choices = <A extends string>(
+      legend: string,
+      name: string,
+      picked: A,
+      options: readonly (readonly [A, string])[],
+      pick: (value: A) => typeof Message.Type,
+      disabled: string | undefined
+    ) =>
+      h.fieldset.class("choices").children(
+        h.legend.class("field-label").children(legend),
+        h.div.class("choice-list").children(
+          ...options.map(([value, label]) =>
+            h.label.class("choice").children(
+              h.input
+                .attrs({ type: "radio", name, value, disabled })
+                .checked(picked === value)
+                .on("change", () => pick(value)),
+              h.span.children(label)
+            )
+          )
+        )
+      );
+
+    /**
+     * What happens to the part the Payments don't cover: a Balance owed
+     * under the customer's name, or a Write-off with a reason, as the
+     * Member's Role allows.
+     */
+    const restFields = (
+      bill: BillView,
+      short: number,
+      disabled: string | undefined
+    ) => {
+      const allowed = [
+        ...(h.props.canKeepBalances
+          ? [["balance-owed", "Keep it as a Balance owed"] as const]
+          : []),
+        ...(h.props.canWriteOff
+          ? [["write-off", "Write it off"] as const]
+          : []),
+      ];
+
+      if (allowed.length === 0) {
+        return h.p
+          .class("muted")
+          .children(
+            `${rupiahText(short)} is still to pay. Your Role can’t leave part of a Bill unpaid, so take the full amount.`
+          );
+      }
+
+      const id = `rest-${bill.billId}`;
+
+      const rest = allowed.some(([value]) => value === model.rest)
+        ? model.rest
+        : allowed[0][0];
+
+      return h.div.class("stack-tight").children(
+        choices(
+          `${rupiahText(short)} is still to pay`,
+          `${id}-kind`,
+          rest,
+          allowed,
+          (value) => Message.PickedRest({ rest: value }),
+          disabled
+        ),
+        ...(rest === "balance-owed"
+          ? [
+              h.label
+                .class("field-label")
+                .attr("for", `${id}-name`)
+                .children("Customer’s name"),
+              h.input
+                .class("input")
+                .attrs({
+                  id: `${id}-name`,
+                  type: "text",
+                  maxlength: String(checkoutLimits.customerName),
+                  placeholder: "Budi",
+                  autocomplete: "off",
+                  "aria-describedby": `${id}-hint`,
+                  disabled,
+                })
+                .value(model.customerName)
+                .on("input", ({ value }) =>
+                  Message.ChangedCustomerName({ value })
+                ),
+              h.p
+                .class("muted field-hint")
+                .attr("id", `${id}-hint`)
+                .children(
+                  "Only a name. Qulo keeps no phone numbers or other contact details."
+                ),
+              h.label
+                .class("field-label")
+                .attr("for", `${id}-note`)
+                .children("Note (optional)"),
+              h.input
+                .class("input")
+                .attrs({
+                  id: `${id}-note`,
+                  type: "text",
+                  maxlength: String(checkoutLimits.note),
+                  placeholder: "Pays on Friday",
+                  autocomplete: "off",
+                  disabled,
+                })
+                .value(model.owedNote)
+                .on("input", ({ value }) => Message.ChangedOwedNote({ value })),
+            ]
+          : [
+              h.label
+                .class("field-label")
+                .attr("for", `${id}-reason`)
+                .children("Why?"),
+              h.input
+                .class("input")
+                .attrs({
+                  id: `${id}-reason`,
+                  type: "text",
+                  maxlength: String(checkoutLimits.reason),
+                  placeholder: "Regular, short on cash",
+                  autocomplete: "off",
+                  disabled,
+                })
+                .value(model.writeOffReason)
+                .on("input", ({ value }) =>
+                  Message.ChangedWriteOffReason({ value })
+                ),
+            ])
+      );
+    };
+
+    /**
+     * The payment form: each Payment with its method and amount, what they
+     * come to, and what happens to any difference from the total.
+     */
+    const paymentForm = (bill: BillView) => {
+      const disabled = model.saving ? "" : undefined;
+      const paid = paidOf(model.payments);
+      const over = Option.map(paid, (sum) => Math.max(sum - bill.total, 0));
+      const short = Option.map(paid, (sum) => Math.max(bill.total - sum, 0));
+      const firstMethod = bill.paymentMethods[0] ?? "";
+
+      return h.form
+        .class("stack-tight payment-form")
+        .attrs({ novalidate: "", "aria-label": "Take payment" })
+        .on(
+          "submit",
+          Message.PressedPay({ billId: bill.billId, total: bill.total }),
+          { preventDefault: true }
+        )
+        .children(
+          h.p
+            .class("payment-due")
+            .children(
+              h.span.children("To pay"),
+              h.span.class("money").children(rupiahText(bill.total))
+            ),
+          ...model.payments.map((draft, index) =>
+            paymentRow(bill, draft, index, disabled)
+          ),
+          model.payments.length < checkoutLimits.payments
+            ? h.button
+                .class("button button-quiet bill-details")
+                .attrs({ type: "button", disabled })
+                .on(
+                  "click",
+                  Message.PressedAddPayment({
+                    method:
+                      bill.paymentMethods.find(
+                        (method) =>
+                          !model.payments.some(
+                            (draft) => draft.method === method
+                          )
+                      ) ?? firstMethod,
+                    amount: String(Option.getOrElse(short, () => 0)),
+                  })
+                )
+                .children("Add a Payment")
+            : null,
+          h.p
+            .class("payment-sum")
+            .attr("aria-live", "polite")
+            .children(
+              Option.match(paid, {
+                onNone: () => "Enter each amount in whole rupiah.",
+                onSome: (sum) => paidSumText(sum, bill.total),
+              })
+            ),
+          Option.exists(over, (extra) => extra > 0)
+            ? choices(
+                `${rupiahText(Option.getOrElse(over, () => 0))} over`,
+                `extra-${bill.billId}`,
+                model.extra,
+                [
+                  ["change", "Give it back as change"],
+                  ["tip", "Keep it as a Tip"],
+                ],
+                (value) => Message.PickedExtra({ extra: value }),
+                disabled
+              )
+            : null,
+          Option.exists(short, (rest) => rest > 0)
+            ? restFields(
+                bill,
+                Option.getOrElse(short, () => 0),
+                disabled
+              )
+            : null,
+          model.problem === null
+            ? null
+            : h.p.class("alert").attr("role", "alert").children(model.problem),
+          h.div.class("order-form-actions").children(
+            h.button
+              .class("button button-primary")
+              .attrs({ type: "submit", disabled })
+              .children(model.saving ? "Closing…" : "Close the Bill"),
+            h.button
+              .class("button button-quiet")
+              .attrs({ type: "button", disabled })
+              .on("click", Message.PressedCancelPayment())
+              .children("Cancel")
+          )
+        );
+    };
+
+    /**
+     * For a Member who may take payment on a priced, unpaid Bill: the form,
+     * or the button that opens it with one Payment of the whole total.
+     */
+    const paymentArea = (bill: BillView) => {
+      if (bill.estimate) {
+        return h.p.class("muted").children("Stop the Session to take payment.");
+      }
+
+      return model.paying
+        ? paymentForm(bill)
+        : h.button
+            .class("button button-primary payment-open")
+            .attr("type", "button")
+            .on(
+              "click",
+              Message.PressedTakePayment({
+                method: bill.paymentMethods[0] ?? "",
+                amount: String(bill.total),
+                rest: h.props.canKeepBalances ? "balance-owed" : "write-off",
+              })
+            )
+            .children(`Take payment, ${rupiahText(bill.total)}`);
+    };
+
+    /**
+     * How a paid Bill was paid: each Payment, the change and the Tip, and
+     * any part left as a Balance owed or written off.
+     */
+    const paidLines = (paid: PaidView) =>
+      h.ul
+        .class("bill-lines payment-lines")
+        .children(
+          ...paid.payments.map((payment) =>
+            row("payment", payment.method, null, rupiahText(payment.amount))
+          ),
+          paid.change > 0
+            ? row("change", "Change given", null, rupiahText(paid.change))
+            : null,
+          paid.tip > 0 ? row("tip", "Tip", null, rupiahText(paid.tip)) : null,
+          ...Option.toArray(paid.balanceOwed).map((owed) =>
+            row(
+              "balance-owed",
+              `Balance owed, ${owed.customerName}`,
+              Option.getOrNull(owed.note),
+              rupiahText(owed.amount)
+            )
+          ),
+          ...Option.toArray(paid.writeOff).map((written) =>
+            row(
+              "write-off",
+              "Written off",
+              `“${written.reason}”`,
+              rupiahText(written.amount)
+            )
+          )
+        );
+
+    /** When the Bill was priced or paid, and what can still change it. */
+    const statusText = (bill: BillView) =>
+      Option.match(bill.paid, {
+        onNone: () =>
+          bill.estimate
+            ? `Estimate up to ${time(bill.pricedAt)}. Table time counts until the Session stops.`
+            : `Priced at ${time(bill.pricedAt)}. Food and drinks, service charge, tax and rounding follow the Venue settings until it’s paid.`,
+        onSome: (paid) =>
+          `Paid at ${time(paid.paidAt)} by ${Option.getOrElse(
+            paid.paidByName,
+            () => "a former Member"
+          )}. It counts toward ${businessDayText(
+            paid.businessDay
+          )}, and only a Correction can change it.`,
+      });
+
     const billView = (bill: BillView) => {
       // A Session that moved has one table time Line per Segment: name each
       // one's Table.
@@ -1328,19 +2043,13 @@ export const BillPanelNoDeps = Html.component({
               )} (${rupiahText(made.amount)}). Make it again if it still applies.`
             )
         ),
-        model.discounting || model.problem === null
+        model.discounting || model.paying || model.problem === null
           ? null
           : h.p.class("alert").attr("role", "alert").children(model.problem),
         model.discounting || model.notice === null
           ? null
           : h.p.class("notice").attr("role", "status").children(model.notice),
-        h.p
-          .class("muted bill-status")
-          .children(
-            bill.estimate
-              ? `Estimate up to ${time(bill.pricedAt)}. Table time counts until the Session stops.`
-              : `Priced at ${time(bill.pricedAt)}. Food and drinks, service charge, tax and rounding follow the Venue settings until it’s paid.`
-          ),
+        h.p.class("muted bill-status").children(statusText(bill)),
         played.length === 0
           ? h.p.class("muted").children("Nothing to pay yet.")
           : null,
@@ -1359,9 +2068,7 @@ export const BillPanelNoDeps = Html.component({
             .class("bill-line bill-total")
             .attr("data-kind", "total")
             .children(
-              h.span
-                .class("bill-label")
-                .children(bill.estimate ? "Total so far" : "Total"),
+              h.span.class("bill-label").children(totalLabel(bill)),
               h.span.class("money bill-amount").children(rupiahText(bill.total))
             )
         ),
@@ -1393,8 +2100,15 @@ export const BillPanelNoDeps = Html.component({
                   : `Show changes (${bill.overrides.length})`
               )
           : null,
+        Option.match(bill.paid, {
+          onNone: () => null,
+          onSome: paidLines,
+        }),
         model.history ? historyView(bill) : null,
-        h.props.canDiscount ? discountArea(bill) : null
+        h.props.canDiscount && Option.isNone(bill.paid)
+          ? discountArea(bill)
+          : null,
+        h.props.canPay && Option.isNone(bill.paid) ? paymentArea(bill) : null
       );
     };
 
@@ -1449,6 +2163,7 @@ export const BillPanelNoDeps = Html.component({
 
 export const BillPanel = BillPanelNoDeps.pipe(
   Component.provide(ApplyDiscount.layer),
+  Component.provide(PayBill.layer),
   Component.provide(OverrideLine.layer),
   Component.provide(OverrideOrder.layer),
   Component.provide(GetSessionBill.layer),

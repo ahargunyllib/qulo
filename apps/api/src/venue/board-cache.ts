@@ -84,6 +84,8 @@ export const boardEffectOf = Match.type<VenueEvent>().pipe(
     // Only a stopped Session's Lines change, and the "Awaiting payment" row
     // shows its table time as priced.
     "LineOverridden.v1": () => "none" as const,
+    // A paid Session or Counter sale leaves "Awaiting payment".
+    "BillPaid.v1": () => "board" as const,
   })
 );
 

@@ -76,21 +76,21 @@ Use these words in code, events, the UI and docs. When a word under _Avoid_ show
 
 **Counter sale**: A **Bill** with **Orders** and no **Table** or **Session**, for food and drinks bought at the counter, such as a drink for someone watching. It has an optional label, such as "Bar, Budi", and waits in "Awaiting payment" until it is paid. Table time and the **Minimum charge** never apply to it. One that owes nothing, with no **Orders** or only voided ones, can be cancelled. _Avoid_: Walk-in order, takeaway, tab
 
-**Bill**: What a **Session** or a **Counter sale** owes: table time per **Segment**, **Orders**, discount, service charge, tax and total rounding, as **Lines**. Every **Session** has exactly one **Bill**, opened when it starts. A **Counter sale** is a **Bill** with no **Session**, so it has no table time. A stopped, unpaid **Session** is "awaiting payment". While a **Session** plays, its **Bill** is an estimate up to now. Once it stops, its table time is the one priced at the stop, and the rest follows the **Venue settings** until it is paid. A paid **Bill** changes only through **Corrections**. _Avoid_: Invoice, check, tab
+**Bill**: What a **Session** or a **Counter sale** owes: table time per **Segment**, **Orders**, discount, service charge, tax and total rounding, as **Lines**. Every **Session** has exactly one **Bill**, opened when it starts. A **Counter sale** is a **Bill** with no **Session**, so it has no table time. A stopped, unpaid **Session** is "awaiting payment". While a **Session** plays, its **Bill** is an estimate up to now. Once it stops, its table time is the one priced at the stop, and the rest follows the **Venue settings** until it is paid. Paying it closes it: its **Payments** add up to the total, or the rest is a **Balance owed** or a **Write-off**. A closed **Bill** keeps its **Lines** as they were paid, counts toward the **Business day** it closed on, and changes only through **Corrections**. _Avoid_: Invoice, check, tab
 
 **Line**: One row of a **Bill**. _Avoid_: Item, entry
 
 **Discount**: An amount taken off a **Bill**'s subtotal, given as a percentage or an amount, with a reason, by a **Member** whose **Role** allows it. A **Bill** has at most one, which can change or come off until it is paid. An amount never takes off more than the subtotal. _Avoid_: Promo, markdown, voucher, rebate
 
-**Payment**: One amount received for a **Bill**, with its **Payment method**. A **Bill** can have several **Payments**. Qulo records them by hand and never moves money. _Avoid_: Transaction, charge
+**Payment**: One amount received for a **Bill**, with its **Payment method**. A **Bill** can have several **Payments**. A **Payment** copies its method's name when it is recorded. Qulo records them by hand and never moves money. _Avoid_: Transaction, charge
 
 **Payment method**: A way to pay that a **Venue** accepts, such as Cash, QRIS or an e-wallet. Each **Venue** keeps its own list. _Avoid_: Payment type, channel
 
-**Balance owed**: The part of a **Bill** that a customer didn't pay, kept under the customer's name until someone pays it. _Avoid_: Debt, kasbon (in code), credit
+**Balance owed**: The part of a **Bill** that a customer didn't pay, kept under the customer's name, with an optional note, until someone pays it. A **Bill** with a **Balance owed** counts as closed. _Avoid_: Debt, kasbon (in code), credit
 
 **Write-off**: An amount of a **Bill** that the **Venue** gives up, with a reason. _Avoid_: Bad debt, loss
 
-**Tip**: Money paid above a **Bill** that the customer leaves for the **Venue** instead of taking change. _Avoid_: Gratuity, overpayment (that is either change or a **Tip**)
+**Tip**: Money paid above a **Bill** that the customer leaves for the **Venue** instead of taking change. The **Member** who closes the **Bill** picks change or a **Tip**, whatever the **Payment method**. _Avoid_: Gratuity, overpayment (that is either change or a **Tip**)
 
 **Override**: A change, with a reason, to something Qulo recorded or worked out, such as a **Session**'s start time or a **Line**'s amount. Only a **Member** whose **Role** has the matching **Permission** can make one. The recorded value stays: the one in force after an **Override** is the effective one, such as a **Session**'s effective start. Fixing a **Session**'s times prices its table time again and drops the **Overrides** of its **Lines**. After the **Bill** is paid, a fix is a **Correction**. _Avoid_: Manual edit, adjustment, hack
 

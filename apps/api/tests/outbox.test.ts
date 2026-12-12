@@ -10,6 +10,7 @@ import {
   ApplyDiscount,
   OverrideLine,
   OverrideOrder,
+  PayBill,
   ReadCounterSaleBill,
   ReadSessionBill,
 } from "../src/venue/bill-commands.ts";
@@ -1036,6 +1037,24 @@ const cases = {
           },
           amount: 10_000,
           reason: "The light over Table 4 was out",
+        })
+      ),
+  },
+  payBill: {
+    call: async (world, correlationId) =>
+      await world.venue.payBill(
+        Schema.decodeSync(PayBill)({
+          ...asAna,
+          correlationId,
+          billId: world.idOf(
+            "SELECT id FROM bills WHERE session_id = ?",
+            stoppedSessionId(world)
+          ),
+          // 30 minutes at Rp30,000 an hour.
+          total: 15_000,
+          payments: [{ method: "Cash", amount: 20_000 }],
+          tip: 0,
+          shortfall: null,
         })
       ),
   },

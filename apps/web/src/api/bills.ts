@@ -83,3 +83,23 @@ export class OverrideLine extends UiHttpApi.CommandService<OverrideLine>()(
     invalidates: () => [billTag],
   }
 ) {}
+
+/**
+ * Records the Payments for a stopped Session's or a Counter sale's Bill
+ * and closes it, for a Member with `record-payments`, and
+ * `record-balances-owed` or `record-write-offs` to leave part unpaid. Every
+ * Bill read reloads, and the live Board takes the Bill off "Awaiting
+ * payment". Fails with `VenueNotFound`, `NotAllowed`, `BillNotFound`,
+ * `BillAlreadyPaid`, `SessionStillPlaying`, `BillTotalChanged` or
+ * `PaymentRefused`.
+ */
+export class PayBill extends UiHttpApi.CommandService<PayBill>()(
+  "web/api/PayBill",
+  {
+    api: Api,
+    client: ApiClient,
+    group: "bills",
+    endpoint: "payBill",
+    invalidates: () => [billTag],
+  }
+) {}

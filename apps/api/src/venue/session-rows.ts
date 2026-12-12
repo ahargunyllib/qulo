@@ -359,8 +359,8 @@ const AwaitingRow = Schema.Struct({
  * The newest stopped Sessions awaiting payment, at most `limit`, newest first
  * by the recorded stop, each named by the Table of its last Segment. Their
  * start and stop are the effective ones, and the minutes and table time were
- * priced with them. Until checkout (M3) no Session is paid, so every stopped
- * Session awaits payment.
+ * priced with them. A paid Session leaves the list. The read starts from
+ * the index of unpaid Bills, so it never walks the paid Sessions.
  */
 export const loadAwaitingPayment = Effect.fn("VenueObject.loadAwaitingPayment")(
   function* (limit: number) {
@@ -375,11 +375,13 @@ export const loadAwaitingPayment = Effect.fn("VenueObject.loadAwaitingPayment")(
                  AS first_segment_id,
                g.id AS last_segment_id, s.started_at, s.stopped_at, s.minutes,
                s.table_time
-        FROM sessions s
+        FROM bills b
+        JOIN sessions s ON s.id = b.session_id
         JOIN segments g ON g.session_id = s.id
           AND g.position = (SELECT MAX(position) FROM segments WHERE session_id = s.id)
         JOIN tables t ON t.id = g.table_id
-        WHERE s.stopped_at IS NOT NULL
+        WHERE b.session_id IS NOT NULL AND b.paid_at IS NULL
+          AND s.stopped_at IS NOT NULL
         ORDER BY s.stopped_at DESC, s.id DESC
         LIMIT ${most}`,
     })(limit);

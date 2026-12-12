@@ -1,7 +1,10 @@
 import {
+  BalanceOwedNote,
   BillDiscount,
   BillId,
   BillLineView,
+  BusinessDay,
+  CustomerName,
   DiscountInput,
   LineOverrideInput,
   LineRef,
@@ -10,11 +13,17 @@ import {
   OrderOverrideInput,
   OrderPrice,
   OverrideReason,
+  PayBillInput,
+  PaymentAmount,
+  PaymentId,
+  PaymentMethodName,
+  PaymentProblem,
   Rupiah,
   SessionId,
   Timestamp,
   UserId,
   VenueId,
+  WriteOffReason,
 } from "@qulo/domain";
 import { Schema } from "effect";
 import { HttpStatus } from "effect/http";
@@ -79,6 +88,82 @@ export class OverrideUnchanged extends Schema.TaggedError<OverrideUnchanged>()(
   { httpApiStatus: HttpStatus.fromLiteral("Conflict") }
 ) {}
 
+/**
+ * The Bill is already paid, so it can't be paid again: another tablet may
+ * have closed it first. Only a Correction changes it now.
+ */
+export class BillAlreadyPaid extends Schema.TaggedError<BillAlreadyPaid>()(
+  "BillAlreadyPaid",
+  {},
+  { httpApiStatus: HttpStatus.fromLiteral("Conflict") }
+) {}
+
+/**
+ * The Session still plays, so its table time isn't priced yet. Stop it,
+ * then take payment.
+ */
+export class SessionStillPlaying extends Schema.TaggedError<SessionStillPlaying>()(
+  "SessionStillPlaying",
+  {},
+  { httpApiStatus: HttpStatus.fromLiteral("Conflict") }
+) {}
+
+/**
+ * The Bill's total isn't the one the Member saw: an Order, a discount, an
+ * Override or a Venue setting changed it meanwhile. Read the Bill again.
+ */
+export class BillTotalChanged extends Schema.TaggedError<BillTotalChanged>()(
+  "BillTotalChanged",
+  {},
+  { httpApiStatus: HttpStatus.fromLiteral("Conflict") }
+) {}
+
+/**
+ * The Payments can't close the Bill, as `problem` says, in plain words in
+ * `message`.
+ */
+export class PaymentRefused extends Schema.TaggedError<PaymentRefused>()(
+  "PaymentRefused",
+  { problem: PaymentProblem, message: Schema.String },
+  { httpApiStatus: HttpStatus.fromLiteral("UnprocessableEntity") }
+) {}
+
+/**
+ * How a Bill was paid: who closed it, when by the server clock, and the
+ * Business day it counts toward. Each Payment has the name its Payment
+ * method had then. `change` went back to the customer and `tip` stayed as
+ * a Tip. Paid short, the rest is a `balanceOwed` under the customer's name
+ * or a `writeOff` with its reason.
+ */
+export const PaidView = Schema.Struct({
+  paidAt: Timestamp,
+  paidBy: UserId,
+  /** Their name, or email without one. Empty for a deleted account. */
+  paidByName: Schema.OptionFromNullOr(Schema.String),
+  businessDay: BusinessDay,
+  payments: Schema.Array(
+    Schema.Struct({
+      paymentId: PaymentId,
+      method: PaymentMethodName,
+      amount: PaymentAmount,
+    })
+  ),
+  change: Rupiah,
+  tip: Rupiah,
+  balanceOwed: Schema.OptionFromNullOr(
+    Schema.Struct({
+      customerName: CustomerName,
+      note: Schema.OptionFromNullOr(BalanceOwedNote),
+      amount: Rupiah,
+    })
+  ),
+  writeOff: Schema.OptionFromNullOr(
+    Schema.Struct({ amount: Rupiah, reason: WriteOffReason })
+  ),
+});
+
+export type PaidView = typeof PaidView.Type;
+
 /** Who made an Override, when by the server clock, and why. */
 const overrideMade = {
   overriddenAt: Timestamp,
@@ -127,9 +212,11 @@ export const BillOverride = Schema.Union([LineOverrideView, OrderOverrideView]);
 export type BillOverride = typeof BillOverride.Type;
 
 /**
- * A Bill as Qulo shows it before it is paid: every Line, priced by
+ * A Bill as Qulo shows it. Before it is paid, every Line is priced by
  * `showBill` from what the Venue keeps and the Venue settings in force at
- * `pricedAt`, by the server clock. `sessionId` is the Session the Bill is
+ * `pricedAt`, by the server clock. Once it is paid, `paid` says how, and
+ * the Lines are the ones kept when it closed, so nothing reprices them:
+ * `pricedAt` is when it was paid. `sessionId` is the Session the Bill is
  * for, and empty for a Counter sale.
  *
  * While the Session runs, `estimate` is true: its table time counts up to
@@ -143,6 +230,9 @@ export type BillOverride = typeof BillOverride.Type;
  * Each Line shows the amount in force. A Line or an Order that an Override
  * changed carries what was recorded, and `overrides` is every Override
  * made on the Bill, oldest first, for any Member who may see it.
+ *
+ * `paymentMethods` are the ones the Venue accepts now, in its order, for
+ * the Member who takes payment.
  */
 export const BillView = Schema.Struct({
   billId: BillId,
@@ -155,6 +245,8 @@ export const BillView = Schema.Struct({
   orders: Rupiah,
   total: Rupiah,
   overrides: Schema.Array(BillOverride),
+  paymentMethods: Schema.Array(PaymentMethodName),
+  paid: Schema.OptionFromNullOr(PaidView),
 });
 
 export type BillView = typeof BillView.Type;
@@ -164,7 +256,9 @@ export type BillView = typeof BillView.Type;
  * Counter sale's. Any Member reads them, as they read the Board. Giving,
  * changing or taking off a discount needs `apply-discounts`, an Override of
  * an Order `override-orders`, and an Override of a Line `override-lines`,
- * until the Bill is paid.
+ * until the Bill is paid. Paying it needs `record-payments`, and keeping a
+ * Balance owed or making a Write-off `record-balances-owed` or
+ * `record-write-offs`.
  */
 export class BillsApiGroup extends HttpApiGroup.make("bills")
   .add(
@@ -231,6 +325,24 @@ export class BillsApiGroup extends HttpApiGroup.make("bills")
         LineNotFound,
         LineNotPriced,
         OverrideUnchanged,
+      ],
+    })
+  )
+  .add(
+    // Records the Payments for an unpaid Bill, a stopped Session's or a
+    // Counter sale's, and closes it. Answers the paid Bill.
+    HttpApiEndpoint.post("payBill", "/:venueId/bills/:billId/pay", {
+      params: { venueId: VenueId, billId: BillId },
+      payload: PayBillInput,
+      success: BillView,
+      error: [
+        VenueNotFound,
+        NotAllowed,
+        BillNotFound,
+        BillAlreadyPaid,
+        SessionStillPlaying,
+        BillTotalChanged,
+        PaymentRefused,
       ],
     })
   )

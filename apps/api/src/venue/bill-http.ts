@@ -1,7 +1,9 @@
 import type { BillView } from "@qulo/api";
 import {
   Api,
+  BillAlreadyPaid,
   BillNotFound,
+  BillTotalChanged,
   CounterSaleNotFound,
   CurrentUser,
   DiscountUnchanged,
@@ -10,10 +12,12 @@ import {
   OrderAlreadyVoided,
   OrderNotFound,
   OverrideUnchanged,
+  PaymentRefused,
   SessionNotFound,
+  SessionStillPlaying,
   VenueNotFound,
 } from "@qulo/api";
-import type { Action, VenueId } from "@qulo/domain";
+import type { Action, UserId, VenueId } from "@qulo/domain";
 import {
   actorOfMembership,
   applyDiscount,
@@ -21,6 +25,8 @@ import {
   CorrelationId,
   overrideLineAction,
   overrideOrderAction,
+  paymentProblemText,
+  recordPayment,
   viewBoard,
 } from "@qulo/domain";
 import { Context, Effect, Layer, Option } from "effect";
@@ -32,6 +38,7 @@ import {
   ApplyDiscount,
   OverrideLine,
   OverrideOrder,
+  PayBill,
   ReadCounterSaleBill,
   ReadSessionBill,
 } from "./bill-commands.ts";
@@ -45,8 +52,8 @@ type Refusal = CommandRefused | VenueGone | BillRejected;
 /**
  * Reads Bills from a Venue's VenueObject, which keeps the Sessions, Bills
  * and Orders they are priced from, and sends it the Commands that change a
- * Bill's discount and make Overrides of its Lines and Orders. The Worker
- * never writes Bills itself (ADR 0002).
+ * Bill's discount, make Overrides of its Lines and Orders, and pay it. The
+ * Worker never writes Bills itself (ADR 0002).
  */
 export class BillCommands extends Context.Service<
   BillCommands,
@@ -66,6 +73,7 @@ export class BillCommands extends Context.Service<
     readonly overrideLine: (
       command: OverrideLine
     ) => Effect.Effect<BillView, Refusal>;
+    readonly payBill: (command: PayBill) => Effect.Effect<BillView, Refusal>;
   }
 >()("api/venue/BillCommands") {}
 
@@ -103,7 +111,14 @@ const discountRejected = (rejected: BillRejected) => {
     case "line-not-found":
     case "not-priced":
     case "order-voided":
-    case "unchanged": {
+    case "unchanged":
+    case "already-paid":
+    case "session-running":
+    case "total-changed":
+    case "method-not-accepted":
+    case "short":
+    case "not-short":
+    case "tip-too-large": {
       return Effect.die(rejected);
     }
 
@@ -135,7 +150,14 @@ const orderOverrideRejected = (rejected: BillRejected) => {
     case "bill-not-found":
     case "discount-unchanged":
     case "line-not-found":
-    case "not-priced": {
+    case "not-priced":
+    case "already-paid":
+    case "session-running":
+    case "total-changed":
+    case "method-not-accepted":
+    case "short":
+    case "not-short":
+    case "tip-too-large": {
       return Effect.die(rejected);
     }
 
@@ -170,7 +192,64 @@ const lineOverrideRejected = (rejected: BillRejected) => {
     case "counter-sale-not-found":
     case "discount-unchanged":
     case "order-not-found":
-    case "order-voided": {
+    case "order-voided":
+    case "already-paid":
+    case "session-running":
+    case "total-changed":
+    case "method-not-accepted":
+    case "short":
+    case "not-short":
+    case "tip-too-large": {
+      return Effect.die(rejected);
+    }
+
+    default: {
+      return rejected.problem satisfies never;
+    }
+  }
+};
+
+/** A payment the VenueObject refused, as `sessionRejected` does. */
+const paymentRejected = (rejected: BillRejected) => {
+  switch (rejected.problem) {
+    case "bill-not-found": {
+      return Effect.fail(new BillNotFound());
+    }
+
+    case "already-paid": {
+      return Effect.fail(new BillAlreadyPaid());
+    }
+
+    case "session-running": {
+      return Effect.fail(new SessionStillPlaying());
+    }
+
+    case "total-changed": {
+      return Effect.fail(new BillTotalChanged());
+    }
+
+    case "method-not-accepted":
+    case "short":
+    case "not-short":
+    case "tip-too-large": {
+      return Effect.fail(
+        new PaymentRefused({
+          problem: rejected.problem,
+          message: paymentProblemText(rejected.problem),
+        })
+      );
+    }
+
+    // Paying names a Bill by its id, never a Session, a Counter sale or an
+    // Order, and makes no Override or discount, so these are bugs.
+    case "session-not-found":
+    case "counter-sale-not-found":
+    case "discount-unchanged":
+    case "order-not-found":
+    case "line-not-found":
+    case "not-priced":
+    case "order-voided":
+    case "unchanged": {
       return Effect.die(rejected);
     }
 
@@ -217,28 +296,38 @@ const handlers = HttpApiBuilder.group(
     });
 
     /**
-     * Names who made each Override on the Bill, from D1: their name, or
-     * their email without one. A deleted account has neither.
+     * Names who made each Override on the Bill, and who paid it, from D1:
+     * their name, or their email without one. A deleted account has
+     * neither.
      */
     const withNames = Effect.fn("api.bills.withNames")(function* (
       bill: BillView
     ) {
-      if (bill.overrides.length === 0) {
+      const actorIds = [
+        ...bill.overrides.map((override) => override.actorId),
+        ...Option.toArray(bill.paid).map((paid) => paid.paidBy),
+      ];
+
+      if (actorIds.length === 0) {
         return bill;
       }
 
-      const people = yield* memberships.people([
-        ...new Set(bill.overrides.map((override) => override.actorId)),
-      ]);
+      const people = yield* memberships.people([...new Set(actorIds)]);
+
+      const nameOf = (actorId: UserId) =>
+        Option.map(Option.fromUndefinedOr(people.get(actorId)), (person) =>
+          Option.getOrElse(person.name, () => person.email)
+        );
 
       return {
         ...bill,
         overrides: bill.overrides.map((override) => ({
           ...override,
-          actorName: Option.map(
-            Option.fromUndefinedOr(people.get(override.actorId)),
-            (person) => Option.getOrElse(person.name, () => person.email)
-          ),
+          actorName: nameOf(override.actorId),
+        })),
+        paid: Option.map(bill.paid, (paid) => ({
+          ...paid,
+          paidByName: nameOf(paid.paidBy),
         })),
       };
     });
@@ -365,6 +454,32 @@ const handlers = HttpApiBuilder.group(
               CommandRefused: notAllowed,
               VenueGone: venueGone,
               BillRejected: lineOverrideRejected,
+            }),
+            Effect.flatMap(withNames)
+          );
+      }, Effect.scoped),
+      payBill: Effect.fn("api.bills.payBill")(function* ({ params, payload }) {
+        // As for a discount: the VenueObject checks again with the Bill, and
+        // checks a Balance owed's or a Write-off's own Permission.
+        const who = yield* allowed(params.venueId, recordPayment(false));
+
+        return yield* reads
+          .payBill(
+            new PayBill({
+              ...who,
+              correlationId: yield* correlated(),
+              billId: params.billId,
+              total: payload.total,
+              payments: payload.payments,
+              tip: payload.tip,
+              shortfall: payload.shortfall,
+            })
+          )
+          .pipe(
+            Effect.catchTags({
+              CommandRefused: notAllowed,
+              VenueGone: venueGone,
+              BillRejected: paymentRejected,
             }),
             Effect.flatMap(withNames)
           );

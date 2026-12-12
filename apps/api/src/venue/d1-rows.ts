@@ -106,6 +106,9 @@ export const hasD1Rows = Match.type<VenueEvent>().pipe(
     // Overrides live only in the VenueObject, beside their Bill.
     "OrderOverridden.v1": () => false,
     "LineOverridden.v1": () => false,
+    // A paid Bill lives only in the VenueObject. The reports and receipts
+    // Handlers (M4) read it from the queue.
+    "BillPaid.v1": () => false,
   })
 );
 
@@ -309,6 +312,7 @@ export const layer = Layer.effect(
         "DiscountRemoved.v1": () => [],
         "OrderOverridden.v1": () => [],
         "LineOverridden.v1": () => [],
+        "BillPaid.v1": () => [],
       })
     );
 
