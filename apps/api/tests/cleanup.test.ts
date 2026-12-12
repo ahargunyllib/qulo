@@ -6,7 +6,8 @@ import {
   suggestedVenueSettings,
   VenueSettings,
 } from "@qulo/domain";
-import { Duration, Effect, Option, Schema } from "effect";
+import { DateTime, Effect, Layer, Option, Schema } from "effect";
+import { TestClock } from "effect/testing";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -23,6 +24,18 @@ import { delivery, makeWorkerConsumer } from "./support/consumer.ts";
 const suggested = Schema.encodeSync(VenueSettings)(suggestedVenueSettings);
 
 const decodeBody = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json));
+
+/** When the night's Session starts. */
+const sessionStarts = DateTime.makeUnsafe("2026-12-11T12:00:00Z");
+
+/**
+ * When the night's Session stops. The VenueObject clock stays here, so a
+ * Venue deleted in a test is deleted at this time too.
+ */
+const deletedAt = DateTime.add(sessionStarts, { hours: 1 });
+
+/** When a sweep runs, unless a test says otherwise: an hour after the delete. */
+const sweptAt = DateTime.add(deletedAt, { hours: 1 });
 
 /** Every D1 table that holds rows of a Venue, and its Venue column. */
 const venueTables = [
@@ -140,7 +153,7 @@ const twoVenues = async () => {
       await call(`${base}/tables`)
     );
 
-    venueObject.clock.set("2026-12-11T12:00:00Z");
+    venueObject.clock.set(sessionStarts);
 
     const session = Schema.decodeUnknownSync(StartedSession)(
       await call(`${base}/sessions`, {
@@ -167,7 +180,7 @@ const twoVenues = async () => {
       note: null,
     });
 
-    venueObject.clock.set("2026-12-11T13:00:00Z");
+    venueObject.clock.set(deletedAt);
 
     await call(`${base}/sessions/${session.sessionId}/stop`, {});
 
@@ -239,9 +252,16 @@ const twoVenues = async () => {
       .all()
       .map((row) => String(row.venue_id));
 
-  const sweep = async () => {
+  /**
+   * One cron run of the sweep at `at`. The sweep reads its own clock, so a
+   * test sets it, and the result never depends on the real time.
+   */
+  const sweep = async (at: DateTime.Utc = sweptAt) => {
     await Effect.runPromise(
-      sweepDeletedVenues().pipe(Effect.provide(app.database.layer))
+      TestClock.setTime(DateTime.toEpochMillis(at)).pipe(
+        Effect.andThen(sweepDeletedVenues()),
+        Effect.provide(Layer.merge(app.database.layer, TestClock.layer()))
+      )
     );
   };
 
@@ -270,12 +290,6 @@ const twoVenues = async () => {
 
 /** No row of the Venue in any table. */
 const none = Object.fromEntries(venueTables.map(([table]) => [table, 0]));
-
-/** A minute longer ago than `keepListedFor`. */
-const overADayAgo = () =>
-  new Date(
-    Date.now() - Duration.toMillis(keepListedFor) - 60_000
-  ).toISOString();
 
 describe("Deleting a Venue's D1 rows", () => {
   it("has rows of each kind to erase", async () => {
@@ -419,11 +433,11 @@ describe("Deleting a Venue's D1 rows", () => {
     expect(world.listed()).toStrictEqual([world.ana.venueId]);
 
     // A day later, a sweep that finds nothing takes it off the list.
-    world.app.sqlite
-      .prepare("UPDATE venue_cleanups SET deleted_at = ?")
-      .run(overADayAgo());
-
-    await world.sweep();
+    await world.sweep(
+      DateTime.add(DateTime.addDuration(deletedAt, keepListedFor), {
+        minutes: 1,
+      })
+    );
 
     expect(world.listed()).toStrictEqual([]);
   });
