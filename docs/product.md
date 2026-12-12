@@ -107,9 +107,10 @@ Real nights go wrong: a cashier forgets to press start, a customer pays with the
 
 ### Reports
 
-- Revenue per **Business day**, split into table time and food and drinks, with **Corrections**, **Balances owed**, **Write-offs** and **Tips** shown apart. A **Balance owed** shows as unpaid on the day its **Bill** closed. Collecting it later shows as collected on the day it is paid, not as new sales.
-- Table usage: hours played and **Sessions** per **Table**.
-- Best-selling **Menu items**.
+- Revenue per **Business day**, split into table time and food and drinks, with **Corrections**, **Balances owed**, **Write-offs** and **Tips** shown apart. A **Balance owed** shows as unpaid on the day its **Bill** closed. Collecting it later shows as collected on the day it is paid, not as new sales. A **Counter sale** counts as food and drinks.
+- A **Correction** shows on the **Business day** it counts toward, and the report lists the **Bills** it corrected.
+- Table usage: hours played and **Sessions** per **Table**, from paid **Sessions**, on the **Business day** their **Bill** closed. The hours are the minutes played, after any **Override** of the times, not the minutes billed. A **Session** that moved counts on each **Table** it played on.
+- Best-selling **Menu items**: the quantity and amount of each, from paid **Bills**, at the price each **Order** was billed, before the discount. Voided **Orders** don't count.
 - Each **Role** has a **Permission** for today's report and one for any range.
 
 ### Leave

@@ -114,4 +114,4 @@ Use these words in code, events, the UI and docs. When a word under _Avoid_ show
 
 **Operator**: A **User** who runs Qulo itself, listed by id in `OPERATOR_USER_IDS`. Only an **Operator** can open the hidden operator pages, such as the **Dead letters**. It isn't a **Role**, and no **Venue** grants it. _Avoid_: Admin (a starter **Role**), superuser, staff
 
-**Read model**: Data in D1 built by a **Handler** from **Events**, such as daily revenue. It can lag a few seconds behind. _Avoid_: Projection (fine in docs about the pattern), view, cache
+**Read model**: Data in D1 built by a **Handler** from **Events**, such as daily revenue, table usage and item sales. It can lag a few seconds behind. _Avoid_: Projection (fine in docs about the pattern), view, cache

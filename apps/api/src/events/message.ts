@@ -26,6 +26,17 @@ export type MessageBody = Schema.Json;
  */
 export const maxMessageBytes = 64_000;
 
+/**
+ * The most Events a message holds. The consumer handles a whole message in
+ * one invocation, five messages a call, inside the Free plan's 10 ms of
+ * CPU: decoding it and building each Handler's D1 batch costs about 0.5 ms
+ * per 50 Events in Node, and a batch holds at most `maxEventsPerMessage`
+ * times `maxStatementsPerEvent` plus one statements (see `handlers.ts`).
+ * An alarm covers 10 seconds of Commands, which rarely write this many, so
+ * only a backlog or a big setup sends more messages for it.
+ */
+export const maxEventsPerMessage = 50;
+
 /** An Event as the alarm sends it: its envelope, its `type` and its payload. */
 interface OutgoingEvent {
   readonly id: string;
@@ -46,13 +57,15 @@ const encoder = new TextEncoder();
 const bytesOf = (json: string) => encoder.encode(json).length;
 
 /**
- * Packs Events into as few messages as fit, each up to `maxBytes`, keeping
- * their order across the messages. Each Event goes whole into one message.
+ * Packs Events into as few messages as fit, each up to `maxBytes` and
+ * `maxEvents` Events, keeping their order across the messages. Each Event
+ * goes whole into one message.
  */
 export const packMessages = <Event extends OutgoingEvent>(
   venueId: string,
   events: readonly Event[],
-  maxBytes: number = maxMessageBytes
+  maxBytes: number = maxMessageBytes,
+  maxEvents: number = maxEventsPerMessage
 ): readonly PackedMessage<Event>[] => {
   const empty = bytesOf(JSON.stringify({ venueId, events: [] }));
   const messages: PackedMessage<Event>[] = [];
@@ -64,7 +77,10 @@ export const packMessages = <Event extends OutgoingEvent>(
     const size = bytesOf(JSON.stringify(event));
 
     // Every Event after the first adds a comma.
-    if (current.length > 0 && bytes + 1 + size > maxBytes) {
+    if (
+      current.length > 0 &&
+      (bytes + 1 + size > maxBytes || current.length >= maxEvents)
+    ) {
       messages.push({ body: { venueId, events: current }, bytes });
       current = [];
       bytes = empty;
