@@ -81,6 +81,11 @@ import {
   deleteVenue,
 } from "./delete-venue.ts";
 import {
+  CreateDemoVenue,
+  createDemoVenue,
+  DemoVenueSeeded,
+} from "./demo-commands.ts";
+import {
   AcceptInvite,
   acceptInvite,
   InvitedOutcome,
@@ -250,6 +255,10 @@ const columnNames = {
 };
 
 const decodeCreateVenue = Schema.decodeUnknownEffect(CreateVenue);
+
+const decodeCreateDemoVenue = Schema.decodeUnknownEffect(CreateDemoVenue);
+
+const encodeDemoVenueSeeded = Schema.encodeEffect(DemoVenueSeeded);
 const decodeReadSettings = Schema.decodeUnknownEffect(ReadSettings);
 const decodeChangeSettings = Schema.decodeUnknownEffect(ChangeSettings);
 const encodeVenue = Schema.encodeEffect(Venue);
@@ -536,6 +545,18 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
           decodeCreateVenue(command).pipe(
             Effect.flatMap(createVenue),
             Effect.flatMap(encodeVenue),
+            Effect.provide(services),
+            Effect.orDie
+          ),
+        /**
+         * Creates a Demo venue from seed data. Takes and returns encoded
+         * values, since they cross the RPC boundary.
+         */
+        createDemoVenue: (command: typeof CreateDemoVenue.Encoded) =>
+          decodeCreateDemoVenue(command).pipe(
+            Effect.flatMap(createDemoVenue),
+            Effect.flatMap(encodeDemoVenueSeeded),
+            afterCall,
             Effect.provide(services),
             Effect.orDie
           ),

@@ -13,11 +13,28 @@ const lifetime = Duration.days(30);
 /** Using an auth session with less than this left extends it to a full lifetime. */
 const extendBelow = Duration.days(15);
 
+/**
+ * Whether using the auth session extends it. One that started shorter than
+ * `extendBelow`, such as a Demo venue visitor's, ends when it was set to.
+ */
+const isExtendable = (authSession: AuthSession) =>
+  Duration.isGreaterThanOrEqualTo(
+    DateTime.distance(authSession.createdAt, authSession.expiresAt),
+    extendBelow
+  );
+
 export class AuthSessions extends Context.Service<
   AuthSessions,
   {
-    /** Signs the User in on this browser. The token goes in the cookie. */
-    readonly start: (user: User) => Effect.Effect<{
+    /**
+     * Signs the User in on this browser. The token goes in the cookie. An
+     * auth session that ends at a set time, such as a Demo venue visitor's,
+     * is never extended.
+     */
+    readonly start: (
+      user: User,
+      options?: { readonly endsAt: DateTime.Utc }
+    ) => Effect.Effect<{
       readonly token: Redacted.Redacted;
       readonly authSession: AuthSession;
     }>;
@@ -39,14 +56,14 @@ export const make = Effect.gen(function* () {
   >();
 
   return AuthSessions.of({
-    start: Effect.fn("AuthSessions.start")(function* (user) {
+    start: Effect.fn("AuthSessions.start")(function* (user, options) {
       const now = yield* DateTime.now;
       const token = yield* randomToken;
 
       const authSession = new AuthSession({
         id: AuthSessionId.make(yield* randomId),
         userId: user.id,
-        expiresAt: DateTime.addDuration(now, lifetime),
+        expiresAt: options?.endsAt ?? DateTime.addDuration(now, lifetime),
         createdAt: now,
       });
 
@@ -77,6 +94,7 @@ export const make = Effect.gen(function* () {
       }
 
       if (
+        isExtendable(authSession) &&
         Duration.isLessThan(
           DateTime.distance(now, authSession.expiresAt),
           extendBelow

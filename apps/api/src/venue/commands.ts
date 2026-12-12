@@ -3,6 +3,7 @@ import {
   can,
   changedSettings,
   CorrelationId,
+  DemoVenueCreated,
   EventId,
   ownerRoleId,
   Permission,
@@ -497,7 +498,9 @@ const tablesOfSetup = Effect.fn("VenueObject.tablesOfSetup")(function* (
  * the D1 rows.
  */
 export const createVenue = Effect.fn("VenueObject.createVenue")(function* (
-  command: CreateVenue
+  command: CreateVenue,
+  /** Set for a Demo venue: when cron deletes it. */
+  demo: Option.Option<DateTime.Utc> = Option.none()
 ) {
   const sql = yield* SqlClient.SqlClient;
   const random = yield* SecureRandom.SecureRandom;
@@ -555,6 +558,20 @@ export const createVenue = Effect.fn("VenueObject.createVenue")(function* (
       roles,
     },
   });
+
+  const demoEvents = yield* Effect.forEach(
+    Option.toArray(demo),
+    Effect.fnUntraced(function* (expiresAt) {
+      return DemoVenueCreated.make({
+        id: EventId.make(yield* random.uuidV7()),
+        venueId: command.venueId,
+        actorId: command.actorId,
+        correlationId: command.correlationId,
+        occurredAt: now,
+        payload: { expiresAt },
+      });
+    })
+  );
 
   const setup = yield* tablesOfSetup(command.tableTypes, now);
 
@@ -628,6 +645,8 @@ export const createVenue = Effect.fn("VenueObject.createVenue")(function* (
         name: command.name,
         ownerId: command.actorId,
         createdAt: iso(now),
+        demo: Option.isSome(demo) ? 1 : 0,
+        expiresAt: Option.getOrNull(Option.map(demo, iso)),
       })}`;
 
       yield* saveSettings(encodeSettings(command.settings));
@@ -656,7 +675,7 @@ export const createVenue = Effect.fn("VenueObject.createVenue")(function* (
         }
       }
 
-      yield* appendEvents([event, ...tableEvents.flat()]);
+      yield* appendEvents([event, ...demoEvents, ...tableEvents.flat()]);
     })
   );
 

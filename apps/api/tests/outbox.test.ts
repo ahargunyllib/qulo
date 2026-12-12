@@ -37,6 +37,7 @@ import {
   StartCounterSale,
 } from "../src/venue/counter-sale-commands.ts";
 import { DeleteVenue } from "../src/venue/delete-venue.ts";
+import { CreateDemoVenue } from "../src/venue/demo-commands.ts";
 import {
   AcceptInvite,
   InviteMember,
@@ -481,6 +482,21 @@ const cases = {
     blank: true,
     call: async ({ venue }, correlationId) => {
       await venue.createVenue(createRackAndRoll(correlationId));
+
+      return { _tag: "Done" };
+    },
+  },
+  createDemoVenue: {
+    blank: true,
+    call: async ({ venue }, correlationId) => {
+      await venue.createDemoVenue(
+        Schema.decodeSync(CreateDemoVenue)({
+          venueId,
+          actorId: ana,
+          correlationId,
+          expiresAt: "2026-12-12T09:00:00.000Z",
+        })
+      );
 
       return { _tag: "Done" };
     },

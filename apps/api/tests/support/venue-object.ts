@@ -52,6 +52,7 @@ import * as CounterSales from "../../src/venue/counter-sale-commands.ts";
 import * as D1Rows from "../../src/venue/d1-rows.ts";
 import type { DeleteVenue } from "../../src/venue/delete-venue.ts";
 import * as Deletion from "../../src/venue/delete-venue.ts";
+import * as Demo from "../../src/venue/demo-commands.ts";
 import type {
   AcceptInvite,
   InviteMember,
@@ -277,6 +278,8 @@ export const makeVenueObject = (
     erased: () => state.erased,
     createVenue: async (command: CreateVenue) =>
       await run(Commands.createVenue(command)),
+    createDemoVenue: async (command: Demo.CreateDemoVenue) =>
+      await run(Demo.createDemoVenue(command)),
     /** The encoded outcome, as the real object answers over RPC. */
     getSettings: async (request: ReadSettings) =>
       await run(Commands.toSettingsOutcome(Commands.readSettings(request))),

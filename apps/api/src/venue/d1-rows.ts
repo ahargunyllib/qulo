@@ -1,5 +1,6 @@
 import { D1Client } from "@effect/sql-d1";
 import type {
+  DemoVenueCreated,
   InviteRevoked,
   MemberInvited,
   MemberInvitedV1,
@@ -51,6 +52,8 @@ export const hasD1Rows = Match.type<VenueEvent>().pipe(
   Match.discriminatorsExhaustive("type")({
     "VenueCreated.v1": () => true,
     "VenueCreated.v2": () => true,
+    // The demo flag and the expiry, which cron reads.
+    "DemoVenueCreated.v1": () => true,
     // Settings live only in the VenueObject.
     "VenueSettingsChanged.v1": () => false,
     "MemberInvited.v1": () => true,
@@ -149,6 +152,14 @@ export const layer = Layer.effect(
       d1`INSERT INTO memberships (venue_id, user_id, role_id)
          VALUES (${venueId}, ${payload.ownerId}, ${ownerRoleId})
          ON CONFLICT (venue_id, user_id) DO NOTHING`,
+    ];
+
+    // Always in the same batch as the Venue's `VenueCreated.v2`, after it.
+    // Setting the same flag and expiry again changes nothing.
+    const demoVenueCreated = ({ venueId, payload }: DemoVenueCreated) => [
+      d1`UPDATE venues
+         SET demo = 1, expires_at = ${DateTime.formatIso(payload.expiresAt)}
+         WHERE id = ${venueId}`,
     ];
 
     // An Invite is sent once, so its row only ever inserts. A repeat never
@@ -287,6 +298,7 @@ export const layer = Layer.effect(
       Match.discriminatorsExhaustive("type")({
         "VenueCreated.v1": venueCreated,
         "VenueCreated.v2": venueCreated,
+        "DemoVenueCreated.v1": demoVenueCreated,
         "VenueSettingsChanged.v1": () => [],
         "MemberInvited.v1": memberInvited,
         "MemberInvited.v2": memberInvited,

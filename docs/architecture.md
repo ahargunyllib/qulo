@@ -110,7 +110,7 @@ What it doesn't cover:
 
 | Area | Events |
 | --- | --- |
-| Venue | `VenueCreated`, `VenueSettingsChanged`, `OwnerHandedOver`, `VenueDeleted` |
+| Venue | `VenueCreated`, `DemoVenueCreated`, `VenueSettingsChanged`, `OwnerHandedOver`, `VenueDeleted` |
 | Roles and Members | `RoleSaved`, `RoleDeleted`, `MemberInvited`, `InviteRevoked`, `MemberJoined`, `MemberRoleChanged`, `MemberRemoved` |
 | Setup | `TableTypeSaved`, `TableTypeArchived`, `TableSaved`, `TableArchived`, `TablesReordered`, `RateRulesChanged`, `SpecialDateSaved`, `SpecialDateRemoved`, `PackageSaved`, `PackageArchived`, `MenuCategorySaved`, `MenuCategoryArchived`, `MenuCategoriesReordered`, `MenuItemSaved`, `MenuItemArchived`, `MenuItemsReordered`, `MenuItemAvailabilityChanged` |
 | Floor | `TableReserved`, `TableReservationCleared`, `SessionStarted`, `SessionMoved`, `SessionStopped`, `SessionTimesOverridden` |
@@ -130,6 +130,7 @@ These are the **Events** a **Venue** writes at the end of M2, the **Board**, and
 | --- | --- | --- |
 | Venue | `VenueCreated.v1` | A **User** created a **Venue** before setup asked every **Venue setting**. Kept so old logs still decode. |
 | Venue | `VenueCreated.v2` | A **User** created a **Venue** and became its **Owner**, with the starter **Roles** and every **Venue setting** from setup. |
+| Venue | `DemoVenueCreated.v1` | The **Venue** that `VenueCreated.v2` created in the same transaction is a **Demo venue**, deleted at `expiresAt`. Its D1 rows set the demo flag and the expiry. See [Demo venues](#demo-venues). |
 | Venue | `VenueSettingsChanged.v1` | A **Member** changed **Venue settings**, with each changed setting's value before and after. |
 | Venue | `OwnerHandedOver.v1` | The **Owner** made another **Member** the **Owner**, and took a **Role** they picked. |
 | Venue | `VenueDeleted.v1` | The **Owner** deleted the **Venue**. Every later **Command** and read is refused as not found. |
@@ -299,7 +300,7 @@ Cloudflare never drains a dead-letter queue, so its consumer stores each message
 
 | Table | Holds |
 | --- | --- |
-| `users` | id, email, name, Google subject, created at, and when the account was deleted. A deleted account keeps only its id: see [Deleting an account](#deleting-an-account). Every read skips it. |
+| `users` | id, email, name, Google subject, created at, and when the account was deleted. A deleted account keeps only its id: see [Deleting an account](#deleting-an-account). Every read skips it. A **Demo venue**'s temporary visitor also has an expiry, when cron deletes the row: see [Demo venues](#demo-venues). |
 | `auth_sessions` | hashed token, user, expires at |
 | `magic_links` | hashed token, email, expires at (15 minutes), used at. Deleting an account erases the email and marks its links used, and keeps the rows so the daily count of sign-in emails holds. |
 | `venues` | id, name, owner, the id of the **Event** that last set the owner, demo flag, expires at (demo only), created at, and when it was deleted. Only a newer `OwnerHandedOver` moves the owner. Every read skips a deleted **Venue** until the `cleanup` **Handler** deletes the row. |
@@ -322,7 +323,7 @@ Every query on venue data in D1 is scoped by a `venue_id` that comes from a chec
 
 | Table | Holds |
 | --- | --- |
-| `venue` | one row: the **Venue**'s id, name, **Owner**, demo flag, created at, and when it was deleted |
+| `venue` | one row: the **Venue**'s id, name, **Owner**, demo flag, created at, when it was deleted, and for a **Demo venue** when cron deletes it |
 | `settings` | every **Venue setting**, one row each with a JSON value: see [the list in the product doc](./product.md#venue-settings) |
 | `roles`, `members`, `invites` | custom **Roles** and their **Permissions**, **Members** and pending **Invites** |
 | `table_types` | name, and when it was archived |
@@ -565,16 +566,28 @@ See [ADR 0004](./adr/0004-google-and-magic-link-sign-in.md) for why we write sig
 
 ## Demo venues
 
-1. "Try the demo" checks Turnstile, then creates a **Venue** with the demo flag and an expiry 24 hours ahead.
-2. The `VenueObject` loads seed data: tables, rates, a menu, a few running **Sessions** and two weeks of history.
-3. The visitor gets a temporary **User** and auth session and is the venue's **Owner**. The **Demo venue** skips setup and uses seed **Venue settings**.
-4. Cron deletes expired **Demo venues** through the normal deletion path, so `VenueDeleted` cleans up D1.
+"Try the demo" on the landing page calls `POST /api/demo`, which creates a **Demo venue** for the visitor with no sign-up. Built in #114, in `apps/api/src/demo/` and `apps/api/src/venue/demo-commands.ts`. The seed and the history are plain data in `packages/domain/src/demo.ts`.
 
-Seeded history is written straight into the read models instead of through the queue, so one demo costs a fixed, small number of queue messages.
+1. **The guard.** The abuse guard checks the per-address limit and Turnstile for `create-demo-venue`. Then a daily cap: at most 40 visitors not yet deleted (`demoVenuesPerDay`), so at most 40 **Demo venues** in 24 hours. Past it, the endpoint answers 503 `DemoUnavailable`, and the next one frees up when cron deletes the oldest.
+2. **The visitor.** The Worker inserts a temporary **User** in D1: named "Demo visitor", with the email `demo-<id>@demo.invalid` (`.invalid` is reserved, so no mail reaches it and it can't clash with a real address), and an expiry 24 hours ahead.
+3. **The Venue.** The new **Venue**'s `VenueObject` handles one **Command**, Create Demo Venue. It runs the same **Commands** a **Member** would, each under a clock set some minutes before now, oldest first: Create Venue with the seed **Venue settings** (the suggested answers, and a **Receipt** footer that says it's a demo), which also writes `DemoVenueCreated.v1` in the same transaction; day and night **Rate rules** for Regular and VIP; a **Package**; the Menu; then **Sessions** on four **Tables**, one a **Package session** near its end and one moved to VIP, **Orders**, one **Session** stopped and awaiting payment, and a Reserved **Table**. Each **Command** writes its state and **Events** in its own transaction, as always, all with the request's correlation id. The visitor is the **Owner**. The **Demo venue** skips setup.
+4. **The history.** The Worker writes two weeks of past sales straight into the `reports` **Read models**, in one D1 batch of five statements: revenue, item sales, table usage, **Table** names and one **Correction** for each of the 14 **Business days** before today. `demoHistory` makes them from the seeded **Tables** and **Menu items**, the same for the same **Venue**, and each day adds up from its **Sessions** and its food and drinks. The **Paid Bills** page has no history: it reads the `VenueObject`. A failed write leaves the reports without history and the demo still opens.
+5. **Sign-in.** The visitor gets an auth session that ends with the **Demo venue**. Using it never extends it, as it does for a real **User**.
+6. **Deleting.** Cron deletes expired **Demo venues** through the normal deletion path, so `VenueDeleted` cleans up D1, and deletes their visitors. See #115.
+
+A **Demo venue** can't send email or **Invites** (`can()`). Its **Events** go to the queue as any **Venue**'s do, so a paid **Bill** reaches the reports and the **Receipt** a few seconds later.
+
+What one costs:
+
+- **Durable Objects.** One RPC. In Node, Create Demo Venue takes about 13 ms, five times Create Venue with 30 **Tables** (2.6 ms), because it runs 32 **Commands**. Production's Create Venue cost 73 ms of CPU, so this is over the 10 ms limit too: see [CPU time](#cpu-time).
+- **SQLite.** 48 **Events**, about 11 KB, and a few hundred rows.
+- **Queues.** The 48 **Events** fit one message: 3 operations.
+- **D1 writes.** About 275 rows of history, the visitor and their auth session, the **Venue**'s rows, and the **Handlers**' rows for 48 **Events**: about 450 rows. The cleanup sweep later deletes about as many. At the daily cap of 40, that is about 36,000 rows a day, about a third of the 100,000. The cap is there for this.
+- **The sweep.** A deleted **Demo venue**'s table usage takes the sweep about 7 runs of 20 rows, and a run sweeps 2 **Venues**, so it keeps up with about 27 **Demo venues** a day. More than that waits for quieter days.
 
 ## Abuse protection
 
-A public request that costs us something goes through one guard (`apps/api/src/abuse/guard.ts`). "Send magic link" uses it now, and "create demo venue" will use it in M5. The guard checks two things, in this order:
+A public request that costs us something goes through one guard (`apps/api/src/abuse/guard.ts`). "Send magic link" and "Try the demo" use it. The guard checks two things, in this order:
 
 1. **Per address:** at most 5 requests a minute from one IP address for each action. The Workers Rate Limiting binding counts them. It counts per Cloudflare location, so the limit is soft.
 2. **Turnstile:** the server sends the widget's token to Cloudflare's `siteverify` before it does anything else. With no Turnstile keys set, the check is off and the other limits still apply.
@@ -585,6 +598,8 @@ A public request that costs us something goes through one guard (`apps/api/src/a
 - **Per day:** at most 80 links a UTC day. Resend Free sends 100 emails a day, and the rest are kept for **Invites**. Past the cap, email sign-in says it is unavailable and offers Google.
 
 Every answer is the same whether or not the email has an account.
+
+"Try the demo" adds a daily cap on **Demo venues**: see [Demo venues](#demo-venues).
 
 Invite emails are capped at 20 a UTC day for all **Venues**, counted from the `email` **Handler**'s claims in `invite_emails`. Past the cap the **Invite** is still saved, and the inviter copies the link. With the magic link cap of 80, that keeps Qulo inside Resend's 100 emails a day.
 
