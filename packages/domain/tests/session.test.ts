@@ -187,6 +187,7 @@ describe(computeBill, () => {
   it("prices a Segment by its own Rate rules over the Table type's", () => {
     const bill = computeBill({
       settings: suggestedPricingSettings,
+      tableTimeSettings: Option.none(),
       rateRules: new Map([[regular, regularRules]]),
       session: open,
       segments: [

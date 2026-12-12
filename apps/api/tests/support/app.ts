@@ -19,6 +19,8 @@ import * as Account from "../../src/account/http.ts";
 import * as Auth from "../../src/auth/auth.ts";
 import type { GoogleClient } from "../../src/auth/google-sign-in.ts";
 import * as Mailer from "../../src/mail/mailer.ts";
+import { BillViewOutcome } from "../../src/venue/bill-commands.ts";
+import * as Bills from "../../src/venue/bill-http.ts";
 import { WatchBoard } from "../../src/venue/board-feed.ts";
 import * as BoardLive from "../../src/venue/board-live-http.ts";
 import { fromSettingsOutcome } from "../../src/venue/commands.ts";
@@ -361,6 +363,24 @@ export const makeApp = (options: AppOptions = {}) => {
                     command
                   )
               ).pipe(Effect.flatMap(BillOrdersOutcome.from)),
+          })
+        )
+      ),
+      Bills.layer.pipe(
+        Layer.provide(
+          Layer.succeed(Bills.BillReads)({
+            readSessionBill: (request) =>
+              Effect.promise(
+                async () =>
+                  await venueObject(request.venueId).readSessionBill(request)
+              ).pipe(Effect.flatMap(BillViewOutcome.from)),
+            readCounterSaleBill: (request) =>
+              Effect.promise(
+                async () =>
+                  await venueObject(request.venueId).readCounterSaleBill(
+                    request
+                  )
+              ).pipe(Effect.flatMap(BillViewOutcome.from)),
           })
         )
       ),

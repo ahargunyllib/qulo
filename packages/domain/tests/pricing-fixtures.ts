@@ -91,6 +91,7 @@ export const example = play(regular, "2026-12-11 17:30", "2026-12-11 18:47");
 export const price = (input: Partial<BillInput> = {}): Bill =>
   computeBill({
     settings: suggestedPricingSettings,
+    tableTimeSettings: Option.none(),
     rateRules,
     session: { kind: "open" },
     segments: [example],

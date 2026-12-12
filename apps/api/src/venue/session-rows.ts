@@ -596,6 +596,28 @@ export const loadSessionPrice = Effect.fn("VenueObject.loadSessionPrice")(
   }
 );
 
+/**
+ * What a stopped Session's table time was last priced with, at the stop or
+ * at an Override of its times: the pricing settings then, and the table time
+ * they gave. None while the Session runs.
+ */
+export const loadTableTimePricing = Effect.fn(
+  "VenueObject.loadTableTimePricing"
+)(function* (sessionId: SessionId) {
+  const sql = yield* SqlClient.SqlClient;
+
+  return yield* SqlSchema.findOneOption({
+    Request: SessionId,
+    Result: Schema.Struct({
+      pricingSettings: Schema.fromJsonString(PricingSettings),
+      tableTime: Rupiah,
+    }),
+    execute: (id) => sql`
+      SELECT pricing_settings, table_time FROM sessions
+      WHERE id = ${id} AND stopped_at IS NOT NULL`,
+  })(sessionId);
+});
+
 /** The newest Override of each time, as `effectiveTimes` reads them. */
 export const timeOverridesOf = (
   overrides: readonly StoredOverride[]

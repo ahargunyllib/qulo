@@ -1,4 +1,4 @@
-import type { TableTime } from "@qulo/domain";
+import type { Bill, SessionSegment, TableTime } from "@qulo/domain";
 import {
   Package,
   PackageId,
@@ -6,6 +6,7 @@ import {
   PackagePhase,
   PricingSettings,
   priceTableTime,
+  showBill,
   RateRules,
   RateRulesVersion,
   OverrideReason,
@@ -28,7 +29,7 @@ import {
   VenueId,
 } from "@qulo/domain";
 import type { DateTime } from "effect";
-import { Schema } from "effect";
+import { Option, Schema } from "effect";
 import { HttpStatus } from "effect/http";
 import { HttpApi } from "effect/http-api";
 import * as HttpApiEndpoint from "effect/http-api/HttpApiEndpoint";
@@ -267,6 +268,36 @@ export const Board = Schema.Struct({
 export type Board = typeof Board.Type;
 
 /**
+ * A running Session's Segments as pricing reads them, each with the Rate
+ * rules version from the Board that prices it.
+ */
+const pricedSegmentsOf = (
+  board: Pick<Board, "rateRules">,
+  session: Pick<RunningSession, "segments">
+): readonly SessionSegment[] =>
+  session.segments.map((segment) => {
+    const version = board.rateRules.find(
+      (rules) =>
+        rules.tableTypeId === segment.tableTypeId &&
+        rules.version === segment.rateRulesVersion
+    );
+
+    // The Board carries every version its Segments use, so this is a bug.
+    if (version === undefined) {
+      throw new Error(
+        `The Board has no Rate rules version ${segment.rateRulesVersion} of ${segment.tableTypeId}`
+      );
+    }
+
+    return {
+      tableTypeId: segment.tableTypeId,
+      startedAt: segment.startedAt,
+      endedAt: segment.endedAt,
+      rateRules: version.rules,
+    };
+  });
+
+/**
  * A running Session's table time so far, at `until`, from the pricing engine:
  * each Segment by its own Rate rules version, with the Board's pricing
  * settings. The server prices `estimate` with it at the Board's `now`, and a
@@ -281,27 +312,42 @@ export const estimateAt = (
   priceTableTime({
     settings: board.pricing,
     kind: session.pricedAs,
-    segments: session.segments.map((segment) => {
-      const version = board.rateRules.find(
-        (rules) =>
-          rules.tableTypeId === segment.tableTypeId &&
-          rules.version === segment.rateRulesVersion
-      );
+    segments: pricedSegmentsOf(board, session),
+    until,
+  });
 
-      // The Board carries every version its Segments use, so this is a bug.
-      if (version === undefined) {
-        throw new Error(
-          `The Board has no Rate rules version ${segment.rateRulesVersion} of ${segment.tableTypeId}`
-        );
-      }
-
-      return {
-        tableTypeId: segment.tableTypeId,
-        startedAt: segment.startedAt,
-        endedAt: segment.endedAt,
-        rateRules: version.rules,
-      };
-    }),
+/**
+ * A running Session's Bill so far, at `until`: the table time as
+ * `estimateAt` prices it, food and drinks, then service charge, tax and
+ * total rounding, with the Board's pricing settings, as `showBill` prices
+ * the Bill the server shows. The Board carries only what the Orders cost,
+ * not each Order, so they are one Line here. Service charge and tax read
+ * only that sum, so the total is the same.
+ */
+export const billEstimateAt = (
+  board: Pick<Board, "pricing" | "rateRules">,
+  session: Pick<RunningSession, "pricedAs" | "segments" | "ordersTotal">,
+  until: DateTime.Utc
+): Bill =>
+  showBill({
+    settings: board.pricing,
+    billFor: {
+      kind: "session",
+      session: session.pricedAs,
+      segments: pricedSegmentsOf(board, session),
+      pricedWith: Option.none(),
+    },
+    orders:
+      session.ordersTotal > 0
+        ? [
+            {
+              label: "Food and drinks",
+              quantity: 1,
+              unitPrice: session.ordersTotal,
+              voided: false,
+            },
+          ]
+        : [],
     until,
   });
 

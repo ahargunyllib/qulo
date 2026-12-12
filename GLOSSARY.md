@@ -76,7 +76,7 @@ Use these words in code, events, the UI and docs. When a word under _Avoid_ show
 
 **Counter sale**: A **Bill** with **Orders** and no **Table** or **Session**, for food and drinks bought at the counter, such as a drink for someone watching. It has an optional label, such as "Bar, Budi", and waits in "Awaiting payment" until it is paid. Table time and the **Minimum charge** never apply to it. One that owes nothing, with no **Orders** or only voided ones, can be cancelled. _Avoid_: Walk-in order, takeaway, tab
 
-**Bill**: What a **Session** or a **Counter sale** owes: table time per **Segment**, **Orders**, discount, service charge and tax, as **Lines**. Every **Session** has exactly one **Bill**, opened when it starts. A **Counter sale** is a **Bill** with no **Session**, so it has no table time. A stopped, unpaid **Session** is "awaiting payment". A paid **Bill** changes only through **Corrections**. _Avoid_: Invoice, check, tab
+**Bill**: What a **Session** or a **Counter sale** owes: table time per **Segment**, **Orders**, discount, service charge, tax and total rounding, as **Lines**. Every **Session** has exactly one **Bill**, opened when it starts. A **Counter sale** is a **Bill** with no **Session**, so it has no table time. A stopped, unpaid **Session** is "awaiting payment". While a **Session** plays, its **Bill** is an estimate up to now. Once it stops, its table time is the one priced at the stop, and the rest follows the **Venue settings** until it is paid. A paid **Bill** changes only through **Corrections**. _Avoid_: Invoice, check, tab
 
 **Line**: One row of a **Bill**. _Avoid_: Item, entry
 

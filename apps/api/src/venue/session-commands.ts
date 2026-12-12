@@ -221,7 +221,7 @@ const allowed = Effect.fn("VenueObject.sessionAllowed")(function* (
 });
 
 /** The Venue's pricing settings, as they are now. */
-const loadPricingSettings = Effect.fn("VenueObject.loadPricingSettings")(
+export const loadPricingSettings = Effect.fn("VenueObject.loadPricingSettings")(
   function* () {
     return Struct.pick(yield* loadSettings(), pricingSettingKeys);
   }

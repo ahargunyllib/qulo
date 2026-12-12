@@ -11,6 +11,11 @@ import {
 import { SecureRandom } from "effect/crypto";
 import { afterEach } from "vite-plus/test";
 
+import type {
+  ReadCounterSaleBill,
+  ReadSessionBill,
+} from "../../src/venue/bill-commands.ts";
+import * as Bills from "../../src/venue/bill-commands.ts";
 import { BoardCache } from "../../src/venue/board-cache.ts";
 import type { WatchBoard } from "../../src/venue/board-feed.ts";
 import {
@@ -393,6 +398,11 @@ export const makeVenueObject = (d1: ReturnType<typeof makeDatabase>) => {
       await run(
         Orders.BillOrdersOutcome.to(Orders.addCounterSaleOrder(command))
       ),
+    /** Each Bill read answers its encoded outcome, as the real object does. */
+    readSessionBill: async (request: ReadSessionBill) =>
+      await run(Bills.BillViewOutcome.to(Bills.readSessionBill(request))),
+    readCounterSaleBill: async (request: ReadCounterSaleBill) =>
+      await run(Bills.BillViewOutcome.to(Bills.readCounterSaleBill(request))),
     /** Each Counter sale call answers its encoded outcome, as the real object does. */
     startCounterSale: async (command: StartCounterSale) =>
       await run(

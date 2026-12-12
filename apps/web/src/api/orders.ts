@@ -2,6 +2,7 @@ import { Api } from "@qulo/api";
 import { UiHttpApi } from "effect/ui";
 
 import { ApiClient } from "./api-client.ts";
+import { billTag } from "./bills.ts";
 
 /**
  * The Orders on a Session's Bill, voided ones too, for any Member. Fails
@@ -44,7 +45,7 @@ export class AddOrder extends UiHttpApi.CommandService<AddOrder>()(
     client: ApiClient,
     group: "orders",
     endpoint: "addOrder",
-    invalidates: () => [GetSessionOrders],
+    invalidates: () => [GetSessionOrders, billTag],
   }
 ) {}
 
@@ -56,7 +57,7 @@ export class AddCounterSaleOrder extends UiHttpApi.CommandService<AddCounterSale
     client: ApiClient,
     group: "orders",
     endpoint: "addCounterSaleOrder",
-    invalidates: () => [GetCounterSaleOrders],
+    invalidates: () => [GetCounterSaleOrders, billTag],
   }
 ) {}
 
@@ -68,6 +69,6 @@ export class VoidOrder extends UiHttpApi.CommandService<VoidOrder>()(
     client: ApiClient,
     group: "orders",
     endpoint: "voidOrder",
-    invalidates: () => [GetSessionOrders, GetCounterSaleOrders],
+    invalidates: () => [GetSessionOrders, GetCounterSaleOrders, billTag],
   }
 ) {}

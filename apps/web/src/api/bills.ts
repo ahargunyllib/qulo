@@ -1,0 +1,50 @@
+import { Api } from "@qulo/api";
+import { Option } from "effect";
+import { AsyncResult } from "effect/reactivity";
+import { Query, UiHttpApi } from "effect/ui";
+
+import { ApiClient } from "./api-client.ts";
+
+/**
+ * Every Bill a tablet has read. A Command that changes what a Bill shows,
+ * such as an Order or a stop, invalidates it, without needing the Bill's
+ * query itself.
+ */
+export const billTag = Query.Tag("bill");
+
+/**
+ * The Bill of a Session, for any Member: an estimate up to now while it
+ * runs, read again every minute while it is open, as pricing counts whole
+ * minutes. Fails with `VenueNotFound`, `NotAllowed` or `SessionNotFound`.
+ */
+export class GetSessionBill extends UiHttpApi.QueryService<GetSessionBill>()(
+  "web/api/GetSessionBill",
+  {
+    api: Api,
+    client: ApiClient,
+    group: "bills",
+    endpoint: "sessionBill",
+    staleTime: "10 seconds",
+    tags: [billTag],
+    refetchInterval: (result) =>
+      Option.exists(AsyncResult.value(result), (bill) => bill.estimate)
+        ? "1 minute"
+        : undefined,
+  }
+) {}
+
+/**
+ * The Bill of an open Counter sale, for any Member. Fails with
+ * `VenueNotFound`, `NotAllowed` or `CounterSaleNotFound`.
+ */
+export class GetCounterSaleBill extends UiHttpApi.QueryService<GetCounterSaleBill>()(
+  "web/api/GetCounterSaleBill",
+  {
+    api: Api,
+    client: ApiClient,
+    group: "bills",
+    endpoint: "counterSaleBill",
+    staleTime: "10 seconds",
+    tags: [billTag],
+  }
+) {}

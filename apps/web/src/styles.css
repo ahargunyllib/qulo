@@ -1433,3 +1433,73 @@ select.input {
 .order-pick .menu-sold-out {
   white-space: nowrap;
 }
+
+/* A Bill, opened inside a Playing Table's card or under an Awaiting
+   payment row. Each Line's label is on the left and its amount on the
+   right, in one column of tabular numbers, so the amounts line up on a
+   tablet and a phone. A detail, such as "2 × Rp8,000", goes under the
+   label. */
+
+.board-stopped-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.bill-lines {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bill-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  column-gap: 1rem;
+  row-gap: 0.125rem;
+  padding: 0.5rem 0;
+  border-top: 1px solid var(--line);
+}
+
+.bill-line:first-child {
+  border-top: 0;
+}
+
+.bill-label {
+  overflow-wrap: anywhere;
+}
+
+.bill-amount {
+  grid-column: 2;
+  grid-row: 1;
+  text-align: right;
+}
+
+.bill-detail {
+  grid-column: 1;
+  font-size: 0.9375rem;
+}
+
+.bill-piece {
+  grid-column: 1 / -1;
+  font-size: 0.9375rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.bill-line[data-kind="subtotal"] {
+  font-weight: 600;
+}
+
+.bill-total {
+  font-size: 1.125rem;
+  font-weight: 650;
+  border-top-width: 2px;
+}
+
+.bill-details {
+  justify-self: start;
+  width: auto;
+  min-height: var(--tap);
+}

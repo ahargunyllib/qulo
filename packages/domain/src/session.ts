@@ -95,6 +95,7 @@ export const priceTableTime = (input: {
 }): TableTime => {
   const bill = computeBill({
     settings: input.settings,
+    tableTimeSettings: Option.none(),
     rateRules: new Map(),
     session: input.kind,
     segments: input.segments.map((segment) => ({

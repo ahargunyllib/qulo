@@ -23,6 +23,7 @@ import {
 import { Query, UiHttpApi } from "effect/ui";
 
 import { ApiClient } from "./api-client.ts";
+import { billTag } from "./bills.ts";
 
 /**
  * The Board as this tablet has it: the last Board it got, and whether its
@@ -287,7 +288,10 @@ export class StartSession extends UiHttpApi.CommandService<StartSession>()(
   }
 ) {}
 
-/** Stops a running Session and prices its table time. Every tablet gets it by push. */
+/**
+ * Stops a running Session and prices its table time. Every tablet gets it
+ * by push; its Bill is no longer an estimate.
+ */
 export class StopSession extends UiHttpApi.CommandService<StopSession>()(
   "web/api/StopSession",
   {
@@ -295,6 +299,7 @@ export class StopSession extends UiHttpApi.CommandService<StopSession>()(
     client: ApiClient,
     group: "board",
     endpoint: "stopSession",
+    invalidates: () => [billTag],
   }
 ) {}
 
@@ -335,6 +340,6 @@ export class OverrideSessionTimes extends UiHttpApi.CommandService<OverrideSessi
     client: ApiClient,
     group: "board",
     endpoint: "overrideSessionTimes",
-    invalidates: () => [GetSessionTimes],
+    invalidates: () => [GetSessionTimes, billTag],
   }
 ) {}

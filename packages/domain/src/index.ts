@@ -1,3 +1,5 @@
+export * from "./bill.ts";
+
 export * from "./business-day.ts";
 
 export * from "./counter-sale.ts";
