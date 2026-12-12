@@ -340,7 +340,7 @@ export const makeApp = (options: AppOptions = {}) => {
               Effect.promise(
                 async () =>
                   await venueObject(request.venueId).readBoard(request)
-              ).pipe(Effect.flatMap(BoardOutcome.from)),
+              ).pipe(Effect.flatMap(BoardOutcome.fromEncoded)),
             startSession: (command) =>
               Effect.promise(
                 async () =>
