@@ -2,6 +2,10 @@
  * Qulo's one stylesheet. Tokens first, then base elements, then one section
  * per part of the app. Colors are OKLCH. The hue leans toward billiard-cloth
  * green, and dark mode is a first-class theme for dim halls.
+ *
+ * Built to be easy for every age: text starts at 19px, muted text stays
+ * dark enough to read, controls have solid 2px borders, and each status is
+ * a solid color with its name in words.
  */
 
 :root {
@@ -10,45 +14,52 @@
   --font-sans:
     ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 
-  --bg: oklch(98.8% 0.004 160);
-  --text: oklch(24% 0.012 160);
-  --text-muted: oklch(47% 0.012 160);
-  --accent: oklch(52% 0.11 158);
-  --accent-text: oklch(98.8% 0.004 160);
+  --bg: oklch(96.6% 0.003 160);
+  --text: oklch(18% 0.005 160);
+  --text-muted: oklch(36% 0.006 160);
+  --accent: oklch(46% 0.11 155);
+  --accent-text: oklch(100% 0 0);
   --surface: oklch(100% 0 0);
-  --line: oklch(24% 0.012 160 / 0.12);
-  --danger: oklch(52% 0.17 28);
-  --danger-bg: oklch(52% 0.17 28 / 0.1);
-  --danger-text: oklch(98.8% 0.004 160);
-  --warning: oklch(80% 0.15 80);
-  --warning-bg: oklch(80% 0.15 80 / 0.16);
-  --warning-text: oklch(24% 0.04 70);
-  /* The Reserved flag on the Board: amber, apart from playing green. */
-  --reserved: oklch(58% 0.13 70);
-  --reserved-text: oklch(98.8% 0.004 160);
-  --reserved-bg: oklch(58% 0.13 70 / 0.12);
+  /* Dividers. Controls and cards take the stronger line. */
+  --line: oklch(18% 0.005 160 / 0.18);
+  --line-strong: oklch(62% 0.006 160);
+  --danger: oklch(50% 0.18 28);
+  --danger-bg: oklch(96% 0.025 28);
+  --danger-text: oklch(100% 0 0);
+  --warning: oklch(82% 0.165 85);
+  --warning-bg: oklch(98% 0.035 95);
+  --warning-text: oklch(18% 0.005 160);
+  /* The Reserved flag on the Board: purple, apart from playing green and the
+     amber of Ending soon. */
+  --reserved: oklch(48% 0.2 285);
+  --reserved-text: oklch(100% 0 0);
+  --reserved-bg: oklch(95% 0.03 290);
+  /* The head of a Free Table's card. */
+  --idle-bg: oklch(91.5% 0.004 160);
   --radius: 0.75rem;
   --tap: 3rem;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: oklch(18% 0.012 160);
-    --text: oklch(94% 0.006 160);
-    --text-muted: oklch(72% 0.012 160);
-    --accent: oklch(74% 0.12 158);
-    --accent-text: oklch(18% 0.012 160);
-    --surface: oklch(22% 0.012 160);
-    --line: oklch(94% 0.006 160 / 0.14);
-    --danger: oklch(74% 0.14 28);
-    --danger-bg: oklch(74% 0.14 28 / 0.14);
-    --danger-text: oklch(18% 0.012 160);
-    --warning: oklch(84% 0.15 85);
-    --warning-bg: oklch(84% 0.15 85 / 0.14);
-    --warning-text: oklch(22% 0.04 70);
-    --reserved: oklch(80% 0.13 75);
-    --reserved-text: oklch(18% 0.012 160);
-    --reserved-bg: oklch(80% 0.13 75 / 0.14);
+    --bg: oklch(14% 0.003 160);
+    --text: oklch(99% 0 0);
+    --text-muted: oklch(87% 0.004 160);
+    --accent: oklch(77% 0.17 152);
+    --accent-text: oklch(14% 0.003 160);
+    --surface: oklch(20.5% 0.004 160);
+    --line: oklch(99% 0 0 / 0.2);
+    --line-strong: oklch(52% 0.005 160);
+    --danger: oklch(71% 0.18 28);
+    --danger-bg: oklch(25% 0.05 28);
+    --danger-text: oklch(14% 0.003 160);
+    --warning: oklch(86% 0.16 88);
+    --warning-bg: oklch(25% 0.045 85);
+    --warning-text: oklch(14% 0.003 160);
+    --reserved: oklch(76% 0.13 293);
+    --reserved-text: oklch(14% 0.003 160);
+    --reserved-bg: oklch(25% 0.05 293);
+    --idle-bg: oklch(28% 0.003 160);
   }
 }
 
@@ -56,6 +67,11 @@
 *::before,
 *::after {
   box-sizing: border-box;
+}
+
+/* 19px text, so every rem size grows with it. */
+html {
+  font-size: 118.75%;
 }
 
 body {
@@ -76,9 +92,19 @@ p {
 }
 
 h1,
-h2 {
+h2,
+h3 {
+  font-weight: 800;
   line-height: 1.2;
   text-wrap: balance;
+}
+
+/* A link in text: the accent color, bold and underlined, so it reads as
+   something to press. Links styled as buttons keep their button look. */
+a {
+  color: var(--accent);
+  font-weight: 700;
+  text-underline-offset: 0.15em;
 }
 
 h2 {
@@ -107,7 +133,7 @@ h2 {
 
 .wordmark {
   font-size: 2rem;
-  font-weight: 650;
+  font-weight: 800;
   letter-spacing: -0.02em;
 }
 
@@ -117,7 +143,7 @@ h2 {
 
 .card {
   padding: 1.5rem;
-  border: 1px solid var(--line);
+  border: 2px solid var(--line-strong);
   border-radius: var(--radius);
   background: var(--surface);
 }
@@ -130,15 +156,15 @@ h2 {
 }
 
 .field-label {
-  font-weight: 550;
+  font-weight: 700;
 }
 
 .input {
   min-height: var(--tap);
   padding: 0 0.875rem;
-  border: 1px solid var(--line);
+  border: 2px solid var(--line-strong);
   border-radius: calc(var(--radius) - 0.25rem);
-  background: var(--bg);
+  background: var(--surface);
   color: var(--text);
   /* 16px or more stops iOS from zooming into the field. */
   font: inherit;
@@ -179,10 +205,10 @@ select.input {
   justify-content: center;
   min-height: var(--tap);
   padding: 0 1.125rem;
-  border: 1px solid transparent;
+  border: 2px solid transparent;
   border-radius: calc(var(--radius) - 0.25rem);
   font: inherit;
-  font-weight: 550;
+  font-weight: 700;
   text-decoration: none;
   cursor: pointer;
   touch-action: manipulation;
@@ -199,8 +225,8 @@ select.input {
 }
 
 .button-quiet {
-  border-color: var(--line);
-  background: transparent;
+  border-color: var(--line-strong);
+  background: var(--surface);
   color: var(--text);
 }
 
@@ -235,7 +261,7 @@ select.input {
   gap: 0.75rem;
   margin: 0;
   color: var(--text-muted);
-  font-size: 0.875rem;
+  font-size: 0.9375rem;
 }
 
 .divider::before,
@@ -260,7 +286,7 @@ select.input {
 }
 
 .sign-in-legal {
-  font-size: 0.875rem;
+  font-size: 0.9375rem;
 }
 
 /* Public pages: the landing page, the Privacy Policy and the Terms. One
@@ -307,16 +333,8 @@ select.input {
 .legal-text a {
   color: inherit;
   text-decoration-line: underline;
-  text-decoration-color: color-mix(in oklch, currentColor 45%, transparent);
   text-decoration-thickness: from-font;
   text-underline-offset: 0.2em;
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .site-link:hover,
-  .legal-text a:hover {
-    text-decoration-color: currentColor;
-  }
 }
 
 .site-home:focus-visible,
@@ -334,7 +352,7 @@ select.input {
   justify-content: space-between;
   gap: 0.25rem 1.5rem;
   padding-block: 1rem 1.5rem;
-  border-top: 1px solid var(--line);
+  border-top: 2px solid var(--line);
   font-size: 0.9375rem;
 }
 
@@ -523,7 +541,7 @@ select.input {
   align-content: start;
   gap: 0.375rem;
   padding-top: 1rem;
-  border-top: 1px solid var(--line);
+  border-top: 2px solid var(--line);
 }
 
 .landing-feature h3 {
@@ -593,7 +611,8 @@ select.input {
   justify-content: space-between;
   gap: 1rem;
   padding: 0.75rem 1rem;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 2px solid var(--line);
+  background: var(--surface);
 }
 
 .shell-account {
@@ -688,7 +707,7 @@ select.input {
 }
 
 .settings-group {
-  border: 1px solid var(--line);
+  border: 2px solid var(--line-strong);
   border-radius: var(--radius);
   background: var(--surface);
 }
@@ -714,7 +733,7 @@ select.input {
 }
 
 .settings-group-title {
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .settings-group-answers {
@@ -756,7 +775,7 @@ select.input {
   gap: 0.75rem;
   min-height: var(--tap);
   padding: 0 0.875rem;
-  border: 1px solid var(--line);
+  border: 2px solid var(--line-strong);
   border-radius: calc(var(--radius) - 0.25rem);
   cursor: pointer;
   touch-action: manipulation;
@@ -764,12 +783,14 @@ select.input {
 
 .choice:has(input:checked) {
   border-color: var(--accent);
-  background: color-mix(in oklch, var(--accent) 8%, transparent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+  background: color-mix(in oklch, var(--accent) 12%, var(--surface));
+  font-weight: 700;
 }
 
 .choice input {
-  width: 1.25rem;
-  height: 1.25rem;
+  width: 1.5rem;
+  height: 1.5rem;
   margin: 0;
   accent-color: var(--accent);
 }
@@ -820,7 +841,7 @@ select.input {
   gap: 0.75rem;
   min-height: var(--tap);
   padding-left: 0.875rem;
-  border: 1px solid var(--line);
+  border: 2px solid var(--line-strong);
   border-radius: calc(var(--radius) - 0.25rem);
 }
 
@@ -829,7 +850,67 @@ select.input {
 .venue-actions {
   display: flex;
   flex-wrap: wrap;
+  align-items: flex-start;
   gap: 0.5rem;
+}
+
+/* The Venue's setup pages, behind one "Settings" button. Open, they drop
+   down under it as a column of buttons, over the Board, so nothing else
+   moves. */
+.venue-more {
+  position: relative;
+}
+
+.venue-more-summary {
+  gap: 0.5rem;
+  list-style: none;
+}
+
+.venue-more-summary::-webkit-details-marker {
+  display: none;
+}
+
+.venue-more-summary::after {
+  content: "▾";
+}
+
+.venue-more[open] > .venue-more-summary {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.venue-more[open] > .venue-more-summary::after {
+  content: "▴";
+}
+
+.venue-more > .venue-actions {
+  position: absolute;
+  top: calc(100% + 0.5rem);
+  right: 0;
+  z-index: 2;
+  display: grid;
+  width: max-content;
+  min-width: 15rem;
+  padding: 0.75rem;
+  border: 2px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: 0 0.75rem 2rem oklch(0% 0 0 / 0.25);
+}
+
+/* On a phone the button can sit at either edge, so the list opens in place,
+   full width, instead of dropping down. */
+@media (max-width: 40rem) {
+  .venue-more[open] {
+    flex-basis: 100%;
+  }
+
+  .venue-more > .venue-actions {
+    position: static;
+    width: auto;
+    margin-top: 0.5rem;
+    box-shadow: none;
+  }
 }
 
 .invite-list,
@@ -848,7 +929,7 @@ select.input {
   justify-content: space-between;
   gap: 0.75rem;
   padding: 0.75rem 1rem;
-  border: 1px solid var(--line);
+  border: 2px solid var(--line-strong);
   border-radius: var(--radius);
 }
 
@@ -872,7 +953,7 @@ select.input {
 }
 
 .venue-link-name {
-  font-weight: 600;
+  font-weight: 700;
   overflow-wrap: anywhere;
 }
 
@@ -932,7 +1013,7 @@ select.input {
 }
 
 .choice-note {
-  font-size: 0.875rem;
+  font-size: 0.9375rem;
 }
 
 .choice:has(input:disabled) {
@@ -962,7 +1043,7 @@ select.input {
   display: grid;
   gap: 0.5rem;
   padding: 0.875rem;
-  border: 1px solid var(--line);
+  border: 2px solid var(--line-strong);
   border-radius: calc(var(--radius) - 0.25rem);
 }
 
@@ -985,12 +1066,12 @@ select.input {
 .table-row {
   min-height: var(--tap);
   padding: 0.5rem 0.5rem 0.5rem 0.875rem;
-  border: 1px solid var(--line);
+  border: 2px solid var(--line-strong);
   border-radius: calc(var(--radius) - 0.25rem);
 }
 
 .table-name {
-  font-weight: 600;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
 
@@ -1060,18 +1141,18 @@ select.input {
   justify-content: space-between;
   gap: 0.25rem 1rem;
   padding: 0.625rem 0.875rem;
-  border: 1px solid var(--line);
+  border: 2px solid var(--line-strong);
   border-radius: calc(var(--radius) - 0.25rem);
 }
 
 .rate-amount {
-  font-weight: 600;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
 
 .rate-editor {
   padding: 1rem;
-  border: 1px solid var(--accent);
+  border: 2px solid var(--accent);
   border-radius: calc(var(--radius) - 0.25rem);
 }
 
@@ -1079,7 +1160,7 @@ select.input {
   display: grid;
   gap: 0.75rem;
   padding: 0.875rem;
-  border: 1px solid var(--line);
+  border: 2px solid var(--line-strong);
   border-radius: calc(var(--radius) - 0.25rem);
 }
 
@@ -1106,9 +1187,9 @@ select.input {
   min-width: var(--tap);
   min-height: var(--tap);
   padding: 0 0.625rem;
-  border: 1px solid var(--line);
+  border: 2px solid var(--line-strong);
   border-radius: calc(var(--radius) - 0.25rem);
-  font-weight: 550;
+  font-weight: 700;
   cursor: pointer;
   touch-action: manipulation;
   user-select: none;
@@ -1142,8 +1223,8 @@ select.input {
 }
 
 .board-group-title {
-  font-size: 1.0625rem;
-  color: var(--text-muted);
+  font-size: 1.375rem;
+  font-weight: 800;
 }
 
 .board-grid,
@@ -1157,23 +1238,41 @@ select.input {
 }
 
 .board-grid {
-  grid-template-columns: repeat(auto-fill, minmax(11.5rem, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr));
+  gap: 1rem;
 }
+
+/* A Table's card: a head in its status color, with the Table and its status
+   in words, then the time, the money and the buttons. */
 
 .board-table {
   display: grid;
   grid-template-rows: auto 1fr auto;
-  gap: 0.5rem;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.75rem;
+  min-width: 0;
   min-height: 11rem;
-  padding: 0.875rem;
-  border: 1px solid var(--line);
+  padding: 0 1rem 1rem;
+  overflow: hidden;
+  border: 2px solid var(--line-strong);
   border-radius: var(--radius);
   background: var(--surface);
 }
 
+.board-table-head {
+  margin-inline: -1rem;
+  padding: 0.625rem 1rem;
+  background: var(--idle-bg);
+  color: var(--text);
+}
+
 .board-table[data-status="playing"] {
   border-color: var(--accent);
-  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.board-table[data-status="playing"] .board-table-head {
+  background: var(--accent);
+  color: var(--accent-text);
 }
 
 /* A Package session: amber in the warning before time is up, red from
@@ -1181,22 +1280,20 @@ select.input {
 
 .board-table[data-status="warning"] {
   border-color: var(--warning);
-  box-shadow: inset 0 0 0 2px var(--warning);
   background: var(--warning-bg);
 }
 
-.board-table[data-status="times-up"] {
-  border-color: var(--danger);
-  box-shadow: inset 0 0 0 2px var(--danger);
-  background: var(--danger-bg);
-}
-
-.board-table[data-status="warning"] .board-status {
+.board-table[data-status="warning"] .board-table-head {
   background: var(--warning);
   color: var(--warning-text);
 }
 
-.board-table[data-status="times-up"] .board-status {
+.board-table[data-status="times-up"] {
+  border-color: var(--danger);
+  background: var(--danger-bg);
+}
+
+.board-table[data-status="times-up"] .board-table-head {
   background: var(--danger);
   color: var(--danger-text);
 }
@@ -1210,12 +1307,12 @@ select.input {
 
 .board-overtime {
   font-size: 1.125rem;
-  font-weight: 650;
+  font-weight: 800;
   font-variant-numeric: tabular-nums;
 }
 
 .board-package-name {
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .board-picker {
@@ -1231,29 +1328,28 @@ select.input {
 
 .board-table-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
 }
 
 .board-table-name {
-  font-size: 1.375rem;
-  font-weight: 650;
+  font-size: 1.5rem;
+  font-weight: 800;
   font-variant-numeric: tabular-nums;
 }
 
-.board-status {
-  padding: 0.125rem 0.5rem;
-  border-radius: 999px;
-  background: color-mix(in oklch, var(--text-muted) 14%, transparent);
-  color: var(--text-muted);
-  font-size: 0.875rem;
-  font-weight: 600;
+/* "Table" before a name that is only a number: "Table 4", not "4". */
+.board-table-word {
+  font-size: 1rem;
+  font-weight: 700;
 }
 
-.board-table[data-status="playing"] .board-status {
-  background: var(--accent);
-  color: var(--accent-text);
+/* The status sits on its head's color, in words. */
+.board-status {
+  font-size: 1.0625rem;
+  font-weight: 800;
+  white-space: nowrap;
 }
 
 .board-table-body {
@@ -1263,10 +1359,11 @@ select.input {
 }
 
 .board-clock {
-  font-size: 1.75rem;
-  font-weight: 650;
+  font-size: 2.25rem;
+  font-weight: 800;
   font-variant-numeric: tabular-nums;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
 }
 
 .board-action {
@@ -1287,7 +1384,11 @@ select.input {
 
 .board-table[data-status="free"][data-reserved="true"] {
   border-color: var(--reserved);
-  box-shadow: inset 0 0 0 1px var(--reserved);
+}
+
+.board-table[data-status="free"][data-reserved="true"] .board-table-head {
+  background: var(--reserved);
+  color: var(--reserved-text);
 }
 
 .board-badges {
@@ -1299,11 +1400,11 @@ select.input {
 
 .board-reserved {
   padding: 0.125rem 0.5rem;
-  border-radius: 999px;
-  background: var(--reserved);
-  color: var(--reserved-text);
-  font-size: 0.875rem;
-  font-weight: 600;
+  border-radius: calc(var(--radius) - 0.375rem);
+  background: var(--surface);
+  color: var(--reserved);
+  font-size: 1rem;
+  font-weight: 800;
 }
 
 .board-reservation {
@@ -1311,7 +1412,7 @@ select.input {
   padding: 0.375rem 0.625rem;
   border-radius: calc(var(--radius) - 0.375rem);
   background: var(--reserved-bg);
-  font-weight: 600;
+  font-weight: 700;
   overflow-wrap: anywhere;
 }
 
@@ -1342,14 +1443,14 @@ select.input {
   padding: 0.5rem 0.875rem;
   border-radius: calc(var(--radius) - 0.25rem);
   background: var(--surface);
-  border: 1px solid var(--line);
+  border: 2px solid var(--line-strong);
   color: var(--text-muted);
   font-size: 0.9375rem;
 }
 
 .money {
   font-variant-numeric: tabular-nums;
-  font-weight: 600;
+  font-weight: 700;
   white-space: nowrap;
 }
 
@@ -1372,21 +1473,21 @@ select.input {
 
 .board-total {
   padding-top: 0.5rem;
-  border-top: 1px solid var(--line);
+  border-top: 2px solid var(--line);
   font-size: 1.125rem;
-  font-weight: 650;
+  font-weight: 800;
 }
 
 .board-awaiting-list {
   gap: 0;
-  border: 1px solid var(--line);
+  border: 2px solid var(--line-strong);
   border-radius: var(--radius);
   background: var(--surface);
 }
 
 .board-awaiting-row {
   display: grid;
-  grid-template-columns: 4rem minmax(0, 1fr) auto;
+  grid-template-columns: 6rem minmax(0, 1fr) auto;
   align-items: center;
   gap: 0.75rem;
   min-height: var(--tap);
@@ -1394,24 +1495,33 @@ select.input {
 }
 
 .board-awaiting-row + .board-awaiting-row {
-  border-top: 1px solid var(--line);
+  border-top: 2px solid var(--line);
 }
 
 .board-awaiting-row .board-table-name {
   font-size: 1.0625rem;
 }
 
-/* Move and Stop side by side on a Playing Table. "Fix times" wraps to its
-   own full-width row when the card is too narrow for three buttons. */
+/* A Playing Table's buttons, two to a row. A last button left on its own
+   takes the whole row. Stop is red, so it is not pressed by mistake. */
 
 .board-actions {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.5rem;
 }
 
 .board-actions > .board-action {
-  flex: 1 1 4.5rem;
+  padding-inline: 0.5rem;
+}
+
+.board-actions > .board-action:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+
+.board-action-stop {
+  border-color: var(--danger);
+  color: var(--danger);
 }
 
 /* The move picker opens inside the Table's card, which then takes the whole
@@ -1427,17 +1537,17 @@ select.input {
   display: grid;
   gap: 0.75rem;
   padding-top: 0.75rem;
-  border-top: 1px solid var(--line);
+  border-top: 2px solid var(--line);
 }
 
 .board-move-title {
   font-size: 1.125rem;
-  font-weight: 650;
+  font-weight: 800;
 }
 
 .board-move-type {
   color: var(--text-muted);
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .board-move-note {
@@ -1459,8 +1569,8 @@ select.input {
 }
 
 .board-move-reserved {
-  font-size: 0.8125rem;
-  font-weight: 600;
+  font-size: 0.9375rem;
+  font-weight: 700;
 }
 
 /* A Session's times: the "Fix times" form and its history. It opens inside
@@ -1471,12 +1581,12 @@ select.input {
   justify-self: start;
   width: fit-content;
   padding: 0.125rem 0.5rem;
-  border-radius: 999px;
-  border: 1px solid var(--warning);
+  border-radius: calc(var(--radius) - 0.375rem);
+  border: 2px solid var(--warning);
   background: var(--warning-bg);
   color: var(--text);
-  font-size: 0.875rem;
-  font-weight: 600;
+  font-size: 0.9375rem;
+  font-weight: 700;
 }
 
 .board-awaiting-row .board-fixed {
@@ -1490,7 +1600,7 @@ select.input {
 .board-times-panel {
   grid-column: 1 / -1;
   padding-top: 0.75rem;
-  border-top: 1px solid var(--line);
+  border-top: 2px solid var(--line);
 }
 
 .board-times-head {
@@ -1517,7 +1627,7 @@ select.input {
 .board-times-label,
 .board-times-who,
 .board-times-title {
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .board-times-title {
@@ -1551,7 +1661,18 @@ select.input {
   align-items: baseline;
   justify-content: space-between;
   gap: 0.5rem;
-  font-size: 0.9375rem;
+}
+
+.board-food .money {
+  font-weight: 800;
+}
+
+/* A running Session's Bill so far: the number a cashier reads out. */
+.board-food-total {
+  padding-top: 0.5rem;
+  border-top: 2px solid var(--line);
+  font-size: 1.1875rem;
+  font-weight: 800;
 }
 
 .board-awaiting-money {
@@ -1561,9 +1682,9 @@ select.input {
 }
 
 .board-awaiting-food {
-  font-size: 0.875rem;
+  font-size: 0.9375rem;
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+  text-align: end;
 }
 
 .board-awaiting-actions {
@@ -1596,7 +1717,7 @@ select.input {
 
 .board-sale-form {
   padding: 0.75rem 0.875rem;
-  border: 1px solid var(--line);
+  border: 2px solid var(--line-strong);
   border-radius: var(--radius);
   background: var(--surface);
 }
@@ -1639,7 +1760,7 @@ select.input {
   display: grid;
   gap: 0.25rem;
   padding-bottom: 0.5rem;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 2px solid var(--line);
 }
 
 .order-head,
@@ -1649,7 +1770,7 @@ select.input {
   align-items: baseline;
   justify-content: space-between;
   gap: 0.5rem;
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .order-row:last-child {
@@ -1679,13 +1800,13 @@ select.input {
 
 .order-menu-title {
   font-size: 1.0625rem;
-  font-weight: 650;
+  font-weight: 800;
 }
 
 .order-category {
   color: var(--text-muted);
   font-size: 0.9375rem;
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .order-menu {
@@ -1706,6 +1827,8 @@ select.input {
 
 .order-pick[aria-pressed="true"] {
   border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+  background: color-mix(in oklch, var(--accent) 12%, var(--surface));
 }
 
 .order-pick:disabled {
@@ -1719,7 +1842,7 @@ select.input {
 
 .order-flip {
   min-height: 2.25rem;
-  font-size: 0.875rem;
+  font-size: 0.9375rem;
 }
 
 .order-stepper {
@@ -1758,11 +1881,11 @@ select.input {
 /* Solid, like the Board's status badge, so it reads in light and dark. */
 .menu-sold-out {
   padding: 0.125rem 0.5rem;
-  border-radius: 999px;
+  border-radius: calc(var(--radius) - 0.375rem);
   background: var(--warning);
   color: var(--warning-text);
-  font-size: 0.875rem;
-  font-weight: 600;
+  font-size: 0.9375rem;
+  font-weight: 700;
 }
 
 .order-pick .menu-sold-out {
@@ -1795,7 +1918,7 @@ select.input {
   column-gap: 1rem;
   row-gap: 0.125rem;
   padding: 0.5rem 0;
-  border-top: 1px solid var(--line);
+  border-top: 2px solid var(--line);
 }
 
 .bill-line:first-child {
@@ -1824,12 +1947,12 @@ select.input {
 }
 
 .bill-line[data-kind="subtotal"] {
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .bill-total {
   font-size: 1.125rem;
-  font-weight: 650;
+  font-weight: 800;
   border-top-width: 2px;
 }
 
@@ -1857,7 +1980,7 @@ select.input {
 
 .bill-change-form {
   padding: 0.75rem;
-  border: 1px solid var(--line);
+  border: 2px solid var(--line-strong);
   border-radius: 0.5rem;
 }
 
@@ -1900,7 +2023,7 @@ select.input {
 
 .payment-form {
   padding: 0.75rem;
-  border: 1px solid var(--line);
+  border: 2px solid var(--line-strong);
   border-radius: 0.5rem;
 }
 
@@ -1910,7 +2033,7 @@ select.input {
   gap: 1rem;
   margin: 0;
   font-size: 1.125rem;
-  font-weight: 650;
+  font-weight: 800;
 }
 
 .payment-row {
@@ -1971,7 +2094,7 @@ select.input {
 
 .balance-owed-left {
   font-size: 1.125rem;
-  font-weight: 650;
+  font-weight: 800;
 }
 
 /* Paid Bills: step between Business days, and the Corrections a paid Bill
@@ -2047,11 +2170,12 @@ select.input {
 
 .report-badge {
   padding: 0.125rem 0.5rem;
-  border-radius: 999px;
+  border: 2px solid var(--warning);
+  border-radius: calc(var(--radius) - 0.375rem);
   background: var(--warning-bg);
   color: var(--text);
-  font-size: 0.875rem;
-  font-weight: 600;
+  font-size: 0.9375rem;
+  font-weight: 700;
 }
 
 .report-scroll {
@@ -2067,7 +2191,7 @@ select.input {
 .report-table th,
 .report-table td {
   padding: 0.5rem 0.75rem;
-  border-top: 1px solid var(--line);
+  border-top: 2px solid var(--line);
   text-align: right;
   white-space: nowrap;
 }
@@ -2079,8 +2203,8 @@ select.input {
 .report-table thead th {
   border-top: 0;
   color: var(--text-muted);
-  font-size: 0.875rem;
-  font-weight: 600;
+  font-size: 0.9375rem;
+  font-weight: 700;
 }
 
 .report-table tfoot th,
@@ -2095,10 +2219,10 @@ select.input {
 .dead-letter-badge {
   flex: none;
   padding: 0.125rem 0.5rem;
-  border-radius: 999px;
-  background: var(--line);
-  font-size: 0.875rem;
-  font-weight: 600;
+  border-radius: calc(var(--radius) - 0.375rem);
+  background: var(--idle-bg);
+  font-size: 0.9375rem;
+  font-weight: 700;
 }
 
 .dead-letter-badge[data-replayed="false"] {
@@ -2108,7 +2232,7 @@ select.input {
 
 .dead-letter-ids {
   overflow-wrap: anywhere;
-  font-size: 0.875rem;
+  font-size: 0.9375rem;
 }
 
 .dead-letter-error {
@@ -2117,7 +2241,7 @@ select.input {
   overflow-x: auto;
   border-radius: 0.5rem;
   background: var(--danger-bg);
-  font-size: 0.875rem;
+  font-size: 0.9375rem;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -2131,7 +2255,7 @@ select.input {
   align-items: start;
   gap: 1rem;
   padding-top: 0.75rem;
-  border-top: 1px solid var(--line);
+  border-top: 2px solid var(--line);
 }
 
 .receipt-qr {
@@ -2178,7 +2302,7 @@ select.input {
   align-content: start;
   gap: 1rem;
   padding: 1.5rem 1.25rem;
-  border: 1px solid var(--line);
+  border: 2px solid var(--line-strong);
   border-radius: var(--radius);
   background: var(--surface);
 }
@@ -2216,7 +2340,7 @@ select.input {
 }
 
 .receipt-by {
-  font-size: 0.8125rem;
+  font-size: 0.9375rem;
   text-align: center;
 }
 

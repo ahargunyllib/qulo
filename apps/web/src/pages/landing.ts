@@ -77,7 +77,12 @@ const boardPicture = (h: H) =>
               h.div
                 .class("board-table-head")
                 .children(
-                  h.span.class("board-table-name").children(table.name),
+                  h.span
+                    .class("board-table-name")
+                    .children(
+                      h.span.class("board-table-word").children("Table "),
+                      table.name
+                    ),
                   h.span
                     .class("board-badges")
                     .children(

@@ -1139,13 +1139,24 @@ export const BoardViewNoDeps = Html.component({
       });
     };
 
+    /** A Table's name, with "Table" before a name that is only a number. */
+    const tableName = (name: string) =>
+      h.span
+        .class("board-table-name")
+        .children(
+          /^\d+$/u.test(name)
+            ? h.span.class("board-table-word").children("Table ")
+            : null,
+          name
+        );
+
     /**
      * The Table's name, its Table status, and Reserved when it is. A running
      * Table's status changes as its Package runs out, so it is announced.
      */
     const cardHead = (table: BoardTable, status: string, live: boolean) =>
       h.div.class("board-table-head").children(
-        h.span.class("board-table-name").children(table.name),
+        tableName(table.name),
         h.span.class("board-badges").children(
           Option.isSome(table.reservation)
             ? h.span.class("board-reserved").children("Reserved")
@@ -1538,7 +1549,7 @@ export const BoardViewNoDeps = Html.component({
       return estimate.total === estimate.tableTime
         ? null
         : h.p
-            .class("board-food")
+            .class("board-food board-food-total")
             .children(
               h.span.children("Bill so far"),
               h.span.class("money").children(rupiahText(estimate.total))
@@ -1629,7 +1640,7 @@ export const BoardViewNoDeps = Html.component({
           : null,
         h.props.canStop
           ? h.button
-              .class("button button-quiet board-action")
+              .class("button button-quiet board-action board-action-stop")
               .attr("type", "button")
               .on(
                 "click",
@@ -2009,7 +2020,7 @@ export const BoardViewNoDeps = Html.component({
             ...read.counterSales.map((sale) => saleRow(read, sale, time)),
             ...read.awaitingPayment.map((session) =>
               h.li.class("board-awaiting-row").children(
-                h.span.class("board-table-name").children(session.tableName),
+                tableName(session.tableName),
                 h.span
                   .class("muted")
                   .children(

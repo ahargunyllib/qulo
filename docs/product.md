@@ -213,6 +213,7 @@ A **Venue setting** change prices **Bills** from then on and never reprices a pa
 - **Every hall sets its own rules.** When a rule could differ between halls, it is a **Venue setting**, not our choice.
 - **Nothing silently changes money.** A paid **Bill** changes only through a **Correction**. Every change to a **Session** or a **Bill** is recorded as an **Event** with who made it and why.
 - **Fast on a cheap tablet.** Large touch targets, a dark theme that works in a dim hall, and numbers that line up.
+- **Easy at any age.** Many owners and cashiers are older and not used to apps. Text starts at 19px, nothing important is pale grey, buttons have solid borders and plain-word labels, and each **Table**'s status is a solid color with its name in words.
 - **Free means free.** No plans, no limits beyond what the free infrastructure allows, and no ads.
 
 ## Non-goals for now
