@@ -22,6 +22,7 @@ import type { MessageBody } from "../../src/events/message.ts";
 import * as Mailer from "../../src/mail/mailer.ts";
 import * as Operator from "../../src/operator/http.ts";
 import * as Receipts from "../../src/receipts/http.ts";
+import * as Reports from "../../src/reports/http.ts";
 import {
   BalanceOwedOutcome,
   BalancesOwedOutcome,
@@ -79,6 +80,7 @@ import {
   SavedRatesOutcome,
 } from "../../src/venue/rate-commands.ts";
 import * as Rates from "../../src/venue/rate-http.ts";
+import { ReportDaysOutcome } from "../../src/venue/report-commands.ts";
 import {
   ClearedReservationOutcome,
   ReservedTableOutcome,
@@ -469,6 +471,17 @@ export const makeApp = (options: AppOptions = {}) => {
                     command
                   )
               ).pipe(Effect.flatMap(BalanceOwedOutcome.from)),
+          })
+        )
+      ),
+      Reports.layer.pipe(
+        Layer.provide(
+          Layer.succeed(Reports.ReportCommands)({
+            readReportDays: (request) =>
+              Effect.promise(
+                async () =>
+                  await venueObject(request.venueId).readReportDays(request)
+              ).pipe(Effect.flatMap(ReportDaysOutcome.from)),
           })
         )
       ),

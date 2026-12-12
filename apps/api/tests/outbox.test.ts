@@ -79,6 +79,7 @@ import {
   SaveRateRules,
   SaveSpecialDate,
 } from "../src/venue/rate-commands.ts";
+import { ReadReportDays } from "../src/venue/report-commands.ts";
 import {
   ClearReservation,
   ReserveTable,
@@ -1145,6 +1146,13 @@ const cases = {
     call: async (world) =>
       await world.venue.listPaidBills(
         Schema.decodeSync(ListPaidBills)({ ...asAna, businessDay: null })
+      ),
+  },
+  readReportDays: {
+    reads: true,
+    call: async (world) =>
+      await world.venue.readReportDays(
+        Schema.decodeSync(ReadReportDays)({ ...asAna, days: null })
       ),
   },
   correctBill: {

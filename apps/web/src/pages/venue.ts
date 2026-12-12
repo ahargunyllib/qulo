@@ -20,6 +20,7 @@ import {
   checkoutAllowed,
   correctionAllowed,
   ownerRoleId,
+  reportAccess,
   VenueId,
 } from "@qulo/domain";
 import { Option, Schema } from "effect";
@@ -210,6 +211,12 @@ export const VenuePageNoDeps = Html.component({
                 .class("button button-quiet")
                 .attr("href", `/venues/${value.venue.id}/balances-owed`)
                 .children("Balances owed"),
+              reportAccess(value) === "none"
+                ? null
+                : h.a
+                    .class("button button-quiet")
+                    .attr("href", `/venues/${value.venue.id}/reports`)
+                    .children("Reports"),
               canManageTables(value)
                 ? h.a
                     .class("button button-quiet")

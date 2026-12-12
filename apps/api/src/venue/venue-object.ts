@@ -181,6 +181,11 @@ import {
   saveSpecialDate,
 } from "./rate-commands.ts";
 import {
+  ReadReportDays,
+  readReportDays,
+  ReportDaysOutcome,
+} from "./report-commands.ts";
+import {
   ClearedReservationOutcome,
   ClearReservation,
   clearTableReservation,
@@ -318,6 +323,8 @@ const decodePayBill = Schema.decodeUnknownEffect(PayBill);
 const decodeListBalancesOwed = Schema.decodeUnknownEffect(ListBalancesOwed);
 
 const decodeListPaidBills = Schema.decodeUnknownEffect(ListPaidBills);
+
+const decodeReadReportDays = Schema.decodeUnknownEffect(ReadReportDays);
 
 const decodeCorrectBill = Schema.decodeUnknownEffect(CorrectBill);
 
@@ -1043,6 +1050,15 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
             Effect.orDie,
             Effect.flatMap(correctBill),
             CorrectedBillOutcome.to,
+            afterCall,
+            Effect.provide(services)
+          ),
+        /** The Business days a report covers: its value, or why it was refused. */
+        readReportDays: (request: typeof ReadReportDays.Encoded) =>
+          decodeReadReportDays(request).pipe(
+            Effect.orDie,
+            Effect.flatMap(readReportDays),
+            ReportDaysOutcome.to,
             afterCall,
             Effect.provide(services)
           ),

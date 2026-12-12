@@ -32,6 +32,7 @@ import * as Resend from "./events/resend.ts";
 import * as Mailer from "./mail/mailer.ts";
 import * as Operator from "./operator/http.ts";
 import * as Receipts from "./receipts/http.ts";
+import * as Reports from "./reports/http.ts";
 import {
   BalanceOwedOutcome,
   BalancesOwedOutcome,
@@ -141,6 +142,7 @@ import {
   SaveSpecialDate,
 } from "./venue/rate-commands.ts";
 import * as Rates from "./venue/rate-http.ts";
+import { ReadReportDays, ReportDaysOutcome } from "./venue/report-commands.ts";
 import {
   ClearedReservationOutcome,
   ClearReservation,
@@ -699,6 +701,22 @@ export default Cloudflare.Worker(
                       .pipe(
                         Effect.orDie,
                         Effect.flatMap(BalanceOwedOutcome.from)
+                      ),
+                })
+              )
+            ),
+            Reports.layer.pipe(
+              Layer.provide(
+                Layer.succeed(Reports.ReportCommands)({
+                  readReportDays: (request) =>
+                    venues
+                      .getByName(request.venueId)
+                      .readReportDays(
+                        Schema.encodeSync(ReadReportDays)(request)
+                      )
+                      .pipe(
+                        Effect.orDie,
+                        Effect.flatMap(ReportDaysOutcome.from)
                       ),
                 })
               )

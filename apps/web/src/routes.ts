@@ -84,6 +84,13 @@ export const AppRoute = Route.union({
   VenuePaidBills: Route.make("/venues/:venueId/paid-bills", {
     params: { venueId: Schema.String },
   }),
+  /**
+   * The report of a Venue's Business days, for a Member who can see today's
+   * or any range.
+   */
+  VenueReports: Route.make("/venues/:venueId/reports", {
+    params: { venueId: Schema.String },
+  }),
   /** The Members of a Venue, for a Member who can manage them. */
   VenueMembers: Route.make("/venues/:venueId/members", {
     params: { venueId: Schema.String },
