@@ -16,6 +16,7 @@ import type { CommandRefused } from "../venue/commands.ts";
 import { allowedOrNotAllowed, VenueCommands } from "../venue/http.ts";
 import { LeaveVenue } from "../venue/member-commands.ts";
 import * as Memberships from "../venue/memberships.ts";
+import * as WideEvent from "../wide-event.ts";
 import * as Accounts from "./accounts.ts";
 
 /**
@@ -119,7 +120,7 @@ const handlers = HttpApiBuilder.group(
         const correlationId = CorrelationId.make(yield* random.uuidV4());
         const venues = yield* memberships.list(user.id);
 
-        yield* Effect.annotateLogsScoped({
+        yield* WideEvent.annotate({
           correlation_id: correlationId,
           venues: venues.length,
         });

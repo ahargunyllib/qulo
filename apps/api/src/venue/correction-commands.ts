@@ -22,6 +22,7 @@ import { DateTime, Effect, Option, Result, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { SqlClient } from "effect/sql";
 
+import * as WideEvent from "../wide-event.ts";
 import { actorOf } from "./actors.ts";
 import { paidBillState, paidBillView } from "./bill-commands.ts";
 import { loadBillDiscount } from "./bill-rows.ts";
@@ -98,7 +99,7 @@ export class CorrectBill extends Schema.Class<CorrectBill>("CorrectBill")({
 export const listPaidBills = Effect.fn("VenueObject.listPaidBills")(function* (
   request: ListPaidBills
 ) {
-  yield* Effect.annotateLogsScoped({
+  yield* WideEvent.annotate({
     venue_id: request.venueId,
     actor_id: request.actorId,
   });
@@ -142,7 +143,7 @@ export const correctBill = Effect.fn("VenueObject.correctBill")(function* (
   const sql = yield* SqlClient.SqlClient;
   const random = yield* SecureRandom.SecureRandom;
 
-  yield* Effect.annotateLogsScoped({
+  yield* WideEvent.annotate({
     venue_id: command.venueId,
     actor_id: command.actorId,
     correlation_id: command.correlationId,
@@ -231,7 +232,7 @@ export const correctBill = Effect.fn("VenueObject.correctBill")(function* (
         }),
       ]);
 
-      yield* Effect.annotateLogsScoped({
+      yield* WideEvent.annotate({
         event_id: envelope.id,
         business_day: businessDay,
         amount: correction.amount,

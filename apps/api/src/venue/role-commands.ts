@@ -22,6 +22,7 @@ import { DateTime, Effect, Option, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { SqlClient, SqlSchema } from "effect/sql";
 
+import * as WideEvent from "../wide-event.ts";
 import { actorOf, permissionsFromJson } from "./actors.ts";
 import {
   appendEvents,
@@ -175,7 +176,7 @@ const holderCounts = Effect.fn("VenueObject.holderCounts")(function* (
 export const listRoles = Effect.fn("VenueObject.listRoles")(function* (
   request: ListRoles
 ) {
-  yield* Effect.annotateLogsScoped({
+  yield* WideEvent.annotate({
     venue_id: request.venueId,
     actor_id: request.actorId,
   });
@@ -219,7 +220,7 @@ export const saveRole = Effect.fn("VenueObject.saveRole")(function* (
   const random = yield* SecureRandom.SecureRandom;
   const alarm = yield* VenueAlarm;
 
-  yield* Effect.annotateLogsScoped({
+  yield* WideEvent.annotate({
     venue_id: command.venueId,
     actor_id: command.actorId,
     correlation_id: command.correlationId,
@@ -337,7 +338,7 @@ export const saveRole = Effect.fn("VenueObject.saveRole")(function* (
     });
   }
 
-  yield* Effect.annotateLogsScoped({
+  yield* WideEvent.annotate({
     event_id: eventId,
     role_id: saved.value.id,
   });
@@ -359,7 +360,7 @@ export const deleteRole = Effect.fn("VenueObject.deleteRole")(function* (
   const random = yield* SecureRandom.SecureRandom;
   const alarm = yield* VenueAlarm;
 
-  yield* Effect.annotateLogsScoped({
+  yield* WideEvent.annotate({
     venue_id: command.venueId,
     actor_id: command.actorId,
     correlation_id: command.correlationId,
@@ -416,7 +417,7 @@ export const deleteRole = Effect.fn("VenueObject.deleteRole")(function* (
     })
   );
 
-  yield* Effect.annotateLogsScoped({ event_id: eventId });
+  yield* WideEvent.annotate({ event_id: eventId });
   yield* catchUpD1();
   yield* Effect.logInfo("Role deleted");
 

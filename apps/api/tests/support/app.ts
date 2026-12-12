@@ -110,6 +110,7 @@ import {
   TablesOutcome,
 } from "../../src/venue/table-commands.ts";
 import * as Tables from "../../src/venue/table-http.ts";
+import * as WideEvent from "../../src/wide-event.ts";
 import { makeDatabase } from "./sqlite-d1.ts";
 import type { VenueObjectStandIn } from "./venue-object.ts";
 import { makeVenueObject } from "./venue-object.ts";
@@ -664,8 +665,17 @@ export const makeApp = (options: AppOptions = {}) => {
     Layer.provide(database.layer)
   );
 
+  // Each request's log line, as the Worker writes it.
+  const logLines: WideEvent.Line[] = [];
+
   const { handler, dispose } = HttpRouter.toWebHandler(app, {
     disableLogger: true,
+    middleware: (httpEffect) =>
+      WideEvent.http(httpEffect).pipe(
+        Effect.provideService(WideEvent.CurrentSink, (level, line) => {
+          logLines.push({ level, line });
+        })
+      ),
   });
 
   disposers.push(dispose);
@@ -733,6 +743,7 @@ export const makeApp = (options: AppOptions = {}) => {
   return {
     call,
     openBoard,
+    logLines,
     sqlite: database.sqlite,
     d1Outage: database.outage,
     holdNextD1Batch: database.holdNextBatch,

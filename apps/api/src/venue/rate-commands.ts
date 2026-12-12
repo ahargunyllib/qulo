@@ -27,6 +27,7 @@ import { DateTime, Effect, Option, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { SqlClient } from "effect/sql";
 
+import * as WideEvent from "../wide-event.ts";
 import { actorOf } from "./actors.ts";
 import {
   appendEvents,
@@ -121,7 +122,7 @@ const allowed = Effect.fn("VenueObject.manageRates")(function* (
   request: { readonly venueId: VenueId; readonly actorId: UserId },
   annotations: Readonly<Record<string, string>>
 ) {
-  yield* Effect.annotateLogsScoped({
+  yield* WideEvent.annotate({
     venue_id: request.venueId,
     actor_id: request.actorId,
     ...annotations,
@@ -240,7 +241,7 @@ export const saveRateRules = Effect.fn("VenueObject.saveRateRules")(function* (
         }),
       ]);
 
-      yield* Effect.annotateLogsScoped({
+      yield* WideEvent.annotate({
         event_id: envelope.id,
         version: saved.version,
         windows: saved.weekly.length,
@@ -375,7 +376,7 @@ export const saveSpecialDate = Effect.fn("VenueObject.saveSpecialDate")(
           }),
         ]);
 
-        yield* Effect.annotateLogsScoped({
+        yield* WideEvent.annotate({
           event_id: envelope.id,
           special_date_id: id,
           version: saved.version,
@@ -450,7 +451,7 @@ export const removeSpecialDate = Effect.fn("VenueObject.removeSpecialDate")(
           }),
         ]);
 
-        yield* Effect.annotateLogsScoped({
+        yield* WideEvent.annotate({
           event_id: envelope.id,
           version: saved.version,
         });

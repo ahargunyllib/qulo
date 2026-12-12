@@ -13,6 +13,7 @@ import * as Str from "effect/String";
 
 import { Database } from "../database.ts";
 import { Events } from "../events/queues.ts";
+import * as WideEvent from "../wide-event.ts";
 import {
   BalanceOwedOutcome,
   BalancesOwedOutcome,
@@ -371,6 +372,19 @@ declare global {
   >;
 }
 
+/**
+ * One VenueObject call that writes one log line: the Command or read, its
+ * outcome and the Events it wrote. See "Observability" in
+ * docs/architecture.md.
+ */
+const call =
+  <I extends WideEvent.CommandIds, A, E, R>(
+    name: string,
+    method: (input: I) => Effect.Effect<A, E, R>
+  ) =>
+  (input: I) =>
+    WideEvent.command(name, input, method(input));
+
 /** Pushes what the call's Command owes the live Board, once it committed. */
 const afterCall = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   Effect.ensuring(effect, flushBoard());
@@ -505,631 +519,813 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
          * User in a header only it can set. The VenueObject checks the
          * membership again from its own tables, then sends the whole Board.
          */
-        fetch: Effect.gen(function* () {
-          const request = yield* HttpServerRequest.HttpServerRequest;
+        fetch: WideEvent.command(
+          "WatchBoard",
+          undefined,
+          Effect.gen(function* () {
+            const request = yield* HttpServerRequest.HttpServerRequest;
 
-          if (request.headers.upgrade?.toLowerCase() !== "websocket") {
-            return HttpServerResponse.text("Expected a WebSocket.", {
-              status: 426,
-            });
-          }
+            if (request.headers.upgrade?.toLowerCase() !== "websocket") {
+              return HttpServerResponse.text("Expected a WebSocket.", {
+                status: 426,
+              });
+            }
 
-          const watcher = watcherOfRequest(request);
+            const watcher = watcherOfRequest(request);
 
-          if (Option.isNone(watcher)) {
-            return HttpServerResponse.text("Unknown watcher.", {
-              status: 400,
-            });
-          }
+            if (Option.isNone(watcher)) {
+              return HttpServerResponse.text("Unknown watcher.", {
+                status: 400,
+              });
+            }
 
-          const first = yield* watchBoard(watcher.value).pipe(
-            Effect.provide(services),
-            Effect.result
-          );
+            const first = yield* watchBoard(watcher.value).pipe(
+              Effect.provide(services),
+              Effect.result
+            );
 
-          if (first._tag === "Failure") {
-            return first.failure._tag === "VenueGone"
-              ? HttpServerResponse.text("Not found.", { status: 404 })
-              : HttpServerResponse.text("Not allowed.", { status: 403 });
-          }
+            if (first._tag === "Failure") {
+              return first.failure._tag === "VenueGone"
+                ? HttpServerResponse.text("Not found.", { status: 404 })
+                : HttpServerResponse.text("Not allowed.", { status: 403 });
+            }
 
-          const [response, socket] = yield* Cloudflare.upgrade();
+            const [response, socket] = yield* Cloudflare.upgrade();
 
-          yield* socket
-            .setAttachment(WatcherAttachment, {
-              userId: watcher.value.actorId,
-            })
-            .pipe(Effect.orDie);
-          yield* socket.send(first.success);
+            yield* socket
+              .setAttachment(WatcherAttachment, {
+                userId: watcher.value.actorId,
+              })
+              .pipe(Effect.orDie);
+            yield* socket.send(first.success);
 
-          return response;
-        }),
+            return response;
+          })
+        ),
         ping: () => Effect.succeed("pong" as const),
         /** Takes and returns encoded values, since they cross the RPC boundary. */
-        createVenue: (command: typeof CreateVenue.Encoded) =>
-          decodeCreateVenue(command).pipe(
-            Effect.flatMap(createVenue),
-            Effect.flatMap(encodeVenue),
-            Effect.provide(services),
-            Effect.orDie
-          ),
+        createVenue: call(
+          "CreateVenue",
+          (command: typeof CreateVenue.Encoded) =>
+            decodeCreateVenue(command).pipe(
+              Effect.flatMap(createVenue),
+              Effect.flatMap(encodeVenue),
+              Effect.provide(services),
+              Effect.orDie
+            )
+        ),
         /**
          * Creates a Demo venue from seed data. Takes and returns encoded
          * values, since they cross the RPC boundary.
          */
-        createDemoVenue: (command: typeof CreateDemoVenue.Encoded) =>
-          decodeCreateDemoVenue(command).pipe(
-            Effect.flatMap(createDemoVenue),
-            Effect.flatMap(encodeDemoVenueSeeded),
-            afterCall,
-            Effect.provide(services),
-            Effect.orDie
-          ),
+        createDemoVenue: call(
+          "CreateDemoVenue",
+          (command: typeof CreateDemoVenue.Encoded) =>
+            decodeCreateDemoVenue(command).pipe(
+              Effect.flatMap(createDemoVenue),
+              Effect.flatMap(encodeDemoVenueSeeded),
+              afterCall,
+              Effect.provide(services),
+              Effect.orDie
+            )
+        ),
         /** Answers an encoded `SettingsOutcome`: the settings, or why `can()` refused. */
-        getSettings: (request: typeof ReadSettings.Encoded) =>
-          decodeReadSettings(request).pipe(
-            Effect.orDie,
-            Effect.flatMap(readSettings),
-            toSettingsOutcome,
-            afterCall,
-            Effect.provide(services)
-          ),
+        getSettings: call(
+          "GetSettings",
+          (request: typeof ReadSettings.Encoded) =>
+            decodeReadSettings(request).pipe(
+              Effect.orDie,
+              Effect.flatMap(readSettings),
+              toSettingsOutcome,
+              afterCall,
+              Effect.provide(services)
+            )
+        ),
         /** Answers an encoded `SettingsOutcome`: the saved settings, or why `can()` refused. */
-        changeSettings: (command: typeof ChangeSettings.Encoded) =>
-          decodeChangeSettings(command).pipe(
-            Effect.orDie,
-            Effect.flatMap(changeSettings),
-            toSettingsOutcome,
-            afterCall,
-            Effect.provide(services)
-          ),
+        changeSettings: call(
+          "ChangeSettings",
+          (command: typeof ChangeSettings.Encoded) =>
+            decodeChangeSettings(command).pipe(
+              Effect.orDie,
+              Effect.flatMap(changeSettings),
+              toSettingsOutcome,
+              afterCall,
+              Effect.provide(services)
+            )
+        ),
         /** Each invite call answers an encoded outcome: its value, or why it was refused. */
-        inviteMember: (command: typeof InviteMember.Encoded) =>
-          decodeInviteMember(command).pipe(
-            Effect.orDie,
-            Effect.flatMap(inviteMember),
-            InvitedOutcome.to,
-            afterCall,
-            Effect.provide(services)
-          ),
-        listInvites: (request: typeof ListInvites.Encoded) =>
-          decodeListInvites(request).pipe(
-            Effect.orDie,
-            Effect.flatMap(listInvites),
-            PendingInvitesOutcome.to,
-            afterCall,
-            Effect.provide(services)
-          ),
-        revokeInvite: (command: typeof RevokeInvite.Encoded) =>
-          decodeRevokeInvite(command).pipe(
-            Effect.orDie,
-            Effect.flatMap(revokeInvite),
-            RevokedOutcome.to,
-            afterCall,
-            Effect.provide(services)
-          ),
-        previewInvite: (request: typeof PreviewInvite.Encoded) =>
-          decodePreviewInvite(request).pipe(
-            Effect.orDie,
-            Effect.flatMap(previewInvite),
-            PreviewOutcome.to,
-            afterCall,
-            Effect.provide(services)
-          ),
-        acceptInvite: (command: typeof AcceptInvite.Encoded) =>
-          decodeAcceptInvite(command).pipe(
-            Effect.orDie,
-            Effect.flatMap(acceptInvite),
-            JoinedOutcome.to,
-            afterCall,
-            Effect.provide(services)
-          ),
+        inviteMember: call(
+          "InviteMember",
+          (command: typeof InviteMember.Encoded) =>
+            decodeInviteMember(command).pipe(
+              Effect.orDie,
+              Effect.flatMap(inviteMember),
+              InvitedOutcome.to,
+              afterCall,
+              Effect.provide(services)
+            )
+        ),
+        listInvites: call(
+          "ListInvites",
+          (request: typeof ListInvites.Encoded) =>
+            decodeListInvites(request).pipe(
+              Effect.orDie,
+              Effect.flatMap(listInvites),
+              PendingInvitesOutcome.to,
+              afterCall,
+              Effect.provide(services)
+            )
+        ),
+        revokeInvite: call(
+          "RevokeInvite",
+          (command: typeof RevokeInvite.Encoded) =>
+            decodeRevokeInvite(command).pipe(
+              Effect.orDie,
+              Effect.flatMap(revokeInvite),
+              RevokedOutcome.to,
+              afterCall,
+              Effect.provide(services)
+            )
+        ),
+        previewInvite: call(
+          "PreviewInvite",
+          (request: typeof PreviewInvite.Encoded) =>
+            decodePreviewInvite(request).pipe(
+              Effect.orDie,
+              Effect.flatMap(previewInvite),
+              PreviewOutcome.to,
+              afterCall,
+              Effect.provide(services)
+            )
+        ),
+        acceptInvite: call(
+          "AcceptInvite",
+          (command: typeof AcceptInvite.Encoded) =>
+            decodeAcceptInvite(command).pipe(
+              Effect.orDie,
+              Effect.flatMap(acceptInvite),
+              JoinedOutcome.to,
+              afterCall,
+              Effect.provide(services)
+            )
+        ),
         /** Each Role call answers an encoded outcome: its value, or why it was refused. */
-        listRoles: (request: typeof ListRoles.Encoded) =>
+        listRoles: call("ListRoles", (request: typeof ListRoles.Encoded) =>
           decodeListRoles(request).pipe(
             Effect.orDie,
             Effect.flatMap(listRoles),
             RolesOutcome.to,
             afterCall,
             Effect.provide(services)
-          ),
-        saveRole: (command: typeof SaveRole.Encoded) =>
+          )
+        ),
+        saveRole: call("SaveRole", (command: typeof SaveRole.Encoded) =>
           decodeSaveRole(command).pipe(
             Effect.orDie,
             Effect.flatMap(saveRole),
             SavedRoleOutcome.to,
             afterCall,
             Effect.provide(services)
-          ),
-        deleteRole: (command: typeof DeleteRole.Encoded) =>
+          )
+        ),
+        deleteRole: call("DeleteRole", (command: typeof DeleteRole.Encoded) =>
           decodeDeleteRole(command).pipe(
             Effect.orDie,
             Effect.flatMap(deleteRole),
             DeletedRoleOutcome.to,
             afterCall,
             Effect.provide(services)
-          ),
+          )
+        ),
         /** Each Member call answers an encoded outcome: its value, or why it was refused. */
-        listMembers: (request: typeof ListMembers.Encoded) =>
-          decodeListMembers(request).pipe(
-            Effect.orDie,
-            Effect.flatMap(listMembers),
-            MembersOutcome.to,
-            afterCall,
-            Effect.provide(services)
-          ),
-        changeMemberRole: (command: typeof ChangeMemberRole.Encoded) =>
-          decodeChangeMemberRole(command).pipe(
-            Effect.orDie,
-            Effect.flatMap(changeMemberRole),
-            MemberOutcome.to,
-            afterCall,
-            Effect.provide(services)
-          ),
-        removeMember: (command: typeof RemoveMember.Encoded) =>
-          decodeRemoveMember(command).pipe(
-            Effect.orDie,
-            Effect.flatMap(removeMember),
-            MemberOutcome.to,
-            afterCall,
-            Effect.provide(services)
-          ),
-        leaveVenue: (command: typeof LeaveVenue.Encoded) =>
+        listMembers: call(
+          "ListMembers",
+          (request: typeof ListMembers.Encoded) =>
+            decodeListMembers(request).pipe(
+              Effect.orDie,
+              Effect.flatMap(listMembers),
+              MembersOutcome.to,
+              afterCall,
+              Effect.provide(services)
+            )
+        ),
+        changeMemberRole: call(
+          "ChangeMemberRole",
+          (command: typeof ChangeMemberRole.Encoded) =>
+            decodeChangeMemberRole(command).pipe(
+              Effect.orDie,
+              Effect.flatMap(changeMemberRole),
+              MemberOutcome.to,
+              afterCall,
+              Effect.provide(services)
+            )
+        ),
+        removeMember: call(
+          "RemoveMember",
+          (command: typeof RemoveMember.Encoded) =>
+            decodeRemoveMember(command).pipe(
+              Effect.orDie,
+              Effect.flatMap(removeMember),
+              MemberOutcome.to,
+              afterCall,
+              Effect.provide(services)
+            )
+        ),
+        leaveVenue: call("LeaveVenue", (command: typeof LeaveVenue.Encoded) =>
           decodeLeaveVenue(command).pipe(
             Effect.orDie,
             Effect.flatMap(leaveVenue),
             MemberOutcome.to,
             afterCall,
             Effect.provide(services)
-          ),
-        handOverOwner: (command: typeof HandOverOwner.Encoded) =>
-          decodeHandOverOwner(command).pipe(
-            Effect.orDie,
-            Effect.flatMap(handOverOwner),
-            MemberOutcome.to,
-            afterCall,
-            Effect.provide(services)
-          ),
+          )
+        ),
+        handOverOwner: call(
+          "HandOverOwner",
+          (command: typeof HandOverOwner.Encoded) =>
+            decodeHandOverOwner(command).pipe(
+              Effect.orDie,
+              Effect.flatMap(handOverOwner),
+              MemberOutcome.to,
+              afterCall,
+              Effect.provide(services)
+            )
+        ),
         /** Answers an encoded outcome: the Venue's id, or why it was refused. */
-        deleteVenue: (command: typeof DeleteVenue.Encoded) =>
-          decodeDeleteVenue(command).pipe(
-            Effect.orDie,
-            Effect.flatMap(deleteVenue),
-            DeletedVenueOutcome.to,
-            afterCall,
-            Effect.provide(services)
-          ),
+        deleteVenue: call(
+          "DeleteVenue",
+          (command: typeof DeleteVenue.Encoded) =>
+            decodeDeleteVenue(command).pipe(
+              Effect.orDie,
+              Effect.flatMap(deleteVenue),
+              DeletedVenueOutcome.to,
+              afterCall,
+              Effect.provide(services)
+            )
+        ),
         /**
          * Cron's call: deletes the Demo venue if its expiry passed. Never
          * refused, so any failure is a bug or an outage.
          */
-        expireDemoVenue: (command: typeof ExpireDemoVenue.Encoded) =>
-          decodeExpireDemoVenue(command).pipe(
-            Effect.flatMap(expireDemoVenue),
-            Effect.flatMap(encodeDemoVenueExpiry),
-            afterCall,
-            Effect.provide(services),
-            Effect.orDie
-          ),
+        expireDemoVenue: call(
+          "ExpireDemoVenue",
+          (command: typeof ExpireDemoVenue.Encoded) =>
+            decodeExpireDemoVenue(command).pipe(
+              Effect.flatMap(expireDemoVenue),
+              Effect.flatMap(encodeDemoVenueExpiry),
+              afterCall,
+              Effect.provide(services),
+              Effect.orDie
+            )
+        ),
         /** Each Table call answers an encoded outcome: its value, or why it was refused. */
-        listTables: (request: typeof ListTables.Encoded) =>
+        listTables: call("ListTables", (request: typeof ListTables.Encoded) =>
           decodeListTables(request).pipe(
             Effect.orDie,
             Effect.flatMap(listTables),
             TablesOutcome.to,
             afterCall,
             Effect.provide(services)
-          ),
-        saveTableType: (command: typeof SaveTableType.Encoded) =>
-          decodeSaveTableType(command).pipe(
-            Effect.orDie,
-            Effect.flatMap(saveTableType),
-            SavedTableTypeOutcome.to,
-            afterCall,
-            Effect.provide(services)
-          ),
-        archiveTableType: (command: typeof ArchiveTableType.Encoded) =>
-          decodeArchiveTableType(command).pipe(
-            Effect.orDie,
-            Effect.flatMap(archiveTableType),
-            ArchivedTableTypeOutcome.to,
-            afterCall,
-            Effect.provide(services)
-          ),
-        saveTable: (command: typeof SaveTable.Encoded) =>
+          )
+        ),
+        saveTableType: call(
+          "SaveTableType",
+          (command: typeof SaveTableType.Encoded) =>
+            decodeSaveTableType(command).pipe(
+              Effect.orDie,
+              Effect.flatMap(saveTableType),
+              SavedTableTypeOutcome.to,
+              afterCall,
+              Effect.provide(services)
+            )
+        ),
+        archiveTableType: call(
+          "ArchiveTableType",
+          (command: typeof ArchiveTableType.Encoded) =>
+            decodeArchiveTableType(command).pipe(
+              Effect.orDie,
+              Effect.flatMap(archiveTableType),
+              ArchivedTableTypeOutcome.to,
+              afterCall,
+              Effect.provide(services)
+            )
+        ),
+        saveTable: call("SaveTable", (command: typeof SaveTable.Encoded) =>
           decodeSaveTable(command).pipe(
             Effect.orDie,
             Effect.flatMap(saveTable),
             SavedTableOutcome.to,
             afterCall,
             Effect.provide(services)
-          ),
-        archiveTable: (command: typeof ArchiveTable.Encoded) =>
-          decodeArchiveTable(command).pipe(
-            Effect.orDie,
-            Effect.flatMap(archiveTable),
-            ArchivedTableOutcome.to,
-            afterCall,
-            Effect.provide(services)
-          ),
-        reorderTables: (command: typeof ReorderTables.Encoded) =>
-          decodeReorderTables(command).pipe(
-            Effect.orDie,
-            Effect.flatMap(reorderTables),
-            OrderedTablesOutcome.to,
-            afterCall,
-            Effect.provide(services)
-          ),
+          )
+        ),
+        archiveTable: call(
+          "ArchiveTable",
+          (command: typeof ArchiveTable.Encoded) =>
+            decodeArchiveTable(command).pipe(
+              Effect.orDie,
+              Effect.flatMap(archiveTable),
+              ArchivedTableOutcome.to,
+              afterCall,
+              Effect.provide(services)
+            )
+        ),
+        reorderTables: call(
+          "ReorderTables",
+          (command: typeof ReorderTables.Encoded) =>
+            decodeReorderTables(command).pipe(
+              Effect.orDie,
+              Effect.flatMap(reorderTables),
+              OrderedTablesOutcome.to,
+              afterCall,
+              Effect.provide(services)
+            )
+        ),
         /** Each Package call answers an encoded outcome: its value, or why it was refused. */
-        listPackages: (request: typeof ListPackages.Encoded) =>
-          decodeListPackages(request).pipe(
-            Effect.orDie,
-            Effect.flatMap(listPackages),
-            PackagesOutcome.to,
-            afterCall,
-            Effect.provide(services)
-          ),
-        savePackage: (command: typeof SavePackage.Encoded) =>
-          decodeSavePackage(command).pipe(
-            Effect.orDie,
-            Effect.flatMap(savePackage),
-            SavedPackageOutcome.to,
-            afterCall,
-            Effect.provide(services)
-          ),
-        archivePackage: (command: typeof ArchivePackage.Encoded) =>
-          decodeArchivePackage(command).pipe(
-            Effect.orDie,
-            Effect.flatMap(archivePackage),
-            ArchivedPackageOutcome.to,
-            afterCall,
-            Effect.provide(services)
-          ),
+        listPackages: call(
+          "ListPackages",
+          (request: typeof ListPackages.Encoded) =>
+            decodeListPackages(request).pipe(
+              Effect.orDie,
+              Effect.flatMap(listPackages),
+              PackagesOutcome.to,
+              afterCall,
+              Effect.provide(services)
+            )
+        ),
+        savePackage: call(
+          "SavePackage",
+          (command: typeof SavePackage.Encoded) =>
+            decodeSavePackage(command).pipe(
+              Effect.orDie,
+              Effect.flatMap(savePackage),
+              SavedPackageOutcome.to,
+              afterCall,
+              Effect.provide(services)
+            )
+        ),
+        archivePackage: call(
+          "ArchivePackage",
+          (command: typeof ArchivePackage.Encoded) =>
+            decodeArchivePackage(command).pipe(
+              Effect.orDie,
+              Effect.flatMap(archivePackage),
+              ArchivedPackageOutcome.to,
+              afterCall,
+              Effect.provide(services)
+            )
+        ),
         /** Each Menu call answers an encoded outcome: its value, or why it was refused. */
-        listMenu: (request: typeof ListMenu.Encoded) =>
+        listMenu: call("ListMenu", (request: typeof ListMenu.Encoded) =>
           decodeListMenu(request).pipe(
             Effect.orDie,
             Effect.flatMap(listMenu),
             MenuOutcome.to,
             afterCall,
             Effect.provide(services)
-          ),
-        saveMenuCategory: (command: typeof SaveMenuCategory.Encoded) =>
-          decodeSaveMenuCategory(command).pipe(
-            Effect.orDie,
-            Effect.flatMap(saveMenuCategory),
-            SavedMenuCategoryOutcome.to,
-            afterCall,
-            Effect.provide(services)
-          ),
-        archiveMenuCategory: (command: typeof ArchiveMenuCategory.Encoded) =>
-          decodeArchiveMenuCategory(command).pipe(
-            Effect.orDie,
-            Effect.flatMap(archiveMenuCategory),
-            ArchivedMenuCategoryOutcome.to,
-            afterCall,
-            Effect.provide(services)
-          ),
-        reorderMenuCategories: (
-          command: typeof ReorderMenuCategories.Encoded
-        ) =>
-          decodeReorderMenuCategories(command).pipe(
-            Effect.orDie,
-            Effect.flatMap(reorderMenuCategories),
-            OrderedMenuCategoriesOutcome.to,
-            afterCall,
-            Effect.provide(services)
-          ),
-        saveMenuItem: (command: typeof SaveMenuItem.Encoded) =>
-          decodeSaveMenuItem(command).pipe(
-            Effect.orDie,
-            Effect.flatMap(saveMenuItem),
-            SavedMenuItemOutcome.to,
-            afterCall,
-            Effect.provide(services)
-          ),
-        archiveMenuItem: (command: typeof ArchiveMenuItem.Encoded) =>
-          decodeArchiveMenuItem(command).pipe(
-            Effect.orDie,
-            Effect.flatMap(archiveMenuItem),
-            ArchivedMenuItemOutcome.to,
-            afterCall,
-            Effect.provide(services)
-          ),
-        reorderMenuItems: (command: typeof ReorderMenuItems.Encoded) =>
-          decodeReorderMenuItems(command).pipe(
-            Effect.orDie,
-            Effect.flatMap(reorderMenuItems),
-            OrderedMenuItemsOutcome.to,
-            afterCall,
-            Effect.provide(services)
-          ),
-        setMenuItemAvailability: (
-          command: typeof SetMenuItemAvailability.Encoded
-        ) =>
-          decodeSetMenuItemAvailability(command).pipe(
-            Effect.orDie,
-            Effect.flatMap(setMenuItemAvailability),
-            SavedMenuItemOutcome.to,
-            afterCall,
-            Effect.provide(services)
-          ),
+          )
+        ),
+        saveMenuCategory: call(
+          "SaveMenuCategory",
+          (command: typeof SaveMenuCategory.Encoded) =>
+            decodeSaveMenuCategory(command).pipe(
+              Effect.orDie,
+              Effect.flatMap(saveMenuCategory),
+              SavedMenuCategoryOutcome.to,
+              afterCall,
+              Effect.provide(services)
+            )
+        ),
+        archiveMenuCategory: call(
+          "ArchiveMenuCategory",
+          (command: typeof ArchiveMenuCategory.Encoded) =>
+            decodeArchiveMenuCategory(command).pipe(
+              Effect.orDie,
+              Effect.flatMap(archiveMenuCategory),
+              ArchivedMenuCategoryOutcome.to,
+              afterCall,
+              Effect.provide(services)
+            )
+        ),
+        reorderMenuCategories: call(
+          "ReorderMenuCategories",
+          (command: typeof ReorderMenuCategories.Encoded) =>
+            decodeReorderMenuCategories(command).pipe(
+              Effect.orDie,
+              Effect.flatMap(reorderMenuCategories),
+              OrderedMenuCategoriesOutcome.to,
+              afterCall,
+              Effect.provide(services)
+            )
+        ),
+        saveMenuItem: call(
+          "SaveMenuItem",
+          (command: typeof SaveMenuItem.Encoded) =>
+            decodeSaveMenuItem(command).pipe(
+              Effect.orDie,
+              Effect.flatMap(saveMenuItem),
+              SavedMenuItemOutcome.to,
+              afterCall,
+              Effect.provide(services)
+            )
+        ),
+        archiveMenuItem: call(
+          "ArchiveMenuItem",
+          (command: typeof ArchiveMenuItem.Encoded) =>
+            decodeArchiveMenuItem(command).pipe(
+              Effect.orDie,
+              Effect.flatMap(archiveMenuItem),
+              ArchivedMenuItemOutcome.to,
+              afterCall,
+              Effect.provide(services)
+            )
+        ),
+        reorderMenuItems: call(
+          "ReorderMenuItems",
+          (command: typeof ReorderMenuItems.Encoded) =>
+            decodeReorderMenuItems(command).pipe(
+              Effect.orDie,
+              Effect.flatMap(reorderMenuItems),
+              OrderedMenuItemsOutcome.to,
+              afterCall,
+              Effect.provide(services)
+            )
+        ),
+        setMenuItemAvailability: call(
+          "SetMenuItemAvailability",
+          (command: typeof SetMenuItemAvailability.Encoded) =>
+            decodeSetMenuItemAvailability(command).pipe(
+              Effect.orDie,
+              Effect.flatMap(setMenuItemAvailability),
+              SavedMenuItemOutcome.to,
+              afterCall,
+              Effect.provide(services)
+            )
+        ),
         /** Each Rate call answers an encoded outcome: its value, or why it was refused. */
-        listRates: (request: typeof ListRates.Encoded) =>
+        listRates: call("ListRates", (request: typeof ListRates.Encoded) =>
           decodeListRates(request).pipe(
             Effect.orDie,
             Effect.flatMap(listRates),
             RatesOutcome.to,
             afterCall,
             Effect.provide(services)
-          ),
-        saveRateRules: (command: typeof SaveRateRules.Encoded) =>
-          decodeSaveRateRules(command).pipe(
-            Effect.orDie,
-            Effect.flatMap(saveRateRules),
-            SavedRatesOutcome.to,
-            afterCall,
-            Effect.provide(services)
-          ),
-        saveSpecialDate: (command: typeof SaveSpecialDate.Encoded) =>
-          decodeSaveSpecialDate(command).pipe(
-            Effect.orDie,
-            Effect.flatMap(saveSpecialDate),
-            SavedRatesOutcome.to,
-            afterCall,
-            Effect.provide(services)
-          ),
-        removeSpecialDate: (command: typeof RemoveSpecialDate.Encoded) =>
-          decodeRemoveSpecialDate(command).pipe(
-            Effect.orDie,
-            Effect.flatMap(removeSpecialDate),
-            SavedRatesOutcome.to,
-            afterCall,
-            Effect.provide(services)
-          ),
+          )
+        ),
+        saveRateRules: call(
+          "SaveRateRules",
+          (command: typeof SaveRateRules.Encoded) =>
+            decodeSaveRateRules(command).pipe(
+              Effect.orDie,
+              Effect.flatMap(saveRateRules),
+              SavedRatesOutcome.to,
+              afterCall,
+              Effect.provide(services)
+            )
+        ),
+        saveSpecialDate: call(
+          "SaveSpecialDate",
+          (command: typeof SaveSpecialDate.Encoded) =>
+            decodeSaveSpecialDate(command).pipe(
+              Effect.orDie,
+              Effect.flatMap(saveSpecialDate),
+              SavedRatesOutcome.to,
+              afterCall,
+              Effect.provide(services)
+            )
+        ),
+        removeSpecialDate: call(
+          "RemoveSpecialDate",
+          (command: typeof RemoveSpecialDate.Encoded) =>
+            decodeRemoveSpecialDate(command).pipe(
+              Effect.orDie,
+              Effect.flatMap(removeSpecialDate),
+              SavedRatesOutcome.to,
+              afterCall,
+              Effect.provide(services)
+            )
+        ),
         /** Each Board call answers an encoded outcome: its value, or why it was refused. */
-        readBoard: (request: typeof ReadBoard.Encoded) =>
+        readBoard: call("ReadBoard", (request: typeof ReadBoard.Encoded) =>
           decodeReadBoard(request).pipe(
             Effect.orDie,
             Effect.flatMap(readBoard),
             BoardOutcome.to,
             afterCall,
             Effect.provide(services)
-          ),
-        startSession: (command: typeof StartSession.Encoded) =>
-          decodeStartSession(command).pipe(
-            Effect.orDie,
-            Effect.flatMap(startSession),
-            StartedSessionOutcome.to,
-            afterCall,
-            Effect.provide(services)
-          ),
-        moveSession: (command: typeof MoveSession.Encoded) =>
-          decodeMoveSession(command).pipe(
-            Effect.orDie,
-            Effect.flatMap(moveSession),
-            MovedSessionOutcome.to,
-            afterCall,
-            Effect.provide(services)
-          ),
-        stopSession: (command: typeof StopSession.Encoded) =>
-          decodeStopSession(command).pipe(
-            Effect.orDie,
-            Effect.flatMap(stopSession),
-            StoppedSessionOutcome.to,
-            afterCall,
-            Effect.provide(services)
-          ),
-        readSessionTimes: (request: typeof ReadSessionTimes.Encoded) =>
-          decodeReadSessionTimes(request).pipe(
-            Effect.orDie,
-            Effect.flatMap(readSessionTimes),
-            SessionTimesOutcome.to,
-            afterCall,
-            Effect.provide(services)
-          ),
-        overrideSessionTimes: (command: typeof OverrideSessionTimes.Encoded) =>
-          decodeOverrideSessionTimes(command).pipe(
-            Effect.orDie,
-            Effect.flatMap(overrideSessionTimes),
-            SessionTimesOutcome.to,
-            afterCall,
-            Effect.provide(services)
-          ),
+          )
+        ),
+        startSession: call(
+          "StartSession",
+          (command: typeof StartSession.Encoded) =>
+            decodeStartSession(command).pipe(
+              Effect.orDie,
+              Effect.flatMap(startSession),
+              StartedSessionOutcome.to,
+              afterCall,
+              Effect.provide(services)
+            )
+        ),
+        moveSession: call(
+          "MoveSession",
+          (command: typeof MoveSession.Encoded) =>
+            decodeMoveSession(command).pipe(
+              Effect.orDie,
+              Effect.flatMap(moveSession),
+              MovedSessionOutcome.to,
+              afterCall,
+              Effect.provide(services)
+            )
+        ),
+        stopSession: call(
+          "StopSession",
+          (command: typeof StopSession.Encoded) =>
+            decodeStopSession(command).pipe(
+              Effect.orDie,
+              Effect.flatMap(stopSession),
+              StoppedSessionOutcome.to,
+              afterCall,
+              Effect.provide(services)
+            )
+        ),
+        readSessionTimes: call(
+          "ReadSessionTimes",
+          (request: typeof ReadSessionTimes.Encoded) =>
+            decodeReadSessionTimes(request).pipe(
+              Effect.orDie,
+              Effect.flatMap(readSessionTimes),
+              SessionTimesOutcome.to,
+              afterCall,
+              Effect.provide(services)
+            )
+        ),
+        overrideSessionTimes: call(
+          "OverrideSessionTimes",
+          (command: typeof OverrideSessionTimes.Encoded) =>
+            decodeOverrideSessionTimes(command).pipe(
+              Effect.orDie,
+              Effect.flatMap(overrideSessionTimes),
+              SessionTimesOutcome.to,
+              afterCall,
+              Effect.provide(services)
+            )
+        ),
         /** Each Reserved flag call answers an encoded outcome: its value, or why it was refused. */
-        reserveTable: (command: typeof ReserveTable.Encoded) =>
-          decodeReserveTable(command).pipe(
-            Effect.orDie,
-            Effect.flatMap(reserveTable),
-            ReservedTableOutcome.to,
-            afterCall,
-            Effect.provide(services)
-          ),
-        clearReservation: (command: typeof ClearReservation.Encoded) =>
-          decodeClearReservation(command).pipe(
-            Effect.orDie,
-            Effect.flatMap(clearTableReservation),
-            ClearedReservationOutcome.to,
-            afterCall,
-            Effect.provide(services)
-          ),
+        reserveTable: call(
+          "ReserveTable",
+          (command: typeof ReserveTable.Encoded) =>
+            decodeReserveTable(command).pipe(
+              Effect.orDie,
+              Effect.flatMap(reserveTable),
+              ReservedTableOutcome.to,
+              afterCall,
+              Effect.provide(services)
+            )
+        ),
+        clearReservation: call(
+          "ClearReservation",
+          (command: typeof ClearReservation.Encoded) =>
+            decodeClearReservation(command).pipe(
+              Effect.orDie,
+              Effect.flatMap(clearTableReservation),
+              ClearedReservationOutcome.to,
+              afterCall,
+              Effect.provide(services)
+            )
+        ),
         /** Each Order call answers an encoded outcome: its value, or why it was refused. */
-        readSessionOrders: (request: typeof ReadSessionOrders.Encoded) =>
-          decodeReadSessionOrders(request).pipe(
-            Effect.orDie,
-            Effect.flatMap(readSessionOrders),
-            BillOrdersOutcome.to,
-            afterCall,
-            Effect.provide(services)
-          ),
-        addOrder: (command: typeof AddOrder.Encoded) =>
+        readSessionOrders: call(
+          "ReadSessionOrders",
+          (request: typeof ReadSessionOrders.Encoded) =>
+            decodeReadSessionOrders(request).pipe(
+              Effect.orDie,
+              Effect.flatMap(readSessionOrders),
+              BillOrdersOutcome.to,
+              afterCall,
+              Effect.provide(services)
+            )
+        ),
+        addOrder: call("AddOrder", (command: typeof AddOrder.Encoded) =>
           decodeAddOrder(command).pipe(
             Effect.orDie,
             Effect.flatMap(addOrder),
             BillOrdersOutcome.to,
             afterCall,
             Effect.provide(services)
-          ),
-        voidOrder: (command: typeof VoidOrder.Encoded) =>
+          )
+        ),
+        voidOrder: call("VoidOrder", (command: typeof VoidOrder.Encoded) =>
           decodeVoidOrder(command).pipe(
             Effect.orDie,
             Effect.flatMap(voidOrder),
             BillOrdersOutcome.to,
             afterCall,
             Effect.provide(services)
-          ),
-        readCounterSaleOrders: (
-          request: typeof ReadCounterSaleOrders.Encoded
-        ) =>
-          decodeReadCounterSaleOrders(request).pipe(
-            Effect.orDie,
-            Effect.flatMap(readCounterSaleOrders),
-            BillOrdersOutcome.to,
-            afterCall,
-            Effect.provide(services)
-          ),
-        addCounterSaleOrder: (command: typeof AddCounterSaleOrder.Encoded) =>
-          decodeAddCounterSaleOrder(command).pipe(
-            Effect.orDie,
-            Effect.flatMap(addCounterSaleOrder),
-            BillOrdersOutcome.to,
-            afterCall,
-            Effect.provide(services)
-          ),
+          )
+        ),
+        readCounterSaleOrders: call(
+          "ReadCounterSaleOrders",
+          (request: typeof ReadCounterSaleOrders.Encoded) =>
+            decodeReadCounterSaleOrders(request).pipe(
+              Effect.orDie,
+              Effect.flatMap(readCounterSaleOrders),
+              BillOrdersOutcome.to,
+              afterCall,
+              Effect.provide(services)
+            )
+        ),
+        addCounterSaleOrder: call(
+          "AddCounterSaleOrder",
+          (command: typeof AddCounterSaleOrder.Encoded) =>
+            decodeAddCounterSaleOrder(command).pipe(
+              Effect.orDie,
+              Effect.flatMap(addCounterSaleOrder),
+              BillOrdersOutcome.to,
+              afterCall,
+              Effect.provide(services)
+            )
+        ),
         /** Each Bill read answers an encoded outcome: the Bill, or why it was refused. */
-        readSessionBill: (request: typeof ReadSessionBill.Encoded) =>
-          decodeReadSessionBill(request).pipe(
-            Effect.orDie,
-            Effect.flatMap(readSessionBill),
-            BillViewOutcome.to,
-            afterCall,
-            Effect.provide(services)
-          ),
-        readCounterSaleBill: (request: typeof ReadCounterSaleBill.Encoded) =>
-          decodeReadCounterSaleBill(request).pipe(
-            Effect.orDie,
-            Effect.flatMap(readCounterSaleBill),
-            BillViewOutcome.to,
-            afterCall,
-            Effect.provide(services)
-          ),
+        readSessionBill: call(
+          "ReadSessionBill",
+          (request: typeof ReadSessionBill.Encoded) =>
+            decodeReadSessionBill(request).pipe(
+              Effect.orDie,
+              Effect.flatMap(readSessionBill),
+              BillViewOutcome.to,
+              afterCall,
+              Effect.provide(services)
+            )
+        ),
+        readCounterSaleBill: call(
+          "ReadCounterSaleBill",
+          (request: typeof ReadCounterSaleBill.Encoded) =>
+            decodeReadCounterSaleBill(request).pipe(
+              Effect.orDie,
+              Effect.flatMap(readCounterSaleBill),
+              BillViewOutcome.to,
+              afterCall,
+              Effect.provide(services)
+            )
+        ),
         /** Gives, changes or takes off a Bill's discount, and answers the Bill. */
-        applyDiscount: (command: typeof ApplyDiscount.Encoded) =>
-          decodeApplyDiscount(command).pipe(
-            Effect.orDie,
-            Effect.flatMap(applyDiscount),
-            BillViewOutcome.to,
-            afterCall,
-            Effect.provide(services)
-          ),
+        applyDiscount: call(
+          "ApplyDiscount",
+          (command: typeof ApplyDiscount.Encoded) =>
+            decodeApplyDiscount(command).pipe(
+              Effect.orDie,
+              Effect.flatMap(applyDiscount),
+              BillViewOutcome.to,
+              afterCall,
+              Effect.provide(services)
+            )
+        ),
         /** Changes an Order's price or quantity, and answers the Bill. */
-        overrideOrder: (command: typeof OverrideOrder.Encoded) =>
-          decodeOverrideOrder(command).pipe(
-            Effect.orDie,
-            Effect.flatMap(overrideOrder),
-            BillViewOutcome.to,
-            afterCall,
-            Effect.provide(services)
-          ),
+        overrideOrder: call(
+          "OverrideOrder",
+          (command: typeof OverrideOrder.Encoded) =>
+            decodeOverrideOrder(command).pipe(
+              Effect.orDie,
+              Effect.flatMap(overrideOrder),
+              BillViewOutcome.to,
+              afterCall,
+              Effect.provide(services)
+            )
+        ),
         /** Changes a Line's amount, and answers the Bill. */
-        overrideLine: (command: typeof OverrideLine.Encoded) =>
-          decodeOverrideLine(command).pipe(
-            Effect.orDie,
-            Effect.flatMap(overrideLine),
-            BillViewOutcome.to,
-            afterCall,
-            Effect.provide(services)
-          ),
+        overrideLine: call(
+          "OverrideLine",
+          (command: typeof OverrideLine.Encoded) =>
+            decodeOverrideLine(command).pipe(
+              Effect.orDie,
+              Effect.flatMap(overrideLine),
+              BillViewOutcome.to,
+              afterCall,
+              Effect.provide(services)
+            )
+        ),
         /** Records the Payments and closes the Bill, and answers it paid. */
-        payBill: (command: typeof PayBill.Encoded) =>
+        payBill: call("PayBill", (command: typeof PayBill.Encoded) =>
           decodePayBill(command).pipe(
             Effect.orDie,
             Effect.flatMap(payBill),
             BillViewOutcome.to,
             afterCall,
             Effect.provide(services)
-          ),
+          )
+        ),
         /** Each Balance owed call answers an encoded outcome: its value, or why it was refused. */
-        listBalancesOwed: (request: typeof ListBalancesOwed.Encoded) =>
-          decodeListBalancesOwed(request).pipe(
-            Effect.orDie,
-            Effect.flatMap(listBalancesOwed),
-            BalancesOwedOutcome.to,
-            afterCall,
-            Effect.provide(services)
-          ),
-        collectBalanceOwed: (command: typeof CollectBalanceOwed.Encoded) =>
-          decodeCollectBalanceOwed(command).pipe(
-            Effect.orDie,
-            Effect.flatMap(collectBalanceOwed),
-            BalanceOwedOutcome.to,
-            afterCall,
-            Effect.provide(services)
-          ),
-        writeOffBalanceOwed: (command: typeof WriteOffBalanceOwed.Encoded) =>
-          decodeWriteOffBalanceOwed(command).pipe(
-            Effect.orDie,
-            Effect.flatMap(writeOffBalanceOwed),
-            BalanceOwedOutcome.to,
-            afterCall,
-            Effect.provide(services)
-          ),
+        listBalancesOwed: call(
+          "ListBalancesOwed",
+          (request: typeof ListBalancesOwed.Encoded) =>
+            decodeListBalancesOwed(request).pipe(
+              Effect.orDie,
+              Effect.flatMap(listBalancesOwed),
+              BalancesOwedOutcome.to,
+              afterCall,
+              Effect.provide(services)
+            )
+        ),
+        collectBalanceOwed: call(
+          "CollectBalanceOwed",
+          (command: typeof CollectBalanceOwed.Encoded) =>
+            decodeCollectBalanceOwed(command).pipe(
+              Effect.orDie,
+              Effect.flatMap(collectBalanceOwed),
+              BalanceOwedOutcome.to,
+              afterCall,
+              Effect.provide(services)
+            )
+        ),
+        writeOffBalanceOwed: call(
+          "WriteOffBalanceOwed",
+          (command: typeof WriteOffBalanceOwed.Encoded) =>
+            decodeWriteOffBalanceOwed(command).pipe(
+              Effect.orDie,
+              Effect.flatMap(writeOffBalanceOwed),
+              BalanceOwedOutcome.to,
+              afterCall,
+              Effect.provide(services)
+            )
+        ),
         /** Each Correction call answers an encoded outcome: its value, or why it was refused. */
-        listPaidBills: (request: typeof ListPaidBills.Encoded) =>
-          decodeListPaidBills(request).pipe(
-            Effect.orDie,
-            Effect.flatMap(listPaidBills),
-            PaidBillsOutcome.to,
-            afterCall,
-            Effect.provide(services)
-          ),
-        correctBill: (command: typeof CorrectBill.Encoded) =>
-          decodeCorrectBill(command).pipe(
-            Effect.orDie,
-            Effect.flatMap(correctBill),
-            CorrectedBillOutcome.to,
-            afterCall,
-            Effect.provide(services)
-          ),
+        listPaidBills: call(
+          "ListPaidBills",
+          (request: typeof ListPaidBills.Encoded) =>
+            decodeListPaidBills(request).pipe(
+              Effect.orDie,
+              Effect.flatMap(listPaidBills),
+              PaidBillsOutcome.to,
+              afterCall,
+              Effect.provide(services)
+            )
+        ),
+        correctBill: call(
+          "CorrectBill",
+          (command: typeof CorrectBill.Encoded) =>
+            decodeCorrectBill(command).pipe(
+              Effect.orDie,
+              Effect.flatMap(correctBill),
+              CorrectedBillOutcome.to,
+              afterCall,
+              Effect.provide(services)
+            )
+        ),
         /** The Business days a report covers: its value, or why it was refused. */
-        readReportDays: (request: typeof ReadReportDays.Encoded) =>
-          decodeReadReportDays(request).pipe(
-            Effect.orDie,
-            Effect.flatMap(readReportDays),
-            ReportDaysOutcome.to,
-            afterCall,
-            Effect.provide(services)
-          ),
+        readReportDays: call(
+          "ReadReportDays",
+          (request: typeof ReadReportDays.Encoded) =>
+            decodeReadReportDays(request).pipe(
+              Effect.orDie,
+              Effect.flatMap(readReportDays),
+              ReportDaysOutcome.to,
+              afterCall,
+              Effect.provide(services)
+            )
+        ),
         /** Each Counter sale call answers an encoded outcome: its value, or why it was refused. */
-        startCounterSale: (command: typeof StartCounterSale.Encoded) =>
-          decodeStartCounterSale(command).pipe(
-            Effect.orDie,
-            Effect.flatMap(startCounterSale),
-            StartedCounterSaleOutcome.to,
-            afterCall,
-            Effect.provide(services)
-          ),
-        cancelCounterSale: (command: typeof CancelCounterSale.Encoded) =>
-          decodeCancelCounterSale(command).pipe(
-            Effect.orDie,
-            Effect.flatMap(cancelCounterSale),
-            CancelledCounterSaleOutcome.to,
-            afterCall,
-            Effect.provide(services)
-          ),
+        startCounterSale: call(
+          "StartCounterSale",
+          (command: typeof StartCounterSale.Encoded) =>
+            decodeStartCounterSale(command).pipe(
+              Effect.orDie,
+              Effect.flatMap(startCounterSale),
+              StartedCounterSaleOutcome.to,
+              afterCall,
+              Effect.provide(services)
+            )
+        ),
+        cancelCounterSale: call(
+          "CancelCounterSale",
+          (command: typeof CancelCounterSale.Encoded) =>
+            decodeCancelCounterSale(command).pipe(
+              Effect.orDie,
+              Effect.flatMap(cancelCounterSale),
+              CancelledCounterSaleOutcome.to,
+              afterCall,
+              Effect.provide(services)
+            )
+        ),
         /** Cron's wake for a Venue that D1 lists with old unsent Events. */
-        resendEvents: (request: typeof ResendEvents.Encoded) =>
-          decodeResendEvents(request).pipe(
-            Effect.flatMap(resendEvents),
-            Effect.provide(services),
-            Effect.orDie
-          ),
+        resendEvents: call(
+          "ResendEvents",
+          (request: typeof ResendEvents.Encoded) =>
+            decodeResendEvents(request).pipe(
+              Effect.flatMap(resendEvents),
+              Effect.provide(services),
+              Effect.orDie
+            )
+        ),
         /** Sends unsent Events to the queue, then catches D1 up. */
         alarm: () =>
-          runAlarm().pipe(
-            Effect.provide(services),
-            Effect.catchCause((cause) =>
-              Effect.logError("The VenueObject alarm failed", cause)
+          WideEvent.job(
+            "alarm",
+            {},
+            runAlarm().pipe(
+              Effect.provide(services),
+              Effect.catchCause((cause) =>
+                Effect.logError("The VenueObject alarm failed", cause)
+              )
             )
           ),
       };

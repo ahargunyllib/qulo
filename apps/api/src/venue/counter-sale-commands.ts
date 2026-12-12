@@ -16,6 +16,7 @@ import { DateTime, Effect, Option, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { SqlClient } from "effect/sql";
 
+import * as WideEvent from "../wide-event.ts";
 import { actorOf } from "./actors.ts";
 import {
   appendEvents,
@@ -82,7 +83,7 @@ const actorFor = Effect.fn("VenueObject.counterSaleActor")(function* (
   command: { readonly venueId: VenueId; readonly actorId: UserId },
   annotations: Readonly<Record<string, string>>
 ) {
-  yield* Effect.annotateLogsScoped({
+  yield* WideEvent.annotate({
     venue_id: command.venueId,
     actor_id: command.actorId,
     ...annotations,
@@ -129,7 +130,7 @@ export const startCounterSale = Effect.fn("VenueObject.startCounterSale")(
           }),
         ]);
 
-        yield* Effect.annotateLogsScoped({
+        yield* WideEvent.annotate({
           event_id: envelope.id,
           bill_id: billId,
         });
@@ -207,7 +208,7 @@ export const cancelCounterSale = Effect.fn("VenueObject.cancelCounterSale")(
           }),
         ]);
 
-        yield* Effect.annotateLogsScoped({ event_id: envelope.id });
+        yield* WideEvent.annotate({ event_id: envelope.id });
         yield* Effect.logInfo("Counter sale cancelled");
 
         return CancelledCounterSale.make({

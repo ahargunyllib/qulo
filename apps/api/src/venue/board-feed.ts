@@ -19,6 +19,7 @@ import {
 import { Context, DateTime, Effect, Option, Ref, Schema, Struct } from "effect";
 import { SqlClient } from "effect/sql";
 
+import * as WideEvent from "../wide-event.ts";
 import { actorOf } from "./actors.ts";
 import { loadSessionDiscounts } from "./bill-rows.ts";
 import type { BoardSnapshot } from "./board-cache.ts";
@@ -342,7 +343,7 @@ export class WatchBoard extends Schema.Class<WatchBoard>("WatchBoard")({
 export const watchBoard = Effect.fn("VenueObject.watchBoard")(function* (
   request: WatchBoard
 ) {
-  yield* Effect.annotateLogsScoped({
+  yield* WideEvent.annotate({
     venue_id: request.venueId,
     actor_id: request.actorId,
   });

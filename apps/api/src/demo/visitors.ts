@@ -12,6 +12,7 @@ import { Context, DateTime, Effect, Layer, Option, Schema } from "effect";
 import { SqlSchema } from "effect/sql";
 
 import type { DemoVenueSeeded } from "../venue/demo-commands.ts";
+import * as WideEvent from "../wide-event.ts";
 
 /**
  * A Demo venue's rows in D1 that no VenueObject writes: its temporary User,
@@ -163,7 +164,7 @@ export const layer = Layer.effect(
           ])
           .pipe(Effect.orDie);
 
-        yield* Effect.annotateLogsScoped({
+        yield* WideEvent.annotate({
           history_days: history.revenue.length,
           history_sessions: history.tableUsage.length,
         });

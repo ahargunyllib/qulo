@@ -18,6 +18,7 @@ import { DateTime, Effect, Option, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { SqlClient } from "effect/sql";
 
+import * as WideEvent from "../wide-event.ts";
 import { actorOf } from "./actors.ts";
 import {
   appendEvents,
@@ -89,7 +90,7 @@ const allowed = Effect.fn("VenueObject.manageRates")(function* (
   request: { readonly venueId: VenueId; readonly actorId: UserId },
   annotations: Readonly<Record<string, string>>
 ) {
-  yield* Effect.annotateLogsScoped({
+  yield* WideEvent.annotate({
     venue_id: request.venueId,
     actor_id: request.actorId,
     ...annotations,
@@ -213,7 +214,7 @@ export const savePackage = Effect.fn("VenueObject.savePackage")(function* (
         }),
       ]);
 
-      yield* Effect.annotateLogsScoped({
+      yield* WideEvent.annotate({
         event_id: envelope.id,
         package_id: id,
       });
@@ -265,7 +266,7 @@ export const archivePackage = Effect.fn("VenueObject.archivePackage")(
           }),
         ]);
 
-        yield* Effect.annotateLogsScoped({ event_id: envelope.id });
+        yield* WideEvent.annotate({ event_id: envelope.id });
         yield* Effect.logInfo("Package archived");
 
         return found.id;

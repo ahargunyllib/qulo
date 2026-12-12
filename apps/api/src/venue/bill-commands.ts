@@ -63,6 +63,7 @@ import { SecureRandom } from "effect/crypto";
 import { Base64Url } from "effect/encoding";
 import { SqlClient, SqlSchema } from "effect/sql";
 
+import * as WideEvent from "../wide-event.ts";
 import { actorOf } from "./actors.ts";
 import { loadBalanceOwedOfBill } from "./balance-owed-rows.ts";
 import { loadBillDiscount, setBillDiscount } from "./bill-rows.ts";
@@ -231,7 +232,7 @@ const allowedToSee = Effect.fn("VenueObject.billAllowed")(function* (
   request: { readonly venueId: VenueId; readonly actorId: UserId },
   annotations: Readonly<Record<string, string>>
 ) {
-  yield* Effect.annotateLogsScoped({
+  yield* WideEvent.annotate({
     venue_id: request.venueId,
     actor_id: request.actorId,
     ...annotations,
@@ -620,7 +621,7 @@ export const applyDiscount = Effect.fn("VenueObject.applyDiscount")(function* (
 ) {
   const sql = yield* SqlClient.SqlClient;
 
-  yield* Effect.annotateLogsScoped({
+  yield* WideEvent.annotate({
     venue_id: command.venueId,
     actor_id: command.actorId,
     correlation_id: command.correlationId,
@@ -689,7 +690,7 @@ export const applyDiscount = Effect.fn("VenueObject.applyDiscount")(function* (
             }),
       ]);
 
-      yield* Effect.annotateLogsScoped({ event_id: envelope.id });
+      yield* WideEvent.annotate({ event_id: envelope.id });
       yield* Effect.logInfo(
         Option.isSome(command.discount)
           ? "Discount applied"
@@ -719,7 +720,7 @@ export const overrideOrder = Effect.fn("VenueObject.overrideOrder")(function* (
 ) {
   const sql = yield* SqlClient.SqlClient;
 
-  yield* Effect.annotateLogsScoped({
+  yield* WideEvent.annotate({
     venue_id: command.venueId,
     actor_id: command.actorId,
     correlation_id: command.correlationId,
@@ -790,7 +791,7 @@ export const overrideOrder = Effect.fn("VenueObject.overrideOrder")(function* (
         }),
       ]);
 
-      yield* Effect.annotateLogsScoped({ event_id: envelope.id });
+      yield* WideEvent.annotate({ event_id: envelope.id });
       yield* Effect.logInfo("Order overridden");
 
       return yield* billViewOfBill(id, sessionId);
@@ -814,7 +815,7 @@ export const overrideLine = Effect.fn("VenueObject.overrideLine")(function* (
 ) {
   const sql = yield* SqlClient.SqlClient;
 
-  yield* Effect.annotateLogsScoped({
+  yield* WideEvent.annotate({
     venue_id: command.venueId,
     actor_id: command.actorId,
     correlation_id: command.correlationId,
@@ -890,7 +891,7 @@ export const overrideLine = Effect.fn("VenueObject.overrideLine")(function* (
         }),
       ]);
 
-      yield* Effect.annotateLogsScoped({ event_id: envelope.id });
+      yield* WideEvent.annotate({ event_id: envelope.id });
       yield* Effect.logInfo("Line overridden");
 
       return yield* sessionBillView(session, id);
@@ -923,7 +924,7 @@ export const payBill = Effect.fn("VenueObject.payBill")(function* (
   const sql = yield* SqlClient.SqlClient;
   const random = yield* SecureRandom.SecureRandom;
 
-  yield* Effect.annotateLogsScoped({
+  yield* WideEvent.annotate({
     venue_id: command.venueId,
     actor_id: command.actorId,
     correlation_id: command.correlationId,
@@ -1098,7 +1099,7 @@ export const payBill = Effect.fn("VenueObject.payBill")(function* (
         }),
       ]);
 
-      yield* Effect.annotateLogsScoped({
+      yield* WideEvent.annotate({
         event_id: envelope.id,
         business_day: businessDay,
         total: money.total,

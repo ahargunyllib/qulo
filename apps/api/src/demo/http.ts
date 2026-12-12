@@ -22,6 +22,7 @@ import { AuthSessions } from "../auth/auth-sessions.ts";
 import { setAuthSessionCookie } from "../auth/http/cookies.ts";
 import { CreateDemoVenue } from "../venue/demo-commands.ts";
 import { VenueCommands } from "../venue/http.ts";
+import * as WideEvent from "../wide-event.ts";
 import { Visitors } from "./visitors.ts";
 
 /**
@@ -62,7 +63,7 @@ export const layer = HttpApiBuilder.group(
           const correlationId = CorrelationId.make(yield* random.uuidV4());
           const expiresAt = DateTime.addDuration(now, demoLifetime);
 
-          yield* Effect.annotateLogsScoped({
+          yield* WideEvent.annotate({
             user_id: userId,
             venue_id: venueId,
             correlation_id: correlationId,

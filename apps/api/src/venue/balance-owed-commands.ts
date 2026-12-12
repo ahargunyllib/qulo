@@ -24,6 +24,7 @@ import { DateTime, Effect, Option, Result, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { SqlClient } from "effect/sql";
 
+import * as WideEvent from "../wide-event.ts";
 import { actorOf } from "./actors.ts";
 import {
   insertBalanceWriteOff,
@@ -111,7 +112,7 @@ const actorFor = Effect.fn("VenueObject.balanceOwedActor")(function* (
   request: { readonly venueId: VenueId; readonly actorId: UserId },
   annotations: Readonly<Record<string, string>>
 ) {
-  yield* Effect.annotateLogsScoped({
+  yield* WideEvent.annotate({
     venue_id: request.venueId,
     actor_id: request.actorId,
     ...annotations,
@@ -259,7 +260,7 @@ export const collectBalanceOwed = Effect.fn("VenueObject.collectBalanceOwed")(
           }),
         ]);
 
-        yield* Effect.annotateLogsScoped({
+        yield* WideEvent.annotate({
           event_id: envelope.id,
           business_day: businessDay,
           amount,
@@ -339,7 +340,7 @@ export const writeOffBalanceOwed = Effect.fn("VenueObject.writeOffBalanceOwed")(
           }),
         ]);
 
-        yield* Effect.annotateLogsScoped({
+        yield* WideEvent.annotate({
           event_id: envelope.id,
           business_day: businessDay,
           amount: owed.left,

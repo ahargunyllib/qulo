@@ -17,6 +17,7 @@ import type { DateTime as DateTimeType } from "effect";
 import { DateTime, Effect, Option, Schema } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
 
+import * as WideEvent from "../wide-event.ts";
 import { actorOf } from "./actors.ts";
 import {
   appendEvents,
@@ -174,7 +175,7 @@ const allowed = Effect.fn("VenueObject.reservationAllowed")(function* (
   command: ReserveTable | ClearReservation,
   annotations: Readonly<Record<string, string>>
 ) {
-  yield* Effect.annotateLogsScoped({
+  yield* WideEvent.annotate({
     venue_id: command.venueId,
     actor_id: command.actorId,
     correlation_id: command.correlationId,
@@ -252,7 +253,7 @@ export const reserveTable = Effect.fn("VenueObject.reserveTable")(function* (
         }),
       ]);
 
-      yield* Effect.annotateLogsScoped({ event_id: envelope.id });
+      yield* WideEvent.annotate({ event_id: envelope.id });
       yield* Effect.logInfo("Table reserved");
 
       return reserved;

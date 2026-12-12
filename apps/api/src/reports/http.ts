@@ -17,6 +17,7 @@ import { allowedOrNotAllowed, notAllowed, venueGone } from "../venue/http.ts";
 import * as Memberships from "../venue/memberships.ts";
 import type { ReportDays } from "../venue/report-commands.ts";
 import { ReadReportDays } from "../venue/report-commands.ts";
+import * as WideEvent from "../wide-event.ts";
 import { readReport } from "./read.ts";
 
 /**
@@ -59,7 +60,7 @@ const handlers = HttpApiBuilder.group(
       Effect.fn("api.reports.report")(function* ({ params, query }) {
         const { user } = yield* CurrentUser;
 
-        yield* Effect.annotateLogsScoped({ venue_id: params.venueId });
+        yield* WideEvent.annotate({ venue_id: params.venueId });
 
         // The Venue id comes from the User's own membership in D1. A
         // non-Member gets the same 404 as a Venue that doesn't exist.

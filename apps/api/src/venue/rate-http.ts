@@ -21,6 +21,7 @@ import { Context, Effect, Layer, Option, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
+import * as WideEvent from "../wide-event.ts";
 import type { CommandRefused, VenueGone } from "./commands.ts";
 import * as ExplainInvalidRequest from "./explain-invalid-request.ts";
 import { allowedOrNotAllowed, notAllowed, venueGone } from "./http.ts";
@@ -126,7 +127,7 @@ const handlers = HttpApiBuilder.group(
       const { user } = yield* CurrentUser;
       const found = yield* memberships.find({ userId: user.id, venueId });
 
-      yield* Effect.annotateLogsScoped({ venue_id: venueId });
+      yield* WideEvent.annotate({ venue_id: venueId });
 
       if (Option.isNone(found)) {
         return yield* new VenueNotFound();
@@ -148,7 +149,7 @@ const handlers = HttpApiBuilder.group(
       const who = yield* managing(venueId);
       const correlationId = CorrelationId.make(yield* random.uuidV4());
 
-      yield* Effect.annotateLogsScoped({ correlation_id: correlationId });
+      yield* WideEvent.annotate({ correlation_id: correlationId });
 
       return { ...who, correlationId };
     });

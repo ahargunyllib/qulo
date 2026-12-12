@@ -45,6 +45,7 @@ import { SecureRandom } from "effect/crypto";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
 import { hashToken, randomToken } from "../auth/tokens.ts";
+import * as WideEvent from "../wide-event.ts";
 import type { CommandRefused, VenueGone } from "./commands.ts";
 import { ChangeSettings, CreateVenue, ReadSettings } from "./commands.ts";
 import type { WrongVenueName } from "./delete-venue.ts";
@@ -257,7 +258,7 @@ const handlers = HttpApiBuilder.group(
     }) {
       const found = yield* memberships.find(input);
 
-      yield* Effect.annotateLogsScoped({ venue_id: input.venueId });
+      yield* WideEvent.annotate({ venue_id: input.venueId });
 
       return yield* Option.match(found, {
         onNone: () => new VenueNotFound(),
@@ -273,7 +274,7 @@ const handlers = HttpApiBuilder.group(
       }) {
         const found = yield* memberships.find(input);
 
-        yield* Effect.annotateLogsScoped({ venue_id: input.venueId });
+        yield* WideEvent.annotate({ venue_id: input.venueId });
 
         return yield* Option.match(found, {
           onNone: () => new VenueNotFound(),
@@ -334,7 +335,7 @@ const handlers = HttpApiBuilder.group(
     const correlate = Effect.fn("api.venues.correlate")(function* () {
       const correlationId = CorrelationId.make(yield* random.uuidV4());
 
-      yield* Effect.annotateLogsScoped({ correlation_id: correlationId });
+      yield* WideEvent.annotate({ correlation_id: correlationId });
 
       return correlationId;
     });
@@ -360,7 +361,7 @@ const handlers = HttpApiBuilder.group(
 
       const correlationId = CorrelationId.make(yield* random.uuidV4());
 
-      yield* Effect.annotateLogsScoped({ correlation_id: correlationId });
+      yield* WideEvent.annotate({ correlation_id: correlationId });
 
       return yield* commands
         .saveRole(
@@ -402,7 +403,7 @@ const handlers = HttpApiBuilder.group(
         const venueId = VenueId.make(yield* random.uuidV7());
         const correlationId = CorrelationId.make(yield* random.uuidV4());
 
-        yield* Effect.annotateLogsScoped({
+        yield* WideEvent.annotate({
           venue_id: venueId,
           correlation_id: correlationId,
         });
@@ -501,7 +502,7 @@ const handlers = HttpApiBuilder.group(
 
         const correlationId = CorrelationId.make(yield* random.uuidV4());
 
-        yield* Effect.annotateLogsScoped({ correlation_id: correlationId });
+        yield* WideEvent.annotate({ correlation_id: correlationId });
 
         return yield* commands
           .changeSettings(
@@ -581,7 +582,7 @@ const handlers = HttpApiBuilder.group(
         // Only the `email` Handler can open it, to send the link.
         const sealedToken = yield* seal.seal(token, membership.venue.id);
 
-        yield* Effect.annotateLogsScoped({ correlation_id: correlationId });
+        yield* WideEvent.annotate({ correlation_id: correlationId });
 
         const invite = yield* commands
           .inviteMember(
@@ -607,7 +608,7 @@ const handlers = HttpApiBuilder.group(
         // The `email` Handler sends it from `MemberInvited.v2`.
         const email = yield* inviteMail.outlook;
 
-        yield* Effect.annotateLogsScoped({ invite_email: email });
+        yield* WideEvent.annotate({ invite_email: email });
 
         return { invite, link: inviteMail.linkFor(token), email };
       }, Effect.scoped),
@@ -625,7 +626,7 @@ const handlers = HttpApiBuilder.group(
 
         const correlationId = CorrelationId.make(yield* random.uuidV4());
 
-        yield* Effect.annotateLogsScoped({ correlation_id: correlationId });
+        yield* WideEvent.annotate({ correlation_id: correlationId });
 
         yield* commands
           .revokeInvite(
@@ -723,7 +724,7 @@ const handlers = HttpApiBuilder.group(
 
         const correlationId = CorrelationId.make(yield* random.uuidV4());
 
-        yield* Effect.annotateLogsScoped({ correlation_id: correlationId });
+        yield* WideEvent.annotate({ correlation_id: correlationId });
 
         yield* commands
           .deleteRole(
@@ -981,7 +982,7 @@ const invitesHandlers = HttpApiBuilder.group(
         return yield* unknownInvite;
       }
 
-      yield* Effect.annotateLogsScoped({ venue_id: venueId.value });
+      yield* WideEvent.annotate({ venue_id: venueId.value });
 
       return { venueId: venueId.value, tokenHash };
     });
@@ -1013,7 +1014,7 @@ const invitesHandlers = HttpApiBuilder.group(
         const { venueId, tokenHash } = yield* inviteOf(payload.token);
         const correlationId = CorrelationId.make(yield* random.uuidV4());
 
-        yield* Effect.annotateLogsScoped({ correlation_id: correlationId });
+        yield* WideEvent.annotate({ correlation_id: correlationId });
 
         return yield* commands
           .acceptInvite(

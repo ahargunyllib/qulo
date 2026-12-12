@@ -20,6 +20,7 @@ import { Context, Effect, Layer, Option } from "effect";
 import { SecureRandom } from "effect/crypto";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
+import * as WideEvent from "../wide-event.ts";
 import { billActors, namedBill } from "./bill-http.ts";
 import type { CommandRefused, VenueGone } from "./commands.ts";
 import type { CorrectionRejected } from "./correction-commands.ts";
@@ -97,7 +98,7 @@ const handlers = HttpApiBuilder.group(
       const { user } = yield* CurrentUser;
       const found = yield* memberships.find({ userId: user.id, venueId });
 
-      yield* Effect.annotateLogsScoped({ venue_id: venueId });
+      yield* WideEvent.annotate({ venue_id: venueId });
 
       if (Option.isNone(found)) {
         return yield* new VenueNotFound();
@@ -167,7 +168,7 @@ const handlers = HttpApiBuilder.group(
 
         const correlationId = CorrelationId.make(yield* random.uuidV4());
 
-        yield* Effect.annotateLogsScoped({ correlation_id: correlationId });
+        yield* WideEvent.annotate({ correlation_id: correlationId });
 
         const bill = yield* commands
           .correctBill(

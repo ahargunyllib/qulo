@@ -14,6 +14,7 @@ import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
 import { Guard } from "../../abuse/guard.ts";
 import { Turnstile } from "../../abuse/turnstile.ts";
+import * as WideEvent from "../../wide-event.ts";
 import { AuthSessions, isExtendable } from "../auth-sessions.ts";
 import { GoogleSignIn } from "../google-sign-in.ts";
 import { MagicLinks } from "../magic-links.ts";
@@ -68,7 +69,7 @@ export const layer = HttpApiBuilder.group(
         function* ({ payload }) {
           const user = yield* magicLinks.redeem(Redacted.make(payload.token));
           yield* setAuthSessionCookie(yield* authSessions.start(user));
-          yield* Effect.annotateLogsScoped({ user_id: user.id });
+          yield* WideEvent.annotate({ user_id: user.id });
         },
         (effect) =>
           effect.pipe(
@@ -106,7 +107,7 @@ export const layer = HttpApiBuilder.group(
           });
 
           yield* setAuthSessionCookie(yield* authSessions.start(user));
-          yield* Effect.annotateLogsScoped({ user_id: user.id });
+          yield* WideEvent.annotate({ user_id: user.id });
 
           return HttpServerResponse.redirect(returnTo);
         },

@@ -12,6 +12,7 @@ import {
   invitesPerDay,
 } from "../venue/invite-mail.ts";
 import type { InviteSeal } from "../venue/invite-seal.ts";
+import * as WideEvent from "../wide-event.ts";
 
 /**
  * Only `MemberInvited.v2` carries the sealed token. The Worker emailed the
@@ -129,7 +130,7 @@ export const make = (
   const send = Effect.fn("EmailHandler.send")(function* (
     invited: MemberInvited
   ) {
-    yield* Effect.annotateLogsScoped({
+    yield* WideEvent.annotate({
       event_id: invited.id,
       venue_id: invited.venueId,
       invite_id: invited.payload.inviteId,

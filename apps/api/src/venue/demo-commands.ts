@@ -23,6 +23,7 @@ import {
 import { Clock, Duration, Effect, Option, Schema } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
 
+import * as WideEvent from "../wide-event.ts";
 import { CreateVenue, createVenue } from "./commands.ts";
 import {
   SaveMenuCategory,
@@ -178,7 +179,7 @@ export const createDemoVenue = Effect.fn("VenueObject.createDemoVenue")(
     const nowMillis = real.currentTimeMillisUnsafe();
     const { expiresAt } = command;
 
-    yield* Effect.annotateLogsScoped({
+    yield* WideEvent.annotate({
       venue_id: command.venueId,
       actor_id: command.actorId,
       correlation_id: command.correlationId,
@@ -374,7 +375,7 @@ export const createDemoVenue = Effect.fn("VenueObject.createDemoVenue")(
       yield* run(step).pipe(minutesAgo(step.at));
     }
 
-    yield* Effect.annotateLogsScoped({ steps: steps.length });
+    yield* WideEvent.annotate({ steps: steps.length });
     yield* Effect.logInfo("Demo venue created");
 
     return {

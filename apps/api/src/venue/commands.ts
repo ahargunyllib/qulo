@@ -40,6 +40,7 @@ import {
 import { SecureRandom } from "effect/crypto";
 import { SqlClient, SqlSchema } from "effect/sql";
 
+import * as WideEvent from "../wide-event.ts";
 import { actorOf } from "./actors.ts";
 import { noteEvents } from "./board-cache.ts";
 import { D1Rows, hasD1Rows } from "./d1-rows.ts";
@@ -263,6 +264,7 @@ export const appendEvents = Effect.fn("VenueObject.appendEvents")(function* (
 
   // The live Board's one hook: what these Events do to the Board.
   yield* noteEvents(events);
+  yield* WideEvent.noteEvents(events);
 });
 
 const encodeSettings = Schema.encodeSync(VenueSettings);
@@ -506,7 +508,7 @@ export const createVenue = Effect.fn("VenueObject.createVenue")(function* (
   const random = yield* SecureRandom.SecureRandom;
   const alarm = yield* VenueAlarm;
 
-  yield* Effect.annotateLogsScoped({
+  yield* WideEvent.annotate({
     venue_id: command.venueId,
     actor_id: command.actorId,
     correlation_id: command.correlationId,
@@ -628,7 +630,7 @@ export const createVenue = Effect.fn("VenueObject.createVenue")(function* (
       })
   );
 
-  yield* Effect.annotateLogsScoped({
+  yield* WideEvent.annotate({
     event_id: event.id,
     table_types: setup.length,
     tables: setup.reduce((count, entry) => count + entry.tables.length, 0),
@@ -689,7 +691,7 @@ export const createVenue = Effect.fn("VenueObject.createVenue")(function* (
 export const readSettings = Effect.fn("VenueObject.readSettings")(function* (
   request: ReadSettings
 ) {
-  yield* Effect.annotateLogsScoped({
+  yield* WideEvent.annotate({
     venue_id: request.venueId,
     actor_id: request.actorId,
   });
@@ -713,7 +715,7 @@ export const changeSettings = Effect.fn("VenueObject.changeSettings")(
     const sql = yield* SqlClient.SqlClient;
     const random = yield* SecureRandom.SecureRandom;
 
-    yield* Effect.annotateLogsScoped({
+    yield* WideEvent.annotate({
       venue_id: command.venueId,
       actor_id: command.actorId,
       correlation_id: command.correlationId,
@@ -744,7 +746,7 @@ export const changeSettings = Effect.fn("VenueObject.changeSettings")(
       payload: { changed: change.changed, previous: change.previous },
     });
 
-    yield* Effect.annotateLogsScoped({
+    yield* WideEvent.annotate({
       event_id: event.id,
       settings_changed: change.keys.join(","),
     });

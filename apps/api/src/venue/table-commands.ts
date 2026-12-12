@@ -27,6 +27,7 @@ import { DateTime, Effect, Option, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { SqlClient } from "effect/sql";
 
+import * as WideEvent from "../wide-event.ts";
 import { actorOf } from "./actors.ts";
 import {
   appendEvents,
@@ -154,7 +155,7 @@ const allowed = Effect.fn("VenueObject.manageTables")(function* (
   request: { readonly venueId: VenueId; readonly actorId: UserId },
   annotations: Readonly<Record<string, string>>
 ) {
-  yield* Effect.annotateLogsScoped({
+  yield* WideEvent.annotate({
     venue_id: request.venueId,
     actor_id: request.actorId,
     ...annotations,
@@ -304,7 +305,7 @@ export const saveTableType = Effect.fn("VenueObject.saveTableType")(function* (
         ),
       ]);
 
-      yield* Effect.annotateLogsScoped({
+      yield* WideEvent.annotate({
         event_id: envelope.id,
         table_type_id: id,
       });
@@ -362,7 +363,7 @@ export const archiveTableType = Effect.fn("VenueObject.archiveTableType")(
           }),
         ]);
 
-        yield* Effect.annotateLogsScoped({ event_id: envelope.id });
+        yield* WideEvent.annotate({ event_id: envelope.id });
         yield* Effect.logInfo("Table type archived");
 
         return tableType.id;
@@ -480,7 +481,7 @@ export const saveTable = Effect.fn("VenueObject.saveTable")(function* (
         }),
       ]);
 
-      yield* Effect.annotateLogsScoped({ event_id: envelope.id, table_id: id });
+      yield* WideEvent.annotate({ event_id: envelope.id, table_id: id });
       yield* Effect.logInfo("Table saved");
 
       return saved;
@@ -534,7 +535,7 @@ export const archiveTable = Effect.fn("VenueObject.archiveTable")(function* (
         }),
       ]);
 
-      yield* Effect.annotateLogsScoped({ event_id: envelope.id });
+      yield* WideEvent.annotate({ event_id: envelope.id });
       yield* Effect.logInfo("Table archived");
 
       return table.id;
@@ -593,7 +594,7 @@ export const reorderTables = Effect.fn("VenueObject.reorderTables")(function* (
         }),
       ]);
 
-      yield* Effect.annotateLogsScoped({ event_id: envelope.id });
+      yield* WideEvent.annotate({ event_id: envelope.id });
       yield* Effect.logInfo("Tables reordered");
 
       return yield* loadTables();

@@ -39,6 +39,7 @@ import { DateTime, Effect, Option, Result, Schema, Struct } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { SqlClient } from "effect/sql";
 
+import * as WideEvent from "../wide-event.ts";
 import { actorOf } from "./actors.ts";
 import { currentBoard } from "./board-feed.ts";
 import {
@@ -209,7 +210,7 @@ const allowed = Effect.fn("VenueObject.sessionAllowed")(function* (
     | typeof stopSessionAction,
   annotations: Readonly<Record<string, string>>
 ) {
-  yield* Effect.annotateLogsScoped({
+  yield* WideEvent.annotate({
     venue_id: request.venueId,
     actor_id: request.actorId,
     ...annotations,
@@ -383,7 +384,7 @@ export const startSession = Effect.fn("VenueObject.startSession")(function* (
         })),
       ]);
 
-      yield* Effect.annotateLogsScoped({
+      yield* WideEvent.annotate({
         event_id: envelope.id,
         session_id: sessionId,
       });
@@ -517,7 +518,7 @@ export const moveSession = Effect.fn("VenueObject.moveSession")(function* (
         })),
       ]);
 
-      yield* Effect.annotateLogsScoped({
+      yield* WideEvent.annotate({
         event_id: envelope.id,
         from_table_id: running.tableId,
       });
@@ -612,7 +613,7 @@ export const stopSession = Effect.fn("VenueObject.stopSession")(function* (
         }),
       ]);
 
-      yield* Effect.annotateLogsScoped({
+      yield* WideEvent.annotate({
         event_id: envelope.id,
         table_time: String(priced.amount),
       });
@@ -769,7 +770,7 @@ export const overrideSessionTimes = Effect.fn(
 )(function* (command: OverrideSessionTimes) {
   const sql = yield* SqlClient.SqlClient;
 
-  yield* Effect.annotateLogsScoped({
+  yield* WideEvent.annotate({
     venue_id: command.venueId,
     actor_id: command.actorId,
     correlation_id: command.correlationId,
@@ -870,7 +871,7 @@ export const overrideSessionTimes = Effect.fn(
         }),
       ]);
 
-      yield* Effect.annotateLogsScoped({
+      yield* WideEvent.annotate({
         event_id: envelope.id,
         changes: String(changes.length),
       });

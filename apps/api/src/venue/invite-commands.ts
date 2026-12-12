@@ -26,6 +26,7 @@ import { DateTime, Effect, Option, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { SqlClient, SqlSchema } from "effect/sql";
 
+import * as WideEvent from "../wide-event.ts";
 import { actorOf } from "./actors.ts";
 import {
   appendEvents,
@@ -254,7 +255,7 @@ export const inviteMember = Effect.fn("VenueObject.inviteMember")(function* (
   const random = yield* SecureRandom.SecureRandom;
   const alarm = yield* VenueAlarm;
 
-  yield* Effect.annotateLogsScoped({
+  yield* WideEvent.annotate({
     venue_id: command.venueId,
     actor_id: command.actorId,
     correlation_id: command.correlationId,
@@ -319,7 +320,7 @@ export const inviteMember = Effect.fn("VenueObject.inviteMember")(function* (
     },
   });
 
-  yield* Effect.annotateLogsScoped({ event_id: event.id, invite_id: inviteId });
+  yield* WideEvent.annotate({ event_id: event.id, invite_id: inviteId });
   yield* alarm.wakeAt(DateTime.addDuration(now, firstCheck));
 
   yield* sql.withTransaction(
@@ -380,7 +381,7 @@ export const listInvites = Effect.fn("VenueObject.listInvites")(function* (
 ) {
   const sql = yield* SqlClient.SqlClient;
 
-  yield* Effect.annotateLogsScoped({
+  yield* WideEvent.annotate({
     venue_id: request.venueId,
     actor_id: request.actorId,
   });
@@ -433,7 +434,7 @@ export const revokeInvite = Effect.fn("VenueObject.revokeInvite")(function* (
   const random = yield* SecureRandom.SecureRandom;
   const alarm = yield* VenueAlarm;
 
-  yield* Effect.annotateLogsScoped({
+  yield* WideEvent.annotate({
     venue_id: command.venueId,
     actor_id: command.actorId,
     correlation_id: command.correlationId,
@@ -482,7 +483,7 @@ export const revokeInvite = Effect.fn("VenueObject.revokeInvite")(function* (
     })
   );
 
-  yield* Effect.annotateLogsScoped({ event_id: event.id });
+  yield* WideEvent.annotate({ event_id: event.id });
   yield* catchUpD1();
   yield* Effect.logInfo("Invite revoked");
 
@@ -496,7 +497,7 @@ export const revokeInvite = Effect.fn("VenueObject.revokeInvite")(function* (
 export const previewInvite = Effect.fn("VenueObject.previewInvite")(function* (
   request: PreviewInvite
 ) {
-  yield* Effect.annotateLogsScoped({
+  yield* WideEvent.annotate({
     venue_id: request.venueId,
     actor_id: request.actorId,
   });
@@ -533,7 +534,7 @@ export const acceptInvite = Effect.fn("VenueObject.acceptInvite")(function* (
   const random = yield* SecureRandom.SecureRandom;
   const alarm = yield* VenueAlarm;
 
-  yield* Effect.annotateLogsScoped({
+  yield* WideEvent.annotate({
     venue_id: command.venueId,
     actor_id: command.actorId,
     correlation_id: command.correlationId,
@@ -578,7 +579,7 @@ export const acceptInvite = Effect.fn("VenueObject.acceptInvite")(function* (
     })
   );
 
-  yield* Effect.annotateLogsScoped({ event_id: eventId, invite_id: invite.id });
+  yield* WideEvent.annotate({ event_id: eventId, invite_id: invite.id });
   yield* catchUpD1();
   yield* Effect.logInfo("Member joined");
 
