@@ -6,7 +6,7 @@ import {
   VenueSettings,
 } from "@qulo/domain";
 import type { VenueEvent } from "@qulo/domain";
-import { Effect, Schema } from "effect";
+import { Effect, Layer, Schema } from "effect";
 import { describe, expect, it } from "vite-plus/test";
 
 import { retryDelaySeconds } from "../src/events/consumer.ts";
@@ -170,17 +170,17 @@ const handledRows = (handler: string, ids: readonly string[]) =>
   rows(handler, ids).map(({ times: _, ...row }) => row);
 
 describe("The Handler registry", () => {
-  it("ships with no Handlers: the next tickets add them", async () => {
+  it("runs the reports Handler: the next tickets add theirs", async () => {
     const handlers = await Effect.runPromise(
       Effect.provide(
         Effect.gen(function* () {
           return yield* Handlers.Handlers;
         }),
-        Handlers.layer
+        Handlers.layer.pipe(Layer.provide(makeDatabase().layer))
       )
     );
 
-    expect(handlers).toStrictEqual([]);
+    expect(handlers.map((handler) => handler.name)).toStrictEqual(["reports"]);
   });
 
   it("gives each Handler only the Event types it wants", async () => {

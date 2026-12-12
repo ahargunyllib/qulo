@@ -1,6 +1,9 @@
+import { D1Client } from "@effect/sql-d1";
 import type { VenueEvent } from "@qulo/domain";
 import { Context, Effect, Layer, Schema } from "effect";
 import type { Statement } from "effect/sql";
+
+import * as Reports from "../reports/handler.ts";
 
 /** A Handler couldn't handle an Event. The message is tried again. */
 export class HandlerFailed extends Schema.TaggedError<HandlerFailed>()(
@@ -35,7 +38,10 @@ export class Handlers extends Context.Service<Handlers, readonly Handler[]>()(
 ) {}
 
 /**
- * The Handlers the Worker runs. None yet: the reports, receipts, email and
- * cleanup Handlers (#102 to #104) add themselves here.
+ * The Handlers the Worker runs, each writing through D1: `reports` (#102).
+ * The receipts, email and cleanup Handlers (#103, #104) add themselves here.
  */
-export const layer = Layer.effect(Handlers, Effect.succeed([]));
+export const layer = Layer.effect(
+  Handlers,
+  Effect.map(D1Client.D1Client, (d1): readonly Handler[] => [Reports.make(d1)])
+);
