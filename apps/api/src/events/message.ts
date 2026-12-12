@@ -13,6 +13,13 @@ export const EventMessage = Schema.Struct({
 });
 
 /**
+ * A message's body as the queue carries it, before the consumer decodes it:
+ * JSON, sent with the `json` content type. A message that failed keeps it
+ * this way in D1, to replay as it came.
+ */
+export type MessageBody = Schema.Json;
+
+/**
  * The most a message holds, in bytes of its JSON: just under the 64 KB that
  * Queues count as one operation. An Event larger than this goes alone, up to
  * the queue's limit of 128 KB.

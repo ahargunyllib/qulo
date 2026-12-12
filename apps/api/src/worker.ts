@@ -1,5 +1,6 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as SQL from "@alchemy.run/cloudflare/D1/SQL";
+import { ReplayFailed } from "@qulo/api";
 import { Venue } from "@qulo/domain";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Digest from "effect/crypto/Digest";
@@ -23,9 +24,12 @@ import * as Api from "./api.ts";
 import * as Auth from "./auth/auth.ts";
 import { Database } from "./database.ts";
 import * as Consumer from "./events/consumer.ts";
+import * as FailedMessages from "./events/failed-messages.ts";
+import * as Handlers from "./events/handlers.ts";
 import { DeadEvents, Events } from "./events/queues.ts";
 import * as Resend from "./events/resend.ts";
 import * as Mailer from "./mail/mailer.ts";
+import * as Operator from "./operator/http.ts";
 import {
   BalanceOwedOutcome,
   BalancesOwedOutcome,
@@ -226,6 +230,9 @@ export default Cloudflare.Worker(
     const authOptions = yield* Auth.config;
     const mailerOptions = yield* Mailer.config;
     const turnstileKeys = yield* Turnstile.config;
+    const operatorIds = yield* Operator.config;
+    // The operator page sends a dead letter to `qulo-events` again.
+    const replayQueue = yield* Cloudflare.Queues.WriteQueue(Events);
 
     // Requests per address per minute, for each guarded action (send magic
     // link, create demo venue). Cloudflare counts per location, so it's a soft limit.
@@ -234,13 +241,21 @@ export default Cloudflare.Worker(
       simple: { limit: 5, period: 60 },
     });
 
-    yield* Consumer.consume(events, deadEvents);
-
     // The D1 client every path uses, with snake_case columns in SQL.
     const sqlLayer = SQL.D1Layer(d1, {
       transformQueryNames: Str.camelToSnake,
       transformResultNames: Str.snakeToCamel,
     });
+
+    // Passes each Event to the Handlers that want it, and stores dead letters.
+    yield* Consumer.consume(
+      events,
+      deadEvents,
+      Layer.mergeAll(Handlers.layer, FailedMessages.layer).pipe(
+        Layer.provideMerge(sqlLayer),
+        Layer.provide(Digest.layerWebCrypto)
+      )
+    );
 
     // Resends the Events an alarm missed, waking only the Venues D1 lists.
     yield* Cloudflare.Workers.cron(Resend.resendSchedule, () =>
@@ -306,7 +321,25 @@ export default Cloudflare.Worker(
           Layer.provide(
             Venues.layer({ appUrl: authOptions.magicLinks.appUrl })
           ),
-          Layer.provide(Account.layer),
+          Layer.provide([
+            Account.layer,
+            Operator.layer.pipe(
+              Layer.provide([
+                Operator.operators(operatorIds),
+                Layer.succeed(Operator.EventReplays)({
+                  send: (body) =>
+                    replayQueue.send(body, { contentType: "json" }).pipe(
+                      // The binding reads the Worker's env, so the context is only a type.
+                      Effect.provide(RuntimeContext.phantom),
+                      Effect.tapError((error) =>
+                        Effect.logError("The queue refused a replay", error)
+                      ),
+                      Effect.mapError(() => new ReplayFailed())
+                    ),
+                }),
+              ])
+            ),
+          ]),
           Layer.provide(Packages.layer),
           Layer.provide(
             Layer.succeed(Packages.PackageCommands)({
@@ -879,6 +912,7 @@ export default Cloudflare.Worker(
       }),
       Cloudflare.D1.QueryDatabaseBinding,
       Cloudflare.Queues.EventSourceLive,
+      Cloudflare.Queues.WriteQueueBinding,
       Cloudflare.Workers.CronEventSourceLive,
       Cloudflare.Workers.RateLimitBinding,
     ])

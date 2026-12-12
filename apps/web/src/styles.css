@@ -1677,3 +1677,36 @@ select.input {
     justify-self: start;
   }
 }
+
+/* Dead letters, on the operator page: what failed, a badge for whether it
+   was replayed, and the last error as the consumer recorded it. */
+
+.dead-letter-badge {
+  flex: none;
+  padding: 0.125rem 0.5rem;
+  border-radius: 999px;
+  background: var(--line);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.dead-letter-badge[data-replayed="false"] {
+  background: var(--warning);
+  color: var(--warning-text);
+}
+
+.dead-letter-ids {
+  overflow-wrap: anywhere;
+  font-size: 0.875rem;
+}
+
+.dead-letter-error {
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+  overflow-x: auto;
+  border-radius: 0.5rem;
+  background: var(--danger-bg);
+  font-size: 0.875rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

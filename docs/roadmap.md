@@ -49,7 +49,7 @@ From M2 onward, every **Command** writes its **Events** to the outbox, even befo
 ## M4: Events and reports
 
 - The alarm sends events to `qulo-events`. Cron resends any that were missed.
-- The consumer, the `handled_events` table and the dead-letter queue. Cloudflare never drains a dead-letter queue, so its consumer stores each failed message in D1 for a person to inspect and replay.
+- ~~The consumer, the `handled_events` table and the dead-letter queue. Cloudflare never drains a dead-letter queue, so its consumer stores each failed message in D1 for a person to inspect and replay.~~ Done: an **Operator** replays **Dead letters** from a hidden page ([ADR 0011](./adr/0011-operator-pages-are-a-platform-check.md), [Dead letters](./engineering/dead-letters.md)).
 - Handlers: `reports`, `receipts`, `email` and `cleanup`.
 - **Receipt** page with print styles and a QR code.
 - Report pages for revenue, table usage and best sellers, per **Business day**. **Corrections** count toward the **Business day** the **Venue setting** chooses, and **Balances owed**, **Write-offs** and **Tips** show apart from sales.

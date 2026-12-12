@@ -51,3 +51,5 @@ jobs:
           GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
           TURNSTILE_SITE_KEY: ${{ vars.TURNSTILE_SITE_KEY }}
           TURNSTILE_SECRET_KEY: ${{ secrets.TURNSTILE_SECRET_KEY }}
+          # Optional. Unset, nobody can open the operator pages.
+          OPERATOR_USER_IDS: ${{ vars.OPERATOR_USER_IDS }}
