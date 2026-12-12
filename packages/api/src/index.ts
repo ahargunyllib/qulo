@@ -3,6 +3,7 @@ import { HttpApi } from "effect/http-api";
 import { AccountApiGroup } from "./account.ts";
 import { AuthApiGroup } from "./auth.ts";
 import { BoardApiGroup } from "./board.ts";
+import { CounterSalesApiGroup } from "./counter-sales.ts";
 import { InvitesApiGroup } from "./invites.ts";
 import { MenuApiGroup } from "./menu.ts";
 import { OrdersApiGroup } from "./orders.ts";
@@ -18,6 +19,8 @@ export * from "./account.ts";
 export * from "./auth.ts";
 
 export * from "./board.ts";
+
+export * from "./counter-sales.ts";
 
 export * from "./invites.ts";
 
@@ -47,6 +50,7 @@ export class Api extends HttpApi.make("Api")
   .add(PackagesApiGroup)
   .add(MenuApiGroup)
   .add(OrdersApiGroup)
+  .add(CounterSalesApiGroup)
   .add(RatesApiGroup)
   .add(InvitesApiGroup)
   .add(AccountApiGroup) {}

@@ -39,6 +39,14 @@ export type SessionTerms =
   | { readonly kind: "open" }
   | { readonly kind: "package"; readonly package: PackageTerms };
 
+/**
+ * A Counter sale: a Bill with Orders and no Session, so no table time, no
+ * Package and no Minimum charge.
+ */
+export interface CounterSaleTerms {
+  readonly kind: "counter-sale";
+}
+
 /** An Order with the price copied when it was added. */
 export const Order = Schema.Struct({
   label: Schema.String,
@@ -61,12 +69,22 @@ export type Discount = typeof Discount.Type;
 export interface BillInput {
   readonly settings: PricingSettings;
   readonly rateRules: ReadonlyMap<TableTypeId, RateRules>;
-  readonly session: SessionTerms;
-  /** Each Segment of the Session. Pricing puts them in time order. */
+  /** The Session's terms, or a Counter sale's, which has no Session. */
+  readonly session: SessionTerms | CounterSaleTerms;
+  /**
+   * Each Segment of the Session. Pricing puts them in time order. A Counter
+   * sale has none, and any given are ignored.
+   */
   readonly segments: readonly Segment[];
   readonly orders: readonly Order[];
   readonly discount: Option.Option<Discount>;
 }
+
+/** A Bill with a Session, the only kind that has table time. */
+type SessionBillInput = BillInput & { readonly session: SessionTerms };
+
+const isSessionBill = (input: BillInput): input is SessionBillInput =>
+  input.session.kind !== "counter-sale";
 
 /** A stretch of billed play at one hourly rate. */
 export interface PricedPiece {
@@ -169,7 +187,7 @@ export type Line =
   | TotalRoundingLine;
 
 /**
- * A priced Session. The total is the sum of every Line's amount, except tax
+ * A priced Session or Counter sale. The total is the sum of every Line's amount, except tax
  * that prices already include.
  */
 export interface Bill {
@@ -215,7 +233,7 @@ const rulesFor = (
 };
 
 /** Step 1: every Segment split by Time window, in time order. */
-const playedSpans = (input: BillInput): readonly Span[] =>
+const playedSpans = (input: SessionBillInput): readonly Span[] =>
   input.segments
     .toSorted((a, b) => toEpochMinute(a.startedAt) - toEpochMinute(b.startedAt))
     .flatMap((segment, index) =>
@@ -236,7 +254,7 @@ const playedSpans = (input: BillInput): readonly Span[] =>
  * The Table type of the Session's first Segment. A Segment shorter than a
  * minute has no spans, so it comes from the Segments, not the spans.
  */
-const firstTableType = (input: BillInput) =>
+const firstTableType = (input: SessionBillInput) =>
   input.segments.toSorted(
     (a, b) => toEpochMinute(a.startedAt) - toEpochMinute(b.startedAt)
   )[0]?.tableTypeId;
@@ -246,7 +264,7 @@ const firstTableType = (input: BillInput) =>
  * type when the Package ends at that move. A move to another Table type
  * within the first minute leaves the Package nothing to cover.
  */
-const splitAtPackageEnd = (spans: readonly Span[], input: BillInput) => {
+const splitAtPackageEnd = (spans: readonly Span[], input: SessionBillInput) => {
   const firstType = firstTableType(input);
 
   const moved =
@@ -263,7 +281,7 @@ const splitAtPackageEnd = (spans: readonly Span[], input: BillInput) => {
 const packageCovers = (
   spans: readonly Span[],
   terms: PackageTerms,
-  input: BillInput
+  input: SessionBillInput
 ) =>
   Math.min(
     terms.minutes,
@@ -331,7 +349,7 @@ const atPackageRate = (
  * move to another Table type is priced by that Table type's Rate rules.
  */
 const billableSpans = (
-  input: BillInput,
+  input: SessionBillInput,
   spans: readonly Span[]
 ): readonly Span[] => {
   if (input.session.kind === "open") {
@@ -412,7 +430,7 @@ const tableTimeLines = (
   });
 
 const packageLines = (
-  input: BillInput,
+  input: SessionBillInput,
   spans: readonly Span[]
 ): readonly PackageLine[] =>
   input.session.kind === "package"
@@ -429,7 +447,7 @@ const packageLines = (
 
 /** Step 4: tops table time up to the Minimum charge, where it applies. */
 const minimumChargeLines = (
-  input: BillInput,
+  input: SessionBillInput,
   tableTime: number
 ): readonly MinimumChargeLine[] => {
   const { minimumCharge, minimumChargeAppliesTo } = input.settings;
@@ -451,7 +469,7 @@ const minimumChargeLines = (
 };
 
 /** Steps 1 to 4: the Lines for table time. */
-const tableLines = (input: BillInput): readonly Line[] => {
+const tableLines = (input: SessionBillInput): readonly Line[] => {
   const spans = playedSpans(input);
   const billed = roundSpans(billableSpans(input, spans), input.settings);
 
@@ -625,14 +643,17 @@ const totalOf = (lines: readonly Line[]) =>
   sum(lines.flatMap((line) => (countsTowardTotal(line) ? [line.amount] : [])));
 
 /**
- * Prices a Session, as in "How pricing works" in docs/product.md. Each step
- * rounds to the nearest rupiah, halves up.
+ * Prices a Session or a Counter sale, as in "How pricing works" in
+ * docs/product.md. Each step rounds to the nearest rupiah, halves up. A
+ * Counter sale skips steps 1 to 5: it has only Orders, then the discount,
+ * service charge, tax and total rounding.
  *
  * It throws when a Segment's Table type has no Rate rules, or Rate rules that
  * leave a gap or overlap. Validate Rate rules before saving them.
  */
 export const computeBill = (input: BillInput): Bill => {
-  const table = tableLines(input);
+  // A Counter sale has no table time, so no Minimum charge either.
+  const table = isSessionBill(input) ? tableLines(input) : [];
   const orders = orderLines(input.orders);
 
   const subtotals = {

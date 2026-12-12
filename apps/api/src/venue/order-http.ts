@@ -1,6 +1,7 @@
 import type { BillOrders } from "@qulo/api";
 import {
   Api,
+  CounterSaleNotFound,
   CurrentUser,
   MenuItemNotFound,
   MenuItemSoldOut,
@@ -27,7 +28,13 @@ import * as ExplainInvalidRequest from "./explain-invalid-request.ts";
 import { allowedOrNotAllowed, notAllowed, venueGone } from "./http.ts";
 import * as Memberships from "./memberships.ts";
 import type { OrderRejected } from "./order-commands.ts";
-import { AddOrder, ReadSessionOrders, VoidOrder } from "./order-commands.ts";
+import {
+  AddCounterSaleOrder,
+  AddOrder,
+  ReadCounterSaleOrders,
+  ReadSessionOrders,
+  VoidOrder,
+} from "./order-commands.ts";
 
 type Refusal = CommandRefused | VenueGone | OrderRejected;
 
@@ -47,6 +54,12 @@ export class OrderCommands extends Context.Service<
     readonly voidOrder: (
       command: VoidOrder
     ) => Effect.Effect<BillOrders, Refusal>;
+    readonly readCounterSaleOrders: (
+      request: ReadCounterSaleOrders
+    ) => Effect.Effect<BillOrders, Refusal>;
+    readonly addCounterSaleOrder: (
+      command: AddCounterSaleOrder
+    ) => Effect.Effect<BillOrders, Refusal>;
   }
 >()("api/venue/OrderCommands") {}
 
@@ -55,6 +68,10 @@ const apiErrorOf = (rejected: OrderRejected) => {
   switch (rejected.problem) {
     case "session-not-found": {
       return new SessionNotFound();
+    }
+
+    case "counter-sale-not-found": {
+      return new CounterSaleNotFound();
     }
 
     case "menu-item-not-found": {
@@ -189,6 +206,52 @@ const handlers = HttpApiBuilder.group(
             })
           );
       }, Effect.scoped),
+      counterSaleOrders: Effect.fn("api.orders.counterSaleOrders")(function* ({
+        params,
+      }) {
+        const who = yield* allowedTo(params.venueId, viewBoard);
+
+        return yield* commands
+          .readCounterSaleOrders(
+            new ReadCounterSaleOrders({ ...who, billId: params.billId })
+          )
+          .pipe(
+            Effect.catchTags({
+              CommandRefused: notAllowed,
+              VenueGone: venueGone,
+              OrderRejected: rejectedAs(CounterSaleNotFound),
+            })
+          );
+      }, Effect.scoped),
+      addCounterSaleOrder: Effect.fn("api.orders.addCounterSaleOrder")(
+        function* ({ params, payload }) {
+          // As for a Session: the VenueObject checks the Bill.
+          return yield* commands
+            .addCounterSaleOrder(
+              new AddCounterSaleOrder({
+                ...(yield* command(params.venueId, addOrder(false))),
+                billId: params.billId,
+                menuItemId: payload.menuItemId,
+                quantity: payload.quantity,
+                note: payload.note,
+              })
+            )
+            .pipe(
+              Effect.catchTags({
+                CommandRefused: notAllowed,
+                VenueGone: venueGone,
+                OrderRejected: rejectedAs(
+                  Schema.Union([
+                    CounterSaleNotFound,
+                    MenuItemNotFound,
+                    MenuItemSoldOut,
+                  ])
+                ),
+              })
+            );
+        },
+        Effect.scoped
+      ),
       voidOrder: Effect.fn("api.orders.voidOrder")(function* ({
         params,
         payload,

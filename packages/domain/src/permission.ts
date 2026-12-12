@@ -56,7 +56,7 @@ export const permissionDescriptions: Readonly<Record<Permission, string>> = {
   "stop-sessions": "Stop a Session.",
   "override-session-times":
     "Fix a Session's start or stop time, with a reason.",
-  "add-orders": "Add Orders to a Session.",
+  "add-orders": "Add Orders to a Session, and start and cancel a Counter sale.",
   "void-orders": "Void an Order before the Bill is paid.",
   "override-orders": "Change an Order's price or quantity, with a reason.",
   "apply-discounts": "Give a discount on a Bill, with a reason.",

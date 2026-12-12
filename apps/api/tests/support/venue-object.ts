@@ -24,6 +24,11 @@ import type {
   ReadSettings,
 } from "../../src/venue/commands.ts";
 import * as Commands from "../../src/venue/commands.ts";
+import type {
+  CancelCounterSale,
+  StartCounterSale,
+} from "../../src/venue/counter-sale-commands.ts";
+import * as CounterSales from "../../src/venue/counter-sale-commands.ts";
 import * as D1Rows from "../../src/venue/d1-rows.ts";
 import type { DeleteVenue } from "../../src/venue/delete-venue.ts";
 import * as Deletion from "../../src/venue/delete-venue.ts";
@@ -55,7 +60,9 @@ import type {
 } from "../../src/venue/menu-commands.ts";
 import * as Menu from "../../src/venue/menu-commands.ts";
 import type {
+  AddCounterSaleOrder,
   AddOrder,
+  ReadCounterSaleOrders,
   ReadSessionOrders,
   VoidOrder,
 } from "../../src/venue/order-commands.ts";
@@ -378,6 +385,27 @@ export const makeVenueObject = (d1: ReturnType<typeof makeDatabase>) => {
       await run(Orders.BillOrdersOutcome.to(Orders.addOrder(command))),
     voidOrder: async (command: VoidOrder) =>
       await run(Orders.BillOrdersOutcome.to(Orders.voidOrder(command))),
+    readCounterSaleOrders: async (request: ReadCounterSaleOrders) =>
+      await run(
+        Orders.BillOrdersOutcome.to(Orders.readCounterSaleOrders(request))
+      ),
+    addCounterSaleOrder: async (command: AddCounterSaleOrder) =>
+      await run(
+        Orders.BillOrdersOutcome.to(Orders.addCounterSaleOrder(command))
+      ),
+    /** Each Counter sale call answers its encoded outcome, as the real object does. */
+    startCounterSale: async (command: StartCounterSale) =>
+      await run(
+        CounterSales.StartedCounterSaleOutcome.to(
+          CounterSales.startCounterSale(command)
+        )
+      ),
+    cancelCounterSale: async (command: CancelCounterSale) =>
+      await run(
+        CounterSales.CancelledCounterSaleOutcome.to(
+          CounterSales.cancelCounterSale(command)
+        )
+      ),
     /** The Board sockets the object accepted, open or closed. */
     sockets,
     /**

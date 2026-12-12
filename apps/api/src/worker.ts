@@ -32,6 +32,13 @@ import {
   fromSettingsOutcome,
   ReadSettings,
 } from "./venue/commands.ts";
+import {
+  CancelCounterSale,
+  CancelledCounterSaleOutcome,
+  StartCounterSale,
+  StartedCounterSaleOutcome,
+} from "./venue/counter-sale-commands.ts";
+import * as CounterSales from "./venue/counter-sale-http.ts";
 import { DeletedVenueOutcome, DeleteVenue } from "./venue/delete-venue.ts";
 import * as Venues from "./venue/http.ts";
 import {
@@ -74,8 +81,10 @@ import {
 } from "./venue/menu-commands.ts";
 import * as Menu from "./venue/menu-http.ts";
 import {
+  AddCounterSaleOrder,
   AddOrder,
   BillOrdersOutcome,
+  ReadCounterSaleOrders,
   ReadSessionOrders,
   VoidOrder,
 } from "./venue/order-commands.ts";
@@ -493,6 +502,52 @@ export default Cloudflare.Worker(
                       .pipe(
                         Effect.orDie,
                         Effect.flatMap(BillOrdersOutcome.from)
+                      ),
+                  readCounterSaleOrders: (request) =>
+                    venues
+                      .getByName(request.venueId)
+                      .readCounterSaleOrders(
+                        Schema.encodeSync(ReadCounterSaleOrders)(request)
+                      )
+                      .pipe(
+                        Effect.orDie,
+                        Effect.flatMap(BillOrdersOutcome.from)
+                      ),
+                  addCounterSaleOrder: (command) =>
+                    venues
+                      .getByName(command.venueId)
+                      .addCounterSaleOrder(
+                        Schema.encodeSync(AddCounterSaleOrder)(command)
+                      )
+                      .pipe(
+                        Effect.orDie,
+                        Effect.flatMap(BillOrdersOutcome.from)
+                      ),
+                })
+              )
+            ),
+            CounterSales.layer.pipe(
+              Layer.provide(
+                Layer.succeed(CounterSales.CounterSaleCommands)({
+                  startCounterSale: (command) =>
+                    venues
+                      .getByName(command.venueId)
+                      .startCounterSale(
+                        Schema.encodeSync(StartCounterSale)(command)
+                      )
+                      .pipe(
+                        Effect.orDie,
+                        Effect.flatMap(StartedCounterSaleOutcome.from)
+                      ),
+                  cancelCounterSale: (command) =>
+                    venues
+                      .getByName(command.venueId)
+                      .cancelCounterSale(
+                        Schema.encodeSync(CancelCounterSale)(command)
+                      )
+                      .pipe(
+                        Effect.orDie,
+                        Effect.flatMap(CancelledCounterSaleOutcome.from)
                       ),
                 })
               )

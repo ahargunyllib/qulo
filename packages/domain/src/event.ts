@@ -1,6 +1,7 @@
 import { Schema } from "effect";
 
 import { BusinessDayCutoff } from "./business-day.ts";
+import { CounterSaleLabel } from "./counter-sale.ts";
 import { InviteId } from "./invite.ts";
 import {
   MenuCategoryId,
@@ -637,6 +638,31 @@ export const OrderVoided = makeEvent("OrderVoided.v1", {
 
 export type OrderVoided = typeof OrderVoided.Type;
 
+/**
+ * A Member started a Counter sale, at `occurredAt` by the server clock: the
+ * Bill `billId`, with no Table or Session, for Orders sold at the counter.
+ * `label` is the optional name staff gave it, such as "Bar, Budi".
+ */
+export const CounterSaleStarted = makeEvent("CounterSaleStarted.v1", {
+  billId: BillId,
+  label: Schema.OptionFromNullOr(CounterSaleLabel),
+});
+
+export type CounterSaleStarted = typeof CounterSaleStarted.Type;
+
+/**
+ * A Member cancelled a Counter sale before it was paid, when it had no
+ * Orders or only voided ones, so it owes nothing. It leaves the "Awaiting
+ * payment" list, and its Bill and Orders stay on record. `label` is the
+ * Counter sale's, so a report names it without reading the Bill.
+ */
+export const CounterSaleCancelled = makeEvent("CounterSaleCancelled.v1", {
+  billId: BillId,
+  label: Schema.OptionFromNullOr(CounterSaleLabel),
+});
+
+export type CounterSaleCancelled = typeof CounterSaleCancelled.Type;
+
 /** Every Event a Venue writes. */
 export const VenueEvent = Schema.Union([
   VenueCreatedV1,
@@ -676,6 +702,8 @@ export const VenueEvent = Schema.Union([
   SessionTimesOverridden,
   OrderAdded,
   OrderVoided,
+  CounterSaleStarted,
+  CounterSaleCancelled,
 ]);
 
 export type VenueEvent = typeof VenueEvent.Type;

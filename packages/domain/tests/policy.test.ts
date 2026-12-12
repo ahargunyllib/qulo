@@ -458,6 +458,11 @@ const table: Table = {
     (billPaid) => ({ _tag: "OverrideSessionTimes", billPaid }),
     "override-session-times"
   ),
+  StartCounterSale: simple({ _tag: "StartCounterSale" }, "add-orders"),
+  CancelCounterSale: beforePaid(
+    (billPaid) => ({ _tag: "CancelCounterSale", billPaid }),
+    "add-orders"
+  ),
   AddOrder: beforePaid(
     (billPaid) => ({ _tag: "AddOrder", billPaid }),
     "add-orders"
@@ -599,6 +604,8 @@ describe("starter Roles", () => {
     { _tag: "StartSession" },
     { _tag: "StopSession" },
     { _tag: "AddOrder", billPaid: false },
+    { _tag: "StartCounterSale" },
+    { _tag: "CancelCounterSale", billPaid: false },
     { _tag: "RecordPayment", billPaid: false },
     { _tag: "ViewReport", range: "today" },
   ] satisfies readonly Action[])("lets a Cashier $_tag", (action) => {

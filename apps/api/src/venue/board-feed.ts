@@ -28,6 +28,7 @@ import {
   refuseUnless,
   requireVenue,
 } from "./commands.ts";
+import { loadOpenCounterSales } from "./counter-sale-rows.ts";
 import { loadOrdersTotals } from "./order-rows.ts";
 import { loadPackages } from "./package-rows.ts";
 import { loadReservations } from "./reservation-commands.ts";
@@ -43,9 +44,10 @@ import {
 import { loadTables, loadTableTypes } from "./table-rows.ts";
 
 /**
- * How many Sessions awaiting payment the Board lists. One more is read, to
- * tell whether there are more. Until checkout (M3) pays them, they only grow,
- * so the list stays a small, fixed read.
+ * How many Sessions awaiting payment the Board lists, and how many open
+ * Counter sales. One more of each is read, to tell whether there are more.
+ * Until checkout (M3) pays them, they only grow, so the list stays a small,
+ * fixed read.
  */
 export const awaitingPaymentShown = 10;
 
@@ -97,6 +99,10 @@ const loadBoardSnapshot = Effect.fn("VenueObject.loadBoardSnapshot")(
         const awaiting = yield* loadAwaitingPayment(awaitingPaymentShown + 1);
         const packages = yield* loadPackages();
         const reservations = yield* loadReservations();
+
+        const counterSales = yield* loadOpenCounterSales(
+          awaitingPaymentShown + 1
+        );
 
         // Food and drinks of every running and listed Session, in one read.
         const ordersTotals = yield* loadOrdersTotals([
@@ -183,6 +189,16 @@ const loadBoardSnapshot = Effect.fn("VenueObject.loadBoardSnapshot")(
               ordersTotal: ordersTotalOf(session.sessionId),
             })),
           moreAwaitingPayment: awaiting.length > awaitingPaymentShown,
+          counterSales: counterSales
+            .slice(0, awaitingPaymentShown)
+            .map((sale) => ({
+              billId: sale.id,
+              label: Option.fromNullishOr(sale.label),
+              openedAt: sale.openedAt,
+              billedOrders: sale.billedOrders,
+              ordersTotal: sale.ordersTotal,
+            })),
+          moreCounterSales: counterSales.length > awaitingPaymentShown,
           pricing: Struct.pick(settings, pricingSettingKeys),
           rateRules: [...usedVersions].flatMap(([key, segment]) => {
             const rules = versions.get(key);

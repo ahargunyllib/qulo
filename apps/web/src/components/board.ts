@@ -2,6 +2,7 @@ import type {
   Board,
   BoardTable,
   BoardTableType,
+  OpenCounterSale,
   Reservation,
   RunningPackage,
   RunningSession,
@@ -9,6 +10,9 @@ import type {
 import { estimateAt, StoppedSession } from "@qulo/api";
 import type { Package, PackagePhase, TableTimeLineView } from "@qulo/domain";
 import {
+  BillId,
+  CounterSaleLabel,
+  counterSaleLabelMaxLength,
   PackageId,
   packagePhaseAt,
   ReservationNote,
@@ -29,7 +33,9 @@ import {
   StartSession,
   StopSession,
 } from "../api/board.ts";
+import { CancelCounterSale, StartCounterSale } from "../api/counter-sales.ts";
 import { ClearReservation, ReserveTable } from "../api/reservations.ts";
+import type { OrdersOf } from "./orders.ts";
 import { OrdersPanel } from "./orders.ts";
 import { rupiahText } from "./rate-windows.ts";
 import { SessionTimesPanel } from "./session-times.ts";
@@ -104,9 +110,22 @@ export const BoardMessage = UiSchema.TaggedEnum({
   /** Opens a Session's times: the form to fix them, and their history. */
   PressedTimes: { sessionId: Schema.String },
   PressedCloseTimes: {},
-  /** Opens the Orders on a Session's Bill. */
-  PressedOrders: { sessionId: Schema.String },
+  /** Opens the Orders on a Bill: a Session's, or a Counter sale's. */
+  PressedOrders: { id: Schema.String },
   PressedCloseOrders: {},
+  /** Opens the form to start a Counter sale, with an optional label. */
+  PressedNewSale: {},
+  ChangedSaleLabel: { value: Schema.String },
+  PressedCancelNewSale: {},
+  SubmittedNewSale: {},
+  SaleStarted: { billId: Schema.String, name: Schema.String },
+  SaleNotStarted: { text: Schema.String },
+  /** Asks to cancel a Counter sale that owes nothing. */
+  PressedCancelSale: { billId: Schema.String },
+  PressedKeepSale: {},
+  ConfirmedCancelSale: { billId: Schema.String, name: Schema.String },
+  SaleCancelled: { name: Schema.String },
+  SaleNotCancelled: { billId: Schema.String, text: Schema.String },
 });
 
 const Message = BoardMessage;
@@ -280,6 +299,44 @@ const reservationProblem = (
   }
 };
 
+/** The plain words for a refused Counter sale, by the error's tag. */
+const saleProblem = (failure: { readonly _tag: string }) => {
+  switch (failure._tag) {
+    case "CounterSaleNotFound": {
+      return "Someone already cancelled this Counter sale.";
+    }
+
+    case "CounterSaleHasOrders": {
+      return "This Counter sale still has Orders. Void them first, or take payment.";
+    }
+
+    case "NotAllowed": {
+      return "Your Role can’t sell at the counter. Ask your Venue’s Owner.";
+    }
+
+    case "InvalidRequest": {
+      return `Keep the label to ${counterSaleLabelMaxLength} characters.`;
+    }
+
+    default: {
+      return failedText;
+    }
+  }
+};
+
+/** A Counter sale's label as typed, trimmed: none when it is blank. */
+const saleLabelOf = (draft: string) => {
+  const label = draft.trim();
+
+  return label === ""
+    ? Option.none()
+    : Option.some(CounterSaleLabel.make(label));
+};
+
+/** What a Counter sale is called on the Board: its label, or a plain name. */
+const saleName = (label: Option.Option<string>) =>
+  Option.getOrElse(label, () => "Counter sale");
+
 /** The note a person typed, trimmed: none when it is blank. */
 const noteOf = (draft: string) => {
   const note = draft.trim();
@@ -381,7 +438,9 @@ const statusOfPhase = {
  * Package session counts down its Package, then shows Time's up. A Member
  * who may starts an Open or a Package session on a Free Table and stops a
  * running one, and sees its table time priced. Stopped Sessions wait in
- * "Awaiting payment" until checkout comes. A Member who may marks any Table
+ * "Awaiting payment" until checkout comes. A Member who may add Orders
+ * starts a Counter sale there, a Bill for food and drinks with no Table, and
+ * cancels it while nothing on it is billed. A Member who may marks any Table
  * as Reserved, with a short note, and clears it. Starting a Session on a
  * Reserved Table clears it.
  *
@@ -425,8 +484,15 @@ export const BoardViewNoDeps = Html.component({
     savingReservation: Schema.NullOr(Schema.String),
     /** The Session whose times are open. */
     timesOf: Schema.NullOr(Schema.String),
-    /** The Session whose Orders are open. */
+    /** The Session or Counter sale whose Orders are open. */
     ordersOf: Schema.NullOr(Schema.String),
+    /** Whether the form to start a Counter sale is open. */
+    newSale: Schema.Boolean,
+    saleLabel: Schema.String,
+    startingSale: Schema.Boolean,
+    /** The Counter sale asked to cancel, and whether it is on its way. */
+    confirmingCancel: Schema.NullOr(Schema.String),
+    cancellingSale: Schema.Boolean,
   }),
   message: BoardMessage,
   queries: {
@@ -461,6 +527,11 @@ export const BoardViewNoDeps = Html.component({
     savingReservation: null,
     timesOf: null,
     ordersOf: null,
+    newSale: false,
+    saleLabel: "",
+    startingSale: false,
+    confirmingCancel: null,
+    cancellingSale: false,
   }),
   update: {
     BoardArrived: ($, { serverNow }) =>
@@ -684,9 +755,10 @@ export const BoardViewNoDeps = Html.component({
         notice: null,
       }),
     PressedCloseTimes: ($) => $.evolve({ timesOf: null }),
-    PressedOrders: ($, { sessionId }) =>
+    PressedOrders: ($, { id }) =>
       $.evolve({
-        ordersOf: sessionId,
+        ordersOf: id,
+        confirmingCancel: null,
         timesOf: null,
         moving: null,
         choosing: null,
@@ -696,6 +768,94 @@ export const BoardViewNoDeps = Html.component({
         notice: null,
       }),
     PressedCloseOrders: ($) => $.evolve({ ordersOf: null }),
+    PressedNewSale: ($) =>
+      $.evolve({
+        newSale: true,
+        saleLabel: "",
+        problem: null,
+        notice: null,
+      }),
+    ChangedSaleLabel: ($, { value }) => $.evolve({ saleLabel: value }),
+    PressedCancelNewSale: ($) => $.evolve({ newSale: false, problem: null }),
+    SubmittedNewSale: ($) => {
+      if ($.model.startingSale) {
+        return $.model;
+      }
+
+      const label = saleLabelOf($.model.saleLabel);
+
+      return $.evolve({ startingSale: true, problem: null }).run(
+        StartCounterSale.make({
+          params: { venueId: VenueId.make($.props.venueId) },
+          payload: { label },
+        }).pipe(
+          Command.match({
+            onSuccess: (started) =>
+              Message.SaleStarted({
+                billId: started.billId,
+                name: saleName(started.label),
+              }),
+            onFailure: (failure) =>
+              Message.SaleNotStarted({ text: saleProblem(failure) }),
+          })
+        )
+      );
+    },
+    // The new Counter sale's Orders open at once, to add the first.
+    SaleStarted: ($, { billId, name }) =>
+      $.evolve({
+        startingSale: false,
+        newSale: false,
+        saleLabel: "",
+        ordersOf: billId,
+        timesOf: null,
+        notice: `Started ${name}. Add its Orders below.`,
+      }),
+    SaleNotStarted: ($, { text }) =>
+      $.evolve({
+        startingSale: false,
+        problem: { about: "new-sale", text },
+      }),
+    PressedCancelSale: ($, { billId }) =>
+      $.evolve({
+        confirmingCancel: billId,
+        ordersOf: null,
+        problem: null,
+        notice: null,
+      }),
+    PressedKeepSale: ($) => $.evolve({ confirmingCancel: null }),
+    ConfirmedCancelSale: ($, { billId, name }) =>
+      $.model.cancellingSale
+        ? $.model
+        : $.evolve({ cancellingSale: true, problem: null }).run(
+            CancelCounterSale.make({
+              params: {
+                venueId: VenueId.make($.props.venueId),
+                billId: BillId.make(billId),
+              },
+            }).pipe(
+              Command.match({
+                onSuccess: () => Message.SaleCancelled({ name }),
+                onFailure: (failure) =>
+                  Message.SaleNotCancelled({
+                    billId,
+                    text: saleProblem(failure),
+                  }),
+              })
+            )
+          ),
+    SaleCancelled: ($, { name }) =>
+      $.evolve({
+        cancellingSale: false,
+        confirmingCancel: null,
+        notice: `Cancelled ${name}. It owed nothing.`,
+      }),
+    SaleNotCancelled: ($, { billId, text }) =>
+      $.evolve({
+        cancellingSale: false,
+        confirmingCancel: null,
+        problem: { about: billId, text },
+      }),
   },
   subscriptions: ($) => [
     // The clock ticks only while a Table is playing.
@@ -1246,7 +1406,7 @@ export const BoardViewNoDeps = Html.component({
           })
         );
 
-    const ordersView = (sessionId: string, title: string) =>
+    const ordersView = (bill: OrdersOf, title: string) =>
       h.section
         .class("board-times-panel stack-tight")
         .attr("aria-label", title)
@@ -1262,10 +1422,10 @@ export const BoardViewNoDeps = Html.component({
                 .children("Close")
             ),
           OrdersPanel(h, {
-            key: sessionId,
+            key: bill._tag === "Session" ? bill.sessionId : bill.billId,
             props: {
               venueId: h.props.venueId,
-              sessionId,
+              bill,
               canAdd: h.props.canAddOrders,
               canVoid: h.props.canVoidOrders,
               canSetAvailability: h.props.canSetMenuAvailability,
@@ -1273,12 +1433,12 @@ export const BoardViewNoDeps = Html.component({
           })
         );
 
-    /** Opens the Orders on a Session's Bill, for every Member. */
-    const ordersButton = (sessionId: string) =>
+    /** Opens the Orders on a Session's Bill or a Counter sale, for every Member. */
+    const ordersButton = (id: string) =>
       h.button
         .class("button button-quiet board-action")
         .attr("type", "button")
-        .on("click", Message.PressedOrders({ sessionId }))
+        .on("click", Message.PressedOrders({ id }))
         .children("Orders");
 
     /** What the Orders on a Session's Bill cost, once there are some. */
@@ -1405,7 +1565,10 @@ export const BoardViewNoDeps = Html.component({
                   )
                 : null,
               ordering
-                ? ordersView(session.sessionId, `Orders on Table ${table.name}`)
+                ? ordersView(
+                    { _tag: "Session", sessionId: session.sessionId },
+                    `Orders on Table ${table.name}`
+                  )
                 : null,
               !confirming && !moving && !editingNote && !timing && !ordering
                 ? h.div.class("board-actions").children(
@@ -1509,8 +1672,142 @@ export const BoardViewNoDeps = Html.component({
         );
     };
 
+    /** The form to start a Counter sale, with an optional label. */
+    const newSaleForm = () =>
+      h.form
+        .class("board-reserve-form board-sale-form")
+        .attrs({ novalidate: "", "aria-label": "Start a Counter sale" })
+        .on("submit", Message.SubmittedNewSale(), { preventDefault: true })
+        .children(
+          h.label
+            .class("field-label")
+            .attr("for", "counter-sale-label")
+            .children("Label (optional)"),
+          h.input
+            .class("input")
+            .attrs({
+              id: "counter-sale-label",
+              type: "text",
+              autocomplete: "off",
+              enterkeyhint: "done",
+              maxlength: String(counterSaleLabelMaxLength),
+              placeholder: "Bar, Budi",
+              disabled: model.startingSale ? "" : undefined,
+            })
+            .value(model.saleLabel)
+            .on("input", ({ value }) => Message.ChangedSaleLabel({ value })),
+          h.div.class("board-reserve-actions").children(
+            h.button
+              .class("button button-primary")
+              .attrs({
+                type: "submit",
+                disabled: model.startingSale ? "" : undefined,
+              })
+              .children(
+                model.startingSale ? "Starting…" : "Start Counter sale"
+              ),
+            h.button
+              .class("button button-quiet")
+              .attr("type", "button")
+              .on("click", Message.PressedCancelNewSale())
+              .children("Cancel")
+          ),
+          problemFor("new-sale")
+        );
+
+    /**
+     * An open Counter sale in "Awaiting payment": its label, when it
+     * started and its food and drinks. A Member who may adds its Orders, and
+     * cancels it while nothing on it is billed.
+     */
+    const saleRow = (
+      sale: OpenCounterSale,
+      time: ReturnType<typeof timeIn>
+    ) => {
+      const name = saleName(sale.label);
+      const confirming = model.confirmingCancel === sale.billId;
+      const ordering = model.ordersOf === sale.billId;
+      const cancellable = h.props.canAddOrders && sale.billedOrders === 0;
+
+      return h.li.class("board-awaiting-row board-sale-row").children(
+        h.span.class("board-table-name").children(name),
+        h.span
+          .class("muted")
+          .children(
+            Option.isSome(sale.label)
+              ? `Counter sale · since ${time(sale.openedAt)}`
+              : `Since ${time(sale.openedAt)}`
+          ),
+        h.span
+          .class("board-awaiting-money")
+          .children(
+            h.span
+              .class("money")
+              .attr("title", "Food and drinks")
+              .children(rupiahText(sale.ordersTotal))
+          ),
+        confirming || ordering
+          ? null
+          : h.div.class("board-awaiting-actions").children(
+              ordersButton(sale.billId),
+              cancellable
+                ? h.button
+                    .class("button button-quiet board-action")
+                    .attrs({
+                      type: "button",
+                      "aria-label": `Cancel ${name}`,
+                    })
+                    .on(
+                      "click",
+                      Message.PressedCancelSale({ billId: sale.billId })
+                    )
+                    .children("Cancel sale")
+                : null
+            ),
+        confirming
+          ? h.div
+              .class("board-confirm")
+              .attr("role", "group")
+              .attr("aria-label", `Cancel ${name}?`)
+              .children(
+                h.button
+                  .class("button button-danger board-action")
+                  .attrs({
+                    type: "button",
+                    disabled: model.cancellingSale ? "" : undefined,
+                  })
+                  .on(
+                    "click",
+                    Message.ConfirmedCancelSale({
+                      billId: sale.billId,
+                      name,
+                    })
+                  )
+                  .children(
+                    model.cancellingSale ? "Cancelling…" : "Cancel sale"
+                  ),
+                h.button
+                  .class("button button-quiet board-action")
+                  .attr("type", "button")
+                  .on("click", Message.PressedKeepSale())
+                  .children("Keep it")
+              )
+          : null,
+        problemFor(sale.billId),
+        ordering
+          ? ordersView(
+              { _tag: "CounterSale", billId: sale.billId },
+              `Orders on ${name}`
+            )
+          : null
+      );
+    };
+
     const awaitingView = (read: Board) => {
-      if (read.awaitingPayment.length === 0) {
+      const empty =
+        read.awaitingPayment.length === 0 && read.counterSales.length === 0;
+
+      if (empty && !h.props.canAddOrders) {
         return null;
       }
 
@@ -1520,10 +1817,30 @@ export const BoardViewNoDeps = Html.component({
         .class("stack-tight board-awaiting")
         .attr("aria-label", "Awaiting payment")
         .children(
-          h.h2.class("board-group-title").children("Awaiting payment"),
+          h.div
+            .class("board-awaiting-head")
+            .children(
+              h.h2.class("board-group-title").children("Awaiting payment"),
+              h.props.canAddOrders && !model.newSale
+                ? h.button
+                    .class("button button-quiet board-action")
+                    .attr("type", "button")
+                    .on("click", Message.PressedNewSale())
+                    .children("New Counter sale")
+                : null
+            ),
+          model.newSale ? newSaleForm() : null,
+          empty
+            ? h.p
+                .class("muted")
+                .children(
+                  "Nothing awaits payment. Sell food and drinks without a Table with a Counter sale."
+                )
+            : null,
           h.ul
             .class("board-awaiting-list")
             .children(
+              ...read.counterSales.map((sale) => saleRow(sale, time)),
               ...read.awaitingPayment.map((session) =>
                 h.li
                   .class("board-awaiting-row")
@@ -1575,7 +1892,7 @@ export const BoardViewNoDeps = Html.component({
                       : null,
                     model.ordersOf === session.sessionId
                       ? ordersView(
-                          session.sessionId,
+                          { _tag: "Session", sessionId: session.sessionId },
                           `Orders on Table ${session.tableName}`
                         )
                       : null
@@ -1586,6 +1903,9 @@ export const BoardViewNoDeps = Html.component({
             ? h.p
                 .class("muted")
                 .children("Older Sessions awaiting payment are not shown.")
+            : null,
+          read.moreCounterSales
+            ? h.p.class("muted").children("Older Counter sales are not shown.")
             : null,
           h.p
             .class("muted")
@@ -1656,5 +1976,7 @@ export const BoardView = BoardViewNoDeps.pipe(
   Component.provide(MoveSession.layer),
   Component.provide(StopSession.layer),
   Component.provide(ReserveTable.layer),
-  Component.provide(ClearReservation.layer)
+  Component.provide(ClearReservation.layer),
+  Component.provide(StartCounterSale.layer),
+  Component.provide(CancelCounterSale.layer)
 );

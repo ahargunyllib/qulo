@@ -16,6 +16,7 @@ import * as HttpApiGroup from "effect/http-api/HttpApiGroup";
 
 import { RequireAuth } from "./auth.ts";
 import { SessionNotFound } from "./board.ts";
+import { CounterSaleNotFound } from "./counter-sales.ts";
 import { MenuItemNotFound } from "./menu.ts";
 import { ExplainInvalidRequest, NotAllowed, VenueNotFound } from "./venues.ts";
 
@@ -61,9 +62,9 @@ export type BillOrders = typeof BillOrders.Type;
 export const VoidOrderInput = Schema.Struct({ reason: VoidReasonInput });
 
 /**
- * Orders on a Session's Bill. Any Member reads them, as they read the Board.
- * Adding needs `add-orders`, and voiding needs `void-orders`, both only
- * while the Bill is unpaid.
+ * Orders on a Bill: a Session's, or a Counter sale's. Any Member reads them,
+ * as they read the Board. Adding needs `add-orders`, and voiding needs
+ * `void-orders`, both only while the Bill is unpaid.
  */
 export class OrdersApiGroup extends HttpApiGroup.make("orders")
   .add(
@@ -93,6 +94,37 @@ export class OrdersApiGroup extends HttpApiGroup.make("orders")
         MenuItemSoldOut,
       ],
     })
+  )
+  .add(
+    // The Orders on an open Counter sale.
+    HttpApiEndpoint.get(
+      "counterSaleOrders",
+      "/:venueId/counter-sales/:billId/orders",
+      {
+        params: { venueId: VenueId, billId: BillId },
+        success: BillOrders,
+        error: [VenueNotFound, NotAllowed, CounterSaleNotFound],
+      }
+    )
+  )
+  .add(
+    // Adds an Order to an open Counter sale, as to a Session's Bill.
+    HttpApiEndpoint.post(
+      "addCounterSaleOrder",
+      "/:venueId/counter-sales/:billId/orders",
+      {
+        params: { venueId: VenueId, billId: BillId },
+        payload: OrderInput,
+        success: BillOrders,
+        error: [
+          VenueNotFound,
+          NotAllowed,
+          CounterSaleNotFound,
+          MenuItemNotFound,
+          MenuItemSoldOut,
+        ],
+      }
+    )
   )
   .add(
     // Voids an Order on an unpaid Bill, with a reason. It stays on record.

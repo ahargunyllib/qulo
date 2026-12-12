@@ -35,6 +35,7 @@ import * as HttpApiEndpoint from "effect/http-api/HttpApiEndpoint";
 import * as HttpApiGroup from "effect/http-api/HttpApiGroup";
 
 import { RequireAuth } from "./auth.ts";
+import { OpenCounterSale } from "./counter-sales.ts";
 import { PackageNotFound } from "./packages.ts";
 import { Reservation } from "./reservations.ts";
 import { TableNotFound } from "./tables.ts";
@@ -233,13 +234,13 @@ export type BoardRateRules = typeof BoardRateRules.Type;
 
 /**
  * The Board: every active Table in the Venue's order with its Table status,
- * and the newest Sessions awaiting payment. `now` is the server clock when
- * the Board was read or pushed, so a tablet counts running time from it, not
- * from its own clock. Times show in the Venue's `timeZone`. `pricing` and
- * `rateRules` are what prices the running Sessions: the Venue's pricing
- * settings now, and every Rate rules version their Segments use. The move picker
- * reads `pricing.packageOnMove` to offer only the Tables a Package session
- * may move to.
+ * the newest Sessions awaiting payment, and the newest open Counter sales.
+ * `now` is the server clock when the Board was read or pushed, so a tablet
+ * counts running time from it, not from its own clock. Times show in the
+ * Venue's `timeZone`. `pricing` and `rateRules` are what prices the running
+ * Sessions: the Venue's pricing settings now, and every Rate rules version
+ * their Segments use. The move picker reads `pricing.packageOnMove` to offer
+ * only the Tables a Package session may move to.
  */
 export const Board = Schema.Struct({
   now: Timestamp,
@@ -252,6 +253,13 @@ export const Board = Schema.Struct({
   awaitingPayment: Schema.Array(AwaitingPayment),
   /** Whether more Sessions await payment than are listed. */
   moreAwaitingPayment: Schema.Boolean,
+  /**
+   * The newest open Counter sales, newest first. The "Awaiting payment"
+   * list shows them beside the Sessions.
+   */
+  counterSales: Schema.Array(OpenCounterSale),
+  /** Whether more Counter sales are open than are listed. */
+  moreCounterSales: Schema.Boolean,
   pricing: PricingSettings,
   rateRules: Schema.Array(BoardRateRules),
 });

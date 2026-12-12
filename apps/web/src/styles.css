@@ -1243,6 +1243,54 @@ select.input {
   width: auto;
 }
 
+/* "New Counter sale" beside the "Awaiting payment" title, and its form
+   under it. */
+
+.board-awaiting-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.board-awaiting-head > .board-action {
+  width: auto;
+  min-height: var(--tap);
+}
+
+.board-sale-form {
+  padding: 0.75rem 0.875rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+/* A Counter sale's label can be longer than a Table's name, so it takes
+   the first column's room and the time goes under it. */
+
+.board-sale-row {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.board-sale-row .board-table-name {
+  overflow-wrap: anywhere;
+}
+
+.board-sale-row > .muted {
+  grid-row: 2;
+}
+
+.board-sale-row > .board-awaiting-money {
+  grid-row: 1;
+  grid-column: 2;
+}
+
+.board-sale-row > .board-confirm,
+.board-sale-row > .board-problem {
+  grid-column: 1 / -1;
+}
+
 .order-list,
 .order-menu {
   display: grid;
