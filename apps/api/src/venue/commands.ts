@@ -107,7 +107,12 @@ export class VenueStorage extends Context.Service<
   }
 >()("api/venue/VenueStorage") {}
 
-/** Wakes the VenueObject later, to finish work such as D1 rows that fell behind. */
+/**
+ * Wakes the VenueObject later, to send its Events on and finish work such as
+ * D1 rows that fell behind. The object has one alarm: `wakeAt` sets it for
+ * `at` unless it is already set for earlier, so a later wake never delays an
+ * earlier one.
+ */
 export class VenueAlarm extends Context.Service<
   VenueAlarm,
   { readonly wakeAt: (at: DateTime.Utc) => Effect.Effect<void> }
@@ -120,8 +125,16 @@ export class VenueAlarm extends Context.Service<
  */
 export const firstCheck = Duration.seconds(30);
 
+/**
+ * How soon the alarm sends a Command's Events to the queue. Commands within
+ * this time of the first share one alarm, and their Events share a queue
+ * message, since each message costs some of the Free plan's queue operations
+ * (ADR 0003).
+ */
+export const sendDelay = Duration.seconds(10);
+
 /** Retries wait twice as long each time, up to an hour. */
-const retryDelay = (attempts: number) =>
+export const retryDelay = (attempts: number) =>
   Duration.min(
     Duration.times(firstCheck, 2 ** Math.min(attempts, 12)),
     Duration.hours(1)
@@ -219,15 +232,23 @@ export const toEventRow = (event: VenueEvent) =>
  * Appends Events to the log and marks their D1 rows as behind. Call it inside
  * the Command's transaction, so the Events commit with the state they
  * describe. Fails with `VenueGone`, so the transaction writes nothing, if the
- * Venue was deleted after the Command began. Notes what the Events do to
- * the live Board, which the VenueObject pushes after the Command.
+ * Venue was deleted after the Command began. Sets the alarm that sends the
+ * Events to the queue, and notes what they do to the live Board, which the
+ * VenueObject pushes after the Command.
  */
 export const appendEvents = Effect.fn("VenueObject.appendEvents")(function* (
   events: readonly VenueEvent[]
 ) {
   const sql = yield* SqlClient.SqlClient;
+  const alarm = yield* VenueAlarm;
 
   yield* requireVenue();
+
+  if (events.length > 0) {
+    // In the transaction, like the Events: if the object stops right after
+    // the commit, the alarm still comes.
+    yield* alarm.wakeAt(DateTime.addDuration(yield* DateTime.now, sendDelay));
+  }
 
   for (const event of events) {
     const row = toEventRow(event);
@@ -342,6 +363,24 @@ const writeBehind = Effect.fn("VenueObject.writeBehind")(function* () {
   );
 });
 
+/**
+ * Whether the queue accepted every Event in the log. The partial index of
+ * unsent Events answers it without reading the log.
+ */
+export const nothingUnsent = Effect.fn("VenueObject.nothingUnsent")(
+  function* () {
+    const sql = yield* SqlClient.SqlClient;
+
+    const unsent = yield* SqlSchema.findAll({
+      Request: Schema.Void,
+      Result: Schema.Struct({ id: Schema.String }),
+      execute: () => sql`SELECT id FROM events WHERE sent_at IS NULL LIMIT 1`,
+    })(undefined);
+
+    return unsent.length === 0;
+  }
+);
+
 /** Whether every Event's D1 rows are written. */
 const nothingBehind = Effect.fn("VenueObject.nothingBehind")(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -357,7 +396,7 @@ const nothingBehind = Effect.fn("VenueObject.nothingBehind")(function* () {
 
 /**
  * Erases the storage. If that fails, the alarm tries again, since it finds
- * the Venue deleted and nothing behind.
+ * the Venue deleted, nothing behind and nothing unsent.
  */
 const eraseStorage = Effect.fn("VenueObject.eraseStorage")(function* () {
   const storage = yield* VenueStorage;
@@ -381,9 +420,10 @@ const eraseStorage = Effect.fn("VenueObject.eraseStorage")(function* () {
 
 /**
  * Catches D1 up with the Events still behind (ADR 0007). Once a deleted
- * Venue has nothing left behind, its D1 rows are gone, so it erases the
- * storage. One catch-up runs at a time. Safe to run any number of times, and
- * from the alarm.
+ * Venue has nothing left behind, its D1 rows are gone, and once the queue
+ * has every Event, `VenueDeleted.v1` too, it erases the storage. One
+ * catch-up runs at a time. Safe to run any number of times, and from the
+ * alarm.
  */
 export const catchUpD1 = Effect.fn("VenueObject.catchUpD1")(function* () {
   const d1Rows = yield* D1Rows;
@@ -398,7 +438,11 @@ export const catchUpD1 = Effect.fn("VenueObject.catchUpD1")(function* () {
       yield* writeBehind();
 
       // Another call may have added Events while this one wrote, so count again.
-      if (!(yield* venueStands()) && (yield* nothingBehind())) {
+      if (
+        !(yield* venueStands()) &&
+        (yield* nothingBehind()) &&
+        (yield* nothingUnsent())
+      ) {
         yield* eraseStorage();
       }
     })

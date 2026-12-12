@@ -87,6 +87,8 @@ import type {
   VoidOrder,
 } from "../../src/venue/order-commands.ts";
 import * as Orders from "../../src/venue/order-commands.ts";
+import type { ResendEvents } from "../../src/venue/outbox.ts";
+import * as Outbox from "../../src/venue/outbox.ts";
 import type {
   ArchivePackage,
   ListPackages,
@@ -129,6 +131,8 @@ import type {
   SaveTableType,
 } from "../../src/venue/table-commands.ts";
 import * as Tables from "../../src/venue/table-commands.ts";
+import type { EventQueueStandIn } from "./event-queue.ts";
+import { makeEventQueue } from "./event-queue.ts";
 import type { makeDatabase } from "./sqlite-d1.ts";
 import { makeVenueStorage } from "./sqlite-do.ts";
 
@@ -144,13 +148,21 @@ afterEach(async () => {
 
 /**
  * One VenueObject's Command logic, as the real object runs it, over an
- * in-memory SQLite for its storage and the given in-memory D1. The alarm only
- * records when it was asked to wake. Erasing drops every table, as
- * `deleteAll()` does, and forgets the alarm.
+ * in-memory SQLite for its storage, the given in-memory D1 and an in-memory
+ * queue. The alarm records each time it was asked to wake, and keeps the
+ * earliest as the one set, as the real object's does. It runs only when the
+ * test calls `alarm`. Erasing drops every table, as `deleteAll()` does, and
+ * forgets the alarm.
  */
-export const makeVenueObject = (d1: ReturnType<typeof makeDatabase>) => {
+export const makeVenueObject = (
+  d1: ReturnType<typeof makeDatabase>,
+  queue: EventQueueStandIn = makeEventQueue()
+) => {
   const storage = makeVenueStorage();
+  // Every wake asked for, in order.
   const alarms: DateTime.Utc[] = [];
+  // The alarm set: the earliest wake asked for since it last ran.
+  const pending = { at: Option.none<DateTime.Utc>() };
   const state = { erased: false };
   // The server clock. It is the real one until a test sets it.
   const real = Clock.Clock.defaultValue();
@@ -183,6 +195,7 @@ export const makeVenueObject = (d1: ReturnType<typeof makeDatabase>) => {
 
     storage.sqlite.exec("PRAGMA foreign_keys = ON");
     alarms.splice(0);
+    pending.at = Option.none();
     state.erased = true;
   };
 
@@ -193,11 +206,21 @@ export const makeVenueObject = (d1: ReturnType<typeof makeDatabase>) => {
   const runtime = ManagedRuntime.make(
     Layer.mergeAll(
       storage.layer,
-      D1Rows.layer.pipe(Layer.provide(d1.layer)),
+      Layer.merge(D1Rows.layer, Outbox.outboxesBehindLayer).pipe(
+        Layer.provide(d1.layer)
+      ),
+      queue.layer,
       Layer.succeed(Commands.VenueAlarm)({
         wakeAt: (at) =>
           Effect.sync(() => {
             alarms.push(at);
+
+            if (
+              Option.isNone(pending.at) ||
+              DateTime.isLessThan(at, pending.at.value)
+            ) {
+              pending.at = Option.some(at);
+            }
           }),
       }),
       Layer.succeed(Commands.VenueStorage)({
@@ -245,6 +268,9 @@ export const makeVenueObject = (d1: ReturnType<typeof makeDatabase>) => {
   return {
     sqlite: storage.sqlite,
     alarms,
+    /** The alarm set now, if any. */
+    nextAlarm: () => pending.at,
+    queue,
     /** Whether the object erased its storage. */
     erased: () => state.erased,
     createVenue: async (command: CreateVenue) =>
@@ -507,9 +533,17 @@ export const makeVenueObject = (d1: ReturnType<typeof makeDatabase>) => {
     },
     /** Every SQL statement the object ran, in order. */
     statements: storage.statements,
-    /** What the real object's alarm runs. */
+    /**
+     * What the real object's alarm runs. The alarm set is used up as it
+     * starts, so a wake asked for while it runs sets the next one.
+     */
     alarm: async () => {
-      await run(Commands.catchUpD1());
+      pending.at = Option.none();
+      await run(Outbox.runAlarm());
+    },
+    /** Cron's wake, as the real object answers it. */
+    resendEvents: async (request: ResendEvents) => {
+      await run(Outbox.resendEvents(request));
     },
   };
 };

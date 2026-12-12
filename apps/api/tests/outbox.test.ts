@@ -2,7 +2,7 @@ import type { DatabaseSync, SQLOutputValue } from "node:sqlite";
 
 import * as Domain from "@qulo/domain";
 import { suggestedVenueSettings, VenueEvent, weekdays } from "@qulo/domain";
-import { Arbitrary, Effect, Option, Predicate, Schema } from "effect";
+import { Arbitrary, DateTime, Effect, Option, Predicate, Schema } from "effect";
 import * as Str from "effect/String";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -25,6 +25,7 @@ import {
   CreateVenue,
   EventRow,
   ReadSettings,
+  sendDelay,
   toEventRow,
 } from "../src/venue/commands.ts";
 import {
@@ -107,11 +108,13 @@ import type { VenueObjectStandIn } from "./support/venue-object.ts";
 import { makeVenueObject } from "./support/venue-object.ts";
 
 /**
- * Every call the VenueObject answers, but `ping`, which touches nothing, and
- * `alarm`, which only catches D1 up. Taken from the VenueObject's own
- * methods, so a new Command fails type checking below until it has a case.
+ * Every call the VenueObject answers, but `ping`, which touches nothing,
+ * `alarm`, which sends Events on and catches D1 up, and `resendEvents`,
+ * cron's wake for the alarm. Taken from the VenueObject's own methods, so a
+ * new Command fails type checking below until it has a case. The sending is
+ * tested in `send-events.test.ts`.
  */
-type Call = Exclude<keyof VenueObject, "ping" | "alarm">;
+type Call = Exclude<keyof VenueObject, "ping" | "alarm" | "resendEvents">;
 
 const venueId = "venue-1";
 const ana = "user-ana";
@@ -1164,7 +1167,7 @@ const allCases: readonly (readonly [string, Case])[] = Object.entries(cases);
  * Tables that aren't Venue state. The `events` table is the log itself, and
  * `d1_behind` only tracks which Events D1 has yet to copy.
  */
-const bookkeeping = new Set(["events", "d1_behind"]);
+const bookkeeping = new Set(["events", "d1_behind", "outbox"]);
 
 /** A table's rows, as `node:sqlite` reads them. */
 type Row = Readonly<Record<string, SQLOutputValue>>;
@@ -1213,6 +1216,7 @@ const eventOf = (row: Row) =>
 /** What one call did to the object's SQLite. */
 const observe = async (world: World, call: () => Promise<Outcome>) => {
   const before = snapshot(world.venue.sqlite);
+  const alarmsBefore = world.venue.alarms.length;
 
   // A defect, such as Create Venue on an object that holds one, is an
   // outcome too: it must write nothing.
@@ -1237,6 +1241,8 @@ const observe = async (world: World, call: () => Promise<Outcome>) => {
     /** Whether every Event from before is still there, unchanged. */
     appendOnly: same(eventsAfter.slice(0, eventsBefore.length), eventsBefore),
     newEvents: eventsAfter.slice(eventsBefore.length),
+    /** Each wake the call asked the alarm for. */
+    newAlarms: world.venue.alarms.slice(alarmsBefore),
   };
 };
 
@@ -1262,6 +1268,23 @@ const outboxProblems = (seen: Observation, correlationId: string) => {
     problems.push(
       `wrote ${seen.newEvents.map((row) => String(row.type)).join(", ")} but changed no state`
     );
+  }
+
+  const lastWritten = Option.flatMap(
+    Option.fromNullishOr(seen.newEvents.at(-1)),
+    Option.liftThrowable(eventOf)
+  );
+
+  if (
+    Option.isSome(lastWritten) &&
+    !seen.newAlarms.some((at) =>
+      DateTime.isLessThanOrEqualTo(
+        at,
+        DateTime.addDuration(lastWritten.value.occurredAt, sendDelay)
+      )
+    )
+  ) {
+    problems.push("wrote Events but set no alarm to send them");
   }
 
   for (const row of seen.newEvents) {

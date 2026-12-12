@@ -185,8 +185,9 @@ describe("Create Venue", () => {
     expect(rows(venue.sqlite, "SELECT attempts FROM d1_behind")).toStrictEqual([
       { attempts: 1 },
     ]);
-    // One wake set before the transaction, one retry after the failure.
-    expect(venue.alarms).toHaveLength(2);
+    // One wake set before the transaction, one to send the Events, and one
+    // retry after the failure.
+    expect(venue.alarms).toHaveLength(3);
   });
 
   it("writes the D1 rows from the alarm once D1 is back", async () => {
@@ -209,7 +210,11 @@ describe("Create Venue", () => {
     await venue.alarm();
     await venue.alarm();
 
-    const [, first, second, third] = venue.alarms.map(DateTime.toEpochMillis);
+    // The retries after the failure in Create Venue and in each alarm.
+    const [first, second, third] = venue.alarms
+      .slice(-3)
+      .map(DateTime.toEpochMillis);
+
     const now = Date.now();
 
     expect((first ?? 0) - now).toBeLessThan((second ?? 0) - now);

@@ -191,7 +191,7 @@ const behind = (venue: Awaited<ReturnType<typeof deletedInOutage>>) =>
     .map((row) => String(row.type));
 
 describe("Delete Venue", () => {
-  it("deletes the Venue's D1 rows and erases its storage", async () => {
+  it("deletes the Venue's D1 rows, sends its Events, then erases its storage", async () => {
     const { deleteVenue, ana, d1Rows, storedTables, venueObject } =
       await venueOfAna();
 
@@ -206,7 +206,20 @@ describe("Delete Venue", () => {
     const response = await deleteVenue(ana, "  Rack & Roll ");
 
     expect(response.status).toBe(204);
-    expect(d1Rows()).toStrictEqual(noRows);
+    // The storage stays until the queue has VenueDeleted.v1.
+    expect({ d1: d1Rows(), erased: venueObject.erased() }).toStrictEqual({
+      d1: noRows,
+      erased: false,
+    });
+
+    await venueObject.alarm();
+
+    expect(
+      venueObject.queue
+        .messages()
+        .flatMap((message) => message.events)
+        .at(-1)?.type
+    ).toBe("VenueDeleted.v1");
     expect({
       tables: storedTables(),
       erased: venueObject.erased(),
@@ -485,6 +498,10 @@ describe("Delete Venue", () => {
     const [response] = await Promise.all([deleted, alarm]);
 
     expect(response.status).toBe(204);
+
+    // The next alarm sends VenueDeleted.v1, then erases.
+    await venueObject.alarm();
+
     expect({ d1: d1Rows(), erased: venueObject.erased() }).toStrictEqual({
       d1: noRows,
       erased: true,

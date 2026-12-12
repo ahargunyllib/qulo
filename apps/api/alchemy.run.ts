@@ -3,7 +3,8 @@ import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
 
 import { Database } from "./src/database.ts";
-import Worker, { DeadEvents, Events } from "./src/worker.ts";
+import { DeadEvents, Events } from "./src/events/queues.ts";
+import Worker from "./src/worker.ts";
 
 class Qulo extends Alchemy.Stack<
   Qulo,
