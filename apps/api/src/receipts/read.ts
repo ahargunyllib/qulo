@@ -15,9 +15,10 @@ const EntryRow = Schema.Struct({ entry: Schema.fromJsonString(ReceiptEntry) });
 /**
  * Reads the Receipt with this token from D1: its snapshot, then its
  * history, oldest first. None when no Receipt has the token, or its Venue
- * was deleted: the Venue's D1 row goes at once, and the cleanup Handler
- * erases its Receipts (#104). It reads the Receipt's row, its Venue's and
- * one row per history entry, and never asks the VenueObject.
+ * was deleted: the VenueObject marks the Venue's D1 row deleted at once,
+ * and the `cleanup` Handler erases its Receipts later. It reads the
+ * Receipt's row, its Venue's and one row per history entry, and never asks
+ * the VenueObject.
  */
 export const readReceipt = Effect.fn("Receipts.readReceipt")(function* (
   token: ReceiptToken
@@ -31,6 +32,7 @@ export const readReceipt = Effect.fn("Receipts.readReceipt")(function* (
       d1`SELECT receipts.venue_id, receipts.bill_id, receipts.snapshot
          FROM receipts
          JOIN venues ON venues.id = receipts.venue_id
+           AND venues.deleted_at IS NULL
          WHERE receipts.token = ${key}`,
   })(token);
 

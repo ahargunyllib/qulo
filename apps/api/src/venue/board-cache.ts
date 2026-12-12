@@ -30,6 +30,7 @@ export const boardEffectOf = Match.type<VenueEvent>().pipe(
     // The time zone and the pricing settings are on the Board.
     "VenueSettingsChanged.v1": () => "board" as const,
     "MemberInvited.v1": () => "none" as const,
+    "MemberInvited.v2": () => "none" as const,
     "InviteRevoked.v1": () => "none" as const,
     // A new Member connects on their own.
     "MemberJoined.v1": () => "none" as const,

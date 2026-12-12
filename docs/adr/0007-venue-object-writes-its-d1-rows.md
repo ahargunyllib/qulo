@@ -15,4 +15,4 @@ The D1 write is an idempotent upsert or delete, built from the **Events** the **
 
 - Right after a **Command**, D1 usually matches the `VenueObject`. The rare failure heals on the next alarm.
 - Every D1 write for a **Venue** must be safe to repeat, the same rule as for **Handlers**.
-- Deleting a **Venue** in M1 deletes its D1 rows on this path. M4 moves that work into the `cleanup` **Handler**.
+- Deleting a **Venue** in M1 deleted its D1 rows on this path. Since #104 this path only marks the **Venue** deleted in D1, so every read skips it at once, and the `cleanup` **Handler** and a cron sweep erase the rows from the queue. See [Deleting a Venue](../architecture.md#deleting-a-venue).

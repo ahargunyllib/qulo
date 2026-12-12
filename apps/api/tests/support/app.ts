@@ -1,5 +1,5 @@
 import { Api, ReplayFailed } from "@qulo/api";
-import { Effect, FileSystem, Layer, Option, Path } from "effect";
+import { Effect, FileSystem, Layer, Option, Path, Redacted } from "effect";
 import { Digest, SecureRandom } from "effect/crypto";
 import type { HttpClient } from "effect/http";
 import {
@@ -51,6 +51,7 @@ import {
   PreviewOutcome,
   RevokedOutcome,
 } from "../../src/venue/invite-commands.ts";
+import * as InviteSeal from "../../src/venue/invite-seal.ts";
 import {
   MemberOutcome,
   MembersOutcome,
@@ -111,6 +112,14 @@ import { makeVenueObject } from "./venue-object.ts";
 
 export const appUrl = new URL("https://qulo.test");
 
+/** A stand-in for `INVITE_TOKEN_KEY`. Production's key is a secret. */
+export const testInviteTokenKey = Redacted.make(
+  "a test key, never used outside tests"
+);
+
+/** Seals Invite links with the test key, as the Worker and its Handler do. */
+export const testInviteSeal = InviteSeal.layer(Option.some(testInviteTokenKey));
+
 const SystemStub = HttpApiBuilder.group(Api, "system", (handlers) =>
   handlers.handle("health", () => Effect.die("not used in these tests"))
 );
@@ -135,6 +144,8 @@ export interface AppOptions {
   readonly httpClient?: Layer.Layer<HttpClient.HttpClient>;
   /** The User ids in `OPERATOR_USER_IDS`. None by default. */
   readonly operators?: readonly string[];
+  /** Seals Invite links. The test key by default. */
+  readonly inviteSeal?: Layer.Layer<InviteSeal.InviteSeal> | undefined;
 }
 
 /** The Worker's HTTP app over an in-memory D1, with fakes for the outside world. */
@@ -611,7 +622,10 @@ export const makeApp = (options: AppOptions = {}) => {
         google: Option.fromNullishOr(options.google),
       })
     ),
-    Layer.provide(options.mailer ?? Mailer.memory().layer),
+    Layer.provide([
+      options.mailer ?? Mailer.memory().layer,
+      options.inviteSeal ?? testInviteSeal,
+    ]),
     Layer.provide(Guard.layer),
     Layer.provide(Turnstile.layer(Option.fromNullishOr(options.turnstile))),
     Layer.provide(RateLimiter.memory(options.perAddress ?? 100)),

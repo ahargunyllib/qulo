@@ -132,14 +132,15 @@ export class InviteInvalid extends Schema.TaggedError<InviteInvalid>()(
 ) {}
 
 /**
- * What happened to the invite email. `not-set-up`: no email provider is set
- * up. `limited`: today's invite emails ran out. Either way, the link works.
+ * What will happen to the invite email, which the `email` Handler sends
+ * within a minute. `sending`: it is on its way. `not-set-up`: no email
+ * provider or no key to seal the link is set up, so none goes out.
+ * `limited`: today's invite emails ran out. Either way, the link works.
  */
 export const InviteEmail = Schema.Literals([
-  "sent",
+  "sending",
   "not-set-up",
   "limited",
-  "failed",
 ]);
 
 export type InviteEmail = typeof InviteEmail.Type;

@@ -269,6 +269,7 @@ const rackAndRoll = async (): Promise<World> => {
         email: "cici@example.com",
         roleId: idOf("SELECT id FROM roles WHERE name = 'Cashier'"),
         tokenHash: "token-of-cici",
+        sealedToken: "sealed-token-of-cici",
         invitedUserId: cici,
       })
     )
@@ -507,6 +508,7 @@ const cases = {
           email: "dewi@example.com",
           roleId: roleId(world, "Cashier"),
           tokenHash: "token-of-dewi",
+          sealedToken: null,
           invitedUserId: null,
         })
       ),

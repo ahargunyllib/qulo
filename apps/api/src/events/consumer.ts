@@ -6,7 +6,7 @@ import type { Layer } from "effect";
 import { SqlSchema } from "effect/sql";
 
 import { FailedMessages } from "./failed-messages.ts";
-import type { Handler } from "./handlers.ts";
+import type { Handler } from "./handler.ts";
 import { Handlers } from "./handlers.ts";
 import type { MessageBody } from "./message.ts";
 import { EventMessage } from "./message.ts";
@@ -129,7 +129,10 @@ export const handleMessage = Effect.fn("Consumer.handleMessage")(function* (
       (event) => !seen.has(keyOf(handler.name, event.id))
     );
 
-    const result = yield* runHandler(handler, unseen, (eventIds) =>
+    // A Handler with I/O per Event takes a few; the rest wait for a retry.
+    const taken = unseen.slice(0, handler.maxEventsPerMessage);
+
+    const result = yield* runHandler(handler, taken, (eventIds) =>
       recorded(eventIds).pipe(
         Effect.map(
           (rows) =>
@@ -144,6 +147,10 @@ export const handleMessage = Effect.fn("Consumer.handleMessage")(function* (
 
     if (result.failure !== undefined) {
       failures.push(`${handler.name}: ${result.failure}`);
+    } else if (taken.length < unseen.length) {
+      failures.push(
+        `${handler.name}: ${unseen.length - taken.length} Events wait for the next try`
+      );
     }
   }
 

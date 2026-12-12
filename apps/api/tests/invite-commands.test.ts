@@ -88,6 +88,7 @@ const invite = (
     email: options.email ?? budiEmail,
     roleId,
     tokenHash: options.tokenHash ?? tokenHash,
+    sealedToken: Option.none(),
     invitedUserId: Option.fromNullishOr(options.invitedUserId),
   });
 
@@ -112,7 +113,7 @@ const d1Rows = (d1: ReturnType<typeof makeDatabase>) => ({
 });
 
 describe("Invite Member in the VenueObject", () => {
-  it("writes the Invite and MemberInvited.v1 together, then the D1 row", async () => {
+  it("writes the Invite and MemberInvited.v2 together, then the D1 row", async () => {
     const { d1, venue, roleId } = await setUp();
 
     const outcome = await venue.inviteMember(invite(roleId("Cashier")));
@@ -129,7 +130,7 @@ describe("Invite Member in the VenueObject", () => {
 
     const [event] = rows(
       venue.sqlite,
-      "SELECT * FROM events WHERE type = 'MemberInvited.v1'"
+      "SELECT * FROM events WHERE type = 'MemberInvited.v2'"
     );
 
     expect(event).toMatchObject({
@@ -140,7 +141,10 @@ describe("Invite Member in the VenueObject", () => {
     expect(JSON.parse(String(event?.payload))).toMatchObject({
       email: "budi@example.com",
       roleId: roleId("Cashier"),
+      roleName: "Cashier",
+      venueName: "Rack & Roll",
       tokenHash,
+      sealedToken: null,
     });
     expect({
       d1: d1Rows(d1).invites,

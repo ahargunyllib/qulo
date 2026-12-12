@@ -107,14 +107,16 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
 
-    // The Owner is built in, so it has no row in `roles`.
+    // The Owner is built in, so it has no row in `roles`. A deleted Venue
+    // keeps its rows until the `cleanup` Handler erases them, and every read
+    // skips it.
     const select = sql`
       SELECT m.venue_id, v.name, v.created_at, m.role_id,
              CASE WHEN m.role_id = ${ownerRoleId} THEN ${ownerRoleName}
                   ELSE r.name END AS role_name,
              r.permissions
       FROM memberships m
-      JOIN venues v ON v.id = m.venue_id
+      JOIN venues v ON v.id = m.venue_id AND v.deleted_at IS NULL
       LEFT JOIN roles r ON r.venue_id = m.venue_id AND r.id = m.role_id
       WHERE m.removed_at IS NULL`;
 
@@ -136,7 +138,8 @@ export const layer = Layer.effect(
       Request: Schema.String,
       Result: Schema.Struct({ id: Schema.String }),
       execute: (userId) =>
-        sql`SELECT id FROM venues WHERE owner_id = ${userId} LIMIT 1`,
+        sql`SELECT id FROM venues
+            WHERE owner_id = ${userId} AND deleted_at IS NULL LIMIT 1`,
     });
 
     const role = SqlSchema.findOneOption({

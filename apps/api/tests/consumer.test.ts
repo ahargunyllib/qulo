@@ -10,11 +10,13 @@ import { Effect, Layer, Schema } from "effect";
 import { describe, expect, it } from "vite-plus/test";
 
 import { retryDelaySeconds } from "../src/events/consumer.ts";
-import type { Handler } from "../src/events/handlers.ts";
+import type { Handler } from "../src/events/handler.ts";
+import { HandlerFailed } from "../src/events/handler.ts";
 import * as Handlers from "../src/events/handlers.ts";
-import { HandlerFailed } from "../src/events/handlers.ts";
 import type { MessageBody } from "../src/events/message.ts";
+import * as Mailer from "../src/mail/mailer.ts";
 import { CreateVenue } from "../src/venue/commands.ts";
+import { appUrl, testInviteSeal } from "./support/app.ts";
 import { delivery, makeConsumer } from "./support/consumer.ts";
 import { makeDatabase } from "./support/sqlite-d1.ts";
 import { makeVenueObject } from "./support/venue-object.ts";
@@ -170,19 +172,27 @@ const handledRows = (handler: string, ids: readonly string[]) =>
   rows(handler, ids).map(({ times: _, ...row }) => row);
 
 describe("The Handler registry", () => {
-  it("runs the reports and receipts Handlers: the next tickets add theirs", async () => {
+  it("runs the reports, receipts, email and cleanup Handlers", async () => {
     const handlers = await Effect.runPromise(
       Effect.provide(
         Effect.gen(function* () {
           return yield* Handlers.Handlers;
         }),
-        Handlers.layer.pipe(Layer.provide(makeDatabase().layer))
+        Handlers.layer({ appUrl }).pipe(
+          Layer.provide([
+            makeDatabase().layer,
+            Mailer.memory().layer,
+            testInviteSeal,
+          ])
+        )
       )
     );
 
     expect(handlers.map((handler) => handler.name)).toStrictEqual([
       "reports",
       "receipts",
+      "email",
+      "cleanup",
     ]);
   });
 

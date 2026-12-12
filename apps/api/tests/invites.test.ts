@@ -9,7 +9,9 @@ import { Effect, Layer, Option, Schema } from "effect";
 import { describe, expect, it } from "vite-plus/test";
 
 import * as Mailer from "../src/mail/mailer.ts";
+import * as InviteSeal from "../src/venue/invite-seal.ts";
 import { cookieFrom, makeApp } from "./support/app.ts";
+import { deliverOutbox, makeWorkerConsumer } from "./support/consumer.ts";
 import { seedMember } from "./support/members.ts";
 
 /**
@@ -23,6 +25,7 @@ const testMailer = (inviteEmails: "sent" | "not-set-up" = "sent") => {
   const layer = Layer.succeed(
     Mailer.Mailer,
     Mailer.Mailer.of({
+      configured: inviteEmails === "sent",
       send: (message) =>
         inviteEmails === "not-set-up" && message.subject.startsWith("Join ")
           ? Effect.fail(new Mailer.MailNotSent({ notConfigured: true }))
@@ -65,13 +68,27 @@ const SentInviteBody = Schema.Struct({
 
 /**
  * Ana signs in and creates a Venue. Budi and Citra can sign in later. Every
- * email goes to `mail.sent`.
+ * email goes to `mail.sent`. Without `inviteTokenKey`, the Worker has no
+ * `INVITE_TOKEN_KEY` to seal links with.
  */
 const venueOfAna = async (
-  options: { readonly inviteEmails?: "sent" | "not-set-up" } = {}
+  options: {
+    readonly inviteEmails?: "sent" | "not-set-up";
+    readonly inviteTokenKey?: boolean;
+  } = {}
 ) => {
   const mail = testMailer(options.inviteEmails);
-  const app = makeApp({ mailer: mail.layer });
+
+  const app = makeApp({
+    mailer: mail.layer,
+    inviteSeal:
+      options.inviteTokenKey === false
+        ? InviteSeal.layer(Option.none())
+        : undefined,
+  });
+
+  // The queue consumer with the Worker's Handlers, `email` among them.
+  const consumer = makeWorkerConsumer(app.database, { mailer: mail.layer });
 
   const signIn = async (email: string) => {
     await app.call("/api/auth/magic-link", { body: { email } });
@@ -153,9 +170,18 @@ const venueOfAna = async (
       .all()
       .map((row) => row.type);
 
+  /** Sends the Venue's Events to the Handlers, as its alarm and the queue do. */
+  const deliver = async () => await deliverOutbox(venueObject, consumer);
+
+  /** The invite emails sent so far. Magic links are left out. */
+  const inviteEmails = () =>
+    mail.sent.filter((message) => message.subject.startsWith("Join "));
+
   return {
     app,
     mail,
+    deliver,
+    inviteEmails,
     venue,
     venueObject,
     ana,
@@ -182,29 +208,68 @@ describe("Invite a Member", () => {
       email: "budi@example.com",
       role: { name: "Cashier" },
     });
-    expect(sent.email).toBe("sent");
+    expect(sent.email).toBe("sending");
     expect(sent.link).toMatch(/^https:\/\/qulo\.test\/invite\?token=[\w-]+$/u);
   });
 
-  it("emails the link, with the Venue name escaped in HTML", async () => {
-    const { mail, inviteCashier } = await venueOfAna();
+  it("emails the link from the email Handler, with the Venue name escaped in HTML", async () => {
+    const { deliver, inviteEmails, inviteCashier } = await venueOfAna();
 
     const sent = await inviteCashier("budi@example.com");
 
-    expect(mail.sent.at(-1)).toMatchObject({
-      to: "budi@example.com",
-      subject: "Join Rack & Roll on Qulo",
+    // Nothing goes out until the Event reaches the email Handler.
+    const before = inviteEmails().length;
+    const deliveries = await deliver();
+
+    expect({
+      before,
+      retries: deliveries.flatMap((delivered) => delivered.retries),
+      emails: inviteEmails().map((message) => ({
+        to: message.to,
+        subject: message.subject,
+        key: message.idempotencyKey?.startsWith("invite/"),
+      })),
+    }).toStrictEqual({
+      before: 0,
+      retries: [],
+      emails: [
+        {
+          to: "budi@example.com",
+          subject: "Join Rack & Roll on Qulo",
+          key: true,
+        },
+      ],
     });
-    expect(mail.sent.at(-1)?.text).toContain(sent.link);
-    expect(mail.sent.at(-1)?.html).toContain("Rack &amp; Roll");
+    expect(inviteEmails()[0]?.text).toContain(sent.link);
+    expect(inviteEmails()[0]?.text).toContain(
+      "ana@example.com invited you to join Rack & Roll on Qulo as Cashier."
+    );
+    expect(inviteEmails()[0]?.html).toContain("Rack &amp; Roll");
   });
 
-  it("records MemberInvited.v1 and the D1 row", async () => {
+  it("emails a link that lets the invitee join", async () => {
+    const { deliver, inviteEmails, inviteCashier, signIn, accept } =
+      await venueOfAna();
+
+    await inviteCashier("budi@example.com");
+    await deliver();
+
+    const token = tokenIn(
+      /invite\?token=(?<token>[\w-]+)/u,
+      inviteEmails()[0]?.text ?? ""
+    );
+
+    const joined = await accept(await signIn("budi@example.com"), token);
+
+    expect(joined.status).toBe(200);
+  });
+
+  it("records MemberInvited.v2 and the D1 row", async () => {
     const { app, venue, inviteCashier, eventTypes } = await venueOfAna();
 
     await inviteCashier("budi@example.com");
 
-    expect(eventTypes()).toStrictEqual(["VenueCreated.v2", "MemberInvited.v1"]);
+    expect(eventTypes()).toStrictEqual(["VenueCreated.v2", "MemberInvited.v2"]);
     expect(
       app.sqlite
         .prepare("SELECT venue_id, email FROM invites")
@@ -213,18 +278,31 @@ describe("Invite a Member", () => {
     ).toStrictEqual([{ venue_id: venue.id, email: "budi@example.com" }]);
   });
 
-  it("stores only a hash of the token", async () => {
-    const { app, venueObject, inviteCashier } = await venueOfAna();
+  it("stores only a hash of the token, and the token sealed in the Event", async () => {
+    const { app, venueObject, inviteCashier, deliver } = await venueOfAna();
 
     const { token } = await inviteCashier("budi@example.com");
+    await deliver();
 
     const stored = [
       ...app.sqlite.prepare("SELECT * FROM invites").all(),
+      ...app.sqlite.prepare("SELECT * FROM invite_emails").all(),
+      ...app.sqlite.prepare("SELECT * FROM handled_events").all(),
       ...venueObject.sqlite.prepare("SELECT * FROM invites").all(),
       ...venueObject.sqlite.prepare("SELECT * FROM events").all(),
+      ...venueObject.queue.sends.flat(),
     ];
 
     expect(JSON.stringify(stored)).not.toContain(token);
+    expect(
+      String(
+        venueObject.sqlite
+          .prepare(
+            "SELECT payload ->> 'sealedToken' AS sealed FROM events WHERE type = 'MemberInvited.v2'"
+          )
+          .get()?.sealed
+      )
+    ).toMatch(/^[\w-]{60,}$/u);
     expect(
       venueObject.sqlite.prepare("SELECT token_hash FROM invites").get()
         ?.token_hash
@@ -248,36 +326,72 @@ describe("Invite a Member", () => {
     expect(Date.parse(String(row?.created_at))).toBeGreaterThanOrEqual(before);
   });
 
-  it("still gives the link when email isn't set up", async () => {
-    const { signIn, inviteCashier, accept } = await venueOfAna({
-      inviteEmails: "not-set-up",
-    });
+  it("still gives the link when email isn't set up, and sends nothing", async () => {
+    const { signIn, inviteCashier, accept, deliver, inviteEmails } =
+      await venueOfAna({ inviteEmails: "not-set-up" });
 
     const sent = await inviteCashier("budi@example.com");
+    const deliveries = await deliver();
     const budi = await signIn("budi@example.com");
 
     expect(sent.email).toBe("not-set-up");
+    expect(deliveries.map((delivered) => delivered.retries)).toStrictEqual(
+      deliveries.map(() => [])
+    );
+    expect(inviteEmails()).toStrictEqual([]);
     const joined = await accept(budi, sent.token);
 
     expect(joined.status).toBe(200);
   });
 
+  it("seals nothing and sends nothing without INVITE_TOKEN_KEY, and still gives the link", async () => {
+    const {
+      venueObject,
+      signIn,
+      inviteCashier,
+      accept,
+      deliver,
+      inviteEmails,
+    } = await venueOfAna({ inviteTokenKey: false });
+
+    const sent = await inviteCashier("budi@example.com");
+    await deliver();
+
+    expect(sent.email).toBe("not-set-up");
+    expect(
+      venueObject.sqlite
+        .prepare(
+          "SELECT payload ->> 'sealedToken' AS sealed FROM events WHERE type = 'MemberInvited.v2'"
+        )
+        .get()?.sealed
+    ).toBeNull();
+    expect(inviteEmails()).toStrictEqual([]);
+
+    const joined = await accept(await signIn("budi@example.com"), sent.token);
+
+    expect(joined.status).toBe(200);
+  });
+
   it("stops emailing Invites after 20 in a UTC day, and still gives the link", async () => {
-    const { app, venue, inviteCashier } = await venueOfAna();
+    const { app, venue, inviteCashier, deliver, inviteEmails } =
+      await venueOfAna();
+
     const today = new Date().toISOString();
 
     const insert = app.sqlite.prepare(`
-      INSERT INTO invites (venue_id, id, email, role_id, token_hash, expires_at, created_at)
-      VALUES (?, ?, 'someone@example.com', 'role', ?, ?, ?)`);
+      INSERT INTO invite_emails (event_id, venue_id, claimed_at)
+      VALUES (?, ?, ?)`);
 
     for (let index = 0; index < 20; index += 1) {
-      insert.run(venue.id, `old-${index}`, `hash-${index}`, today, today);
+      insert.run(`old-${index}`, venue.id, today);
     }
 
     const sent = await inviteCashier("budi@example.com");
+    await deliver();
 
     expect(sent.email).toBe("limited");
     expect(sent.link).toMatch(/invite\?token=/u);
+    expect(inviteEmails()).toStrictEqual([]);
   });
 
   it("refuses an email that already has a pending Invite", async () => {
@@ -631,7 +745,7 @@ describe("Accept an Invite", () => {
     });
     expect(eventTypes()).toStrictEqual([
       "VenueCreated.v2",
-      "MemberInvited.v1",
+      "MemberInvited.v2",
       "MemberJoined.v1",
     ]);
 

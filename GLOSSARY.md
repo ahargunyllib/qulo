@@ -108,7 +108,7 @@ Use these words in code, events, the UI and docs. When a word under _Avoid_ show
 
 **Outbox**: The **Events** a **Venue** wrote that the queue hasn't accepted yet. Its alarm sends them on in batches, and cron wakes a **Venue** whose outbox fell behind. _Avoid_: Pending events, queue (that carries them on)
 
-**Handler**: Code that reacts to **Events** from the queue, such as the reports **Handler**. Every **Handler** must give the same result when it sees the same **Event** twice. _Avoid_: Listener, subscriber, worker
+**Handler**: Code that reacts to **Events** from the queue, such as the reports, receipts, email and cleanup **Handlers**. Every **Handler** must give the same result when it sees the same **Event** twice. _Avoid_: Listener, subscriber, worker
 
 **Dead letter**: A queue message that failed every try. Qulo keeps it in D1, with its tries and last error, until an **Operator** replays it. _Avoid_: Failed event (the **Event** is fine, its message failed), poison message
 

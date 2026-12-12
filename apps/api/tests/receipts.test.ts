@@ -21,7 +21,7 @@ import {
 import { Effect, Option, Schema } from "effect";
 import { describe, expect, it } from "vite-plus/test";
 
-import { maxStatementsPerEvent } from "../src/events/handlers.ts";
+import { maxStatementsPerEvent } from "../src/events/handler.ts";
 import type { MessageBody } from "../src/events/message.ts";
 import { maxEventsPerMessage } from "../src/events/message.ts";
 import * as Mailer from "../src/mail/mailer.ts";

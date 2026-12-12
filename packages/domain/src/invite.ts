@@ -8,6 +8,19 @@ export const InviteId = Schema.String.pipe(Schema.brand("InviteId"));
 export type InviteId = typeof InviteId.Type;
 
 /**
+ * An Invite link's token, sealed with AES-GCM under the Worker's
+ * `INVITE_TOKEN_KEY`, as base64url: the 12-byte nonce, then the ciphertext
+ * and its tag. Only a holder of the key can open it, so `MemberInvited.v2`
+ * can carry it to the `email` Handler without the token being readable in
+ * the Event log or in D1.
+ */
+export const SealedInviteToken = Schema.String.check(
+  Schema.isPattern(/^[\w-]+$/u)
+).pipe(Schema.brand("SealedInviteToken"));
+
+export type SealedInviteToken = typeof SealedInviteToken.Type;
+
+/**
  * An Invite works for 7 days after it is sent. Like a Magic link, it expires
  * on a fixed schedule, not a Venue setting (ADR 0008).
  */

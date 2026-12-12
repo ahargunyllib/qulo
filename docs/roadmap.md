@@ -20,9 +20,9 @@ From M2 onward, every **Command** writes its **Events** to the outbox, even befo
 - The **Permissions** list and the `can()` policy, with its table of tests ([ADR 0006](./adr/0006-custom-roles-with-a-built-in-owner.md)).
 - Create a **Venue**: its creator becomes the **Owner**, and setup asks every **Venue setting** known so far ([ADR 0008](./adr/0008-every-business-rule-is-a-venue-setting.md)). The `VenueObject` writes the D1 rows ([ADR 0007](./adr/0007-venue-object-writes-its-d1-rows.md)).
 - Edit **Venue settings**. Later milestones add their own settings to setup and to this page.
-- Make, edit and delete **Roles**. Invite **Members** with a **Role** and accept an **Invite**. The invite email goes straight from the Worker through the `Mailer` until M4 moves it into the `email` **Handler**.
+- Make, edit and delete **Roles**. Invite **Members** with a **Role** and accept an **Invite**. The invite email went straight from the Worker through the `Mailer` until M4 moved it into the `email` **Handler**.
 - Change a **Member**'s **Role**, remove a **Member**, and hand over the **Owner** **Role**.
-- Delete a **Venue**, and its D1 rows straight away until M4 moves that into the `cleanup` **Handler**. Delete an account: an **Owner** must hand over the **Role** or delete the **Venue** first.
+- Delete a **Venue**, and its D1 rows straight away until M4 moved that into the `cleanup` **Handler**. Delete an account: an **Owner** must hand over the **Role** or delete the **Venue** first.
 - **Exit:** two real people sign in, one invites the other with the starter Cashier **Role**, and the Cashier can't open settings.
 
 ## M2: Board
@@ -50,7 +50,7 @@ From M2 onward, every **Command** writes its **Events** to the outbox, even befo
 
 - The alarm sends events to `qulo-events`. Cron resends any that were missed.
 - ~~The consumer, the `handled_events` table and the dead-letter queue. Cloudflare never drains a dead-letter queue, so its consumer stores each failed message in D1 for a person to inspect and replay.~~ Done: an **Operator** replays **Dead letters** from a hidden page ([ADR 0011](./adr/0011-operator-pages-are-a-platform-check.md), [Dead letters](./engineering/dead-letters.md)).
-- Handlers: `reports`, `receipts`, `email` and `cleanup`. The `reports` **Handler** is done: it builds revenue, item sales, **Corrections** and table usage per **Business day** in D1 (see [Reports](./architecture.md#reports)). The `receipts` **Handler** is done: it stores each paid **Bill**'s **Receipt** and its history in D1 (see [Receipts](./architecture.md#receipts)).
+- Handlers: `reports`, `receipts`, `email` and `cleanup`. The `reports` **Handler** is done: it builds revenue, item sales, **Corrections** and table usage per **Business day** in D1 (see [Reports](./architecture.md#reports)). The `receipts` **Handler** is done: it stores each paid **Bill**'s **Receipt** and its history in D1 (see [Receipts](./architecture.md#receipts)). The `email` **Handler** is done: it sends the invite email from the **Event**, with the token sealed (see [Invite emails](./architecture.md#invite-emails)). The `cleanup` **Handler** is done: it erases a deleted **Venue**'s D1 rows, with cron's help (see [Deleting a Venue](./architecture.md#deleting-a-venue)).
 - ~~**Receipt** page with print styles and a QR code.~~ Done: a public link with a token that is hard to guess ([ADR 0012](./adr/0012-a-receipt-is-a-public-link.md)).
 - Report pages for revenue, table usage and best sellers, per **Business day**. **Corrections** count toward the **Business day** the **Venue setting** chooses, and **Balances owed**, **Write-offs** and **Tips** show apart from sales.
 - ~~CI check that merged event schemas never change.~~ Done: a JSON Schema snapshot per **Event** version in `apps/api/event-schemas` (see [Releases](./engineering/releases.md#add-an-event-version)).
