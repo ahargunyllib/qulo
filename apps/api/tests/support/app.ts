@@ -36,6 +36,16 @@ import {
   MembersOutcome,
 } from "../../src/venue/member-commands.ts";
 import {
+  ArchivedMenuCategoryOutcome,
+  ArchivedMenuItemOutcome,
+  MenuOutcome,
+  OrderedMenuCategoriesOutcome,
+  OrderedMenuItemsOutcome,
+  SavedMenuCategoryOutcome,
+  SavedMenuItemOutcome,
+} from "../../src/venue/menu-commands.ts";
+import * as Menu from "../../src/venue/menu-http.ts";
+import {
   ArchivedPackageOutcome,
   PackagesOutcome,
   SavedPackageOutcome,
@@ -158,24 +168,81 @@ export const makeApp = (options: AppOptions = {}) => {
     Layer.provide(SystemStub),
     Layer.provide(Venues.layer({ appUrl })),
     Layer.provide(Account.layer),
-    Layer.provide(Packages.layer),
-    Layer.provide(
-      Layer.succeed(Packages.PackageCommands)({
-        listPackages: (request) =>
-          Effect.promise(
-            async () => await venueObject(request.venueId).listPackages(request)
-          ).pipe(Effect.flatMap(PackagesOutcome.from)),
-        savePackage: (command) =>
-          Effect.promise(
-            async () => await venueObject(command.venueId).savePackage(command)
-          ).pipe(Effect.flatMap(SavedPackageOutcome.from)),
-        archivePackage: (command) =>
-          Effect.promise(
-            async () =>
-              await venueObject(command.venueId).archivePackage(command)
-          ).pipe(Effect.flatMap(ArchivedPackageOutcome.from)),
-      })
-    ),
+    // Packages and the Menu.
+    Layer.provide([
+      Packages.layer.pipe(
+        Layer.provide(
+          Layer.succeed(Packages.PackageCommands)({
+            listPackages: (request) =>
+              Effect.promise(
+                async () =>
+                  await venueObject(request.venueId).listPackages(request)
+              ).pipe(Effect.flatMap(PackagesOutcome.from)),
+            savePackage: (command) =>
+              Effect.promise(
+                async () =>
+                  await venueObject(command.venueId).savePackage(command)
+              ).pipe(Effect.flatMap(SavedPackageOutcome.from)),
+            archivePackage: (command) =>
+              Effect.promise(
+                async () =>
+                  await venueObject(command.venueId).archivePackage(command)
+              ).pipe(Effect.flatMap(ArchivedPackageOutcome.from)),
+          })
+        )
+      ),
+      Menu.layer.pipe(
+        Layer.provide(
+          Layer.succeed(Menu.MenuCommands)({
+            listMenu: (request) =>
+              Effect.promise(
+                async () => await venueObject(request.venueId).listMenu(request)
+              ).pipe(Effect.flatMap(MenuOutcome.from)),
+            saveMenuCategory: (command) =>
+              Effect.promise(
+                async () =>
+                  await venueObject(command.venueId).saveMenuCategory(command)
+              ).pipe(Effect.flatMap(SavedMenuCategoryOutcome.from)),
+            archiveMenuCategory: (command) =>
+              Effect.promise(
+                async () =>
+                  await venueObject(command.venueId).archiveMenuCategory(
+                    command
+                  )
+              ).pipe(Effect.flatMap(ArchivedMenuCategoryOutcome.from)),
+            reorderMenuCategories: (command) =>
+              Effect.promise(
+                async () =>
+                  await venueObject(command.venueId).reorderMenuCategories(
+                    command
+                  )
+              ).pipe(Effect.flatMap(OrderedMenuCategoriesOutcome.from)),
+            saveMenuItem: (command) =>
+              Effect.promise(
+                async () =>
+                  await venueObject(command.venueId).saveMenuItem(command)
+              ).pipe(Effect.flatMap(SavedMenuItemOutcome.from)),
+            archiveMenuItem: (command) =>
+              Effect.promise(
+                async () =>
+                  await venueObject(command.venueId).archiveMenuItem(command)
+              ).pipe(Effect.flatMap(ArchivedMenuItemOutcome.from)),
+            reorderMenuItems: (command) =>
+              Effect.promise(
+                async () =>
+                  await venueObject(command.venueId).reorderMenuItems(command)
+              ).pipe(Effect.flatMap(OrderedMenuItemsOutcome.from)),
+            setMenuItemAvailability: (command) =>
+              Effect.promise(
+                async () =>
+                  await venueObject(command.venueId).setMenuItemAvailability(
+                    command
+                  )
+              ).pipe(Effect.flatMap(SavedMenuItemOutcome.from)),
+          })
+        )
+      ),
+    ]),
     Layer.provide(Rates.layer),
     Layer.provide(
       Layer.succeed(Rates.RateCommands)({

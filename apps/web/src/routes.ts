@@ -52,6 +52,13 @@ export const AppRoute = Route.union({
   VenuePackages: Route.make("/venues/:venueId/packages", {
     params: { venueId: Schema.String },
   }),
+  /**
+   * The Menu of a Venue, for a Member who can change it or mark Menu items
+   * sold out.
+   */
+  VenueMenu: Route.make("/venues/:venueId/menu", {
+    params: { venueId: Schema.String },
+  }),
   /** The Rate rules and Special dates of a Venue, for a Member who can manage them. */
   VenueRates: Route.make("/venues/:venueId/rates", {
     params: { venueId: Schema.String },

@@ -56,6 +56,24 @@ import {
   RemoveMember,
 } from "./venue/member-commands.ts";
 import {
+  ArchivedMenuCategoryOutcome,
+  ArchivedMenuItemOutcome,
+  ArchiveMenuCategory,
+  ArchiveMenuItem,
+  ListMenu,
+  MenuOutcome,
+  OrderedMenuCategoriesOutcome,
+  OrderedMenuItemsOutcome,
+  ReorderMenuCategories,
+  ReorderMenuItems,
+  SavedMenuCategoryOutcome,
+  SavedMenuItemOutcome,
+  SaveMenuCategory,
+  SaveMenuItem,
+  SetMenuItemAvailability,
+} from "./venue/menu-commands.ts";
+import * as Menu from "./venue/menu-http.ts";
+import {
   ArchivedPackageOutcome,
   ArchivePackage,
   ListPackages,
@@ -253,6 +271,82 @@ export default Cloudflare.Worker(
                   .pipe(
                     Effect.orDie,
                     Effect.flatMap(ArchivedPackageOutcome.from)
+                  ),
+            })
+          ),
+          Layer.provide(Menu.layer),
+          Layer.provide(
+            Layer.succeed(Menu.MenuCommands)({
+              listMenu: (request) =>
+                venues
+                  .getByName(request.venueId)
+                  .listMenu(Schema.encodeSync(ListMenu)(request))
+                  .pipe(Effect.orDie, Effect.flatMap(MenuOutcome.from)),
+              saveMenuCategory: (command) =>
+                venues
+                  .getByName(command.venueId)
+                  .saveMenuCategory(
+                    Schema.encodeSync(SaveMenuCategory)(command)
+                  )
+                  .pipe(
+                    Effect.orDie,
+                    Effect.flatMap(SavedMenuCategoryOutcome.from)
+                  ),
+              archiveMenuCategory: (command) =>
+                venues
+                  .getByName(command.venueId)
+                  .archiveMenuCategory(
+                    Schema.encodeSync(ArchiveMenuCategory)(command)
+                  )
+                  .pipe(
+                    Effect.orDie,
+                    Effect.flatMap(ArchivedMenuCategoryOutcome.from)
+                  ),
+              reorderMenuCategories: (command) =>
+                venues
+                  .getByName(command.venueId)
+                  .reorderMenuCategories(
+                    Schema.encodeSync(ReorderMenuCategories)(command)
+                  )
+                  .pipe(
+                    Effect.orDie,
+                    Effect.flatMap(OrderedMenuCategoriesOutcome.from)
+                  ),
+              saveMenuItem: (command) =>
+                venues
+                  .getByName(command.venueId)
+                  .saveMenuItem(Schema.encodeSync(SaveMenuItem)(command))
+                  .pipe(
+                    Effect.orDie,
+                    Effect.flatMap(SavedMenuItemOutcome.from)
+                  ),
+              archiveMenuItem: (command) =>
+                venues
+                  .getByName(command.venueId)
+                  .archiveMenuItem(Schema.encodeSync(ArchiveMenuItem)(command))
+                  .pipe(
+                    Effect.orDie,
+                    Effect.flatMap(ArchivedMenuItemOutcome.from)
+                  ),
+              reorderMenuItems: (command) =>
+                venues
+                  .getByName(command.venueId)
+                  .reorderMenuItems(
+                    Schema.encodeSync(ReorderMenuItems)(command)
+                  )
+                  .pipe(
+                    Effect.orDie,
+                    Effect.flatMap(OrderedMenuItemsOutcome.from)
+                  ),
+              setMenuItemAvailability: (command) =>
+                venues
+                  .getByName(command.venueId)
+                  .setMenuItemAvailability(
+                    Schema.encodeSync(SetMenuItemAvailability)(command)
+                  )
+                  .pipe(
+                    Effect.orDie,
+                    Effect.flatMap(SavedMenuItemOutcome.from)
                   ),
             })
           ),

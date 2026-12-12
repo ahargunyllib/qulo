@@ -36,7 +36,8 @@ Defaults fit Indonesian venues: prices in rupiah, the Asia/Jakarta time zone, an
 - See every **Member** with their **Role**, change a **Member**'s **Role**, or remove a **Member**. The **Owner** can't be removed or given another **Role**.
 - Set up **Table types**, **Tables**, **Rate rules**, **Special dates** and **Packages**. Setup gives each **Table type** one hourly rate for the whole week, Rp30,000 suggested (Proposed). On the Rates page, a **Member** with the `manage-rates` **Permission** splits the week into **Time windows** for day and night rates, and adds **Special dates**, each with its own **Time windows**. A **Table type** added later gets its rate in the same form. Saving is refused while any minute has no rate or more than one, and the times are named. A change to **Rate rules** prices **Sessions** from then on and never reprices a stopped **Session**. Setup suggests one **Table type**, Regular, with four **Tables** named 1 to 4, which the **Venue** can change. Removing a **Table** or **Table type** archives it, so past **Sessions** still name it.
 - A **Package** has a name, one **Table type**, a play time from 1 minute to 24 hours, a price, and an hourly rate for time played past it, used when the **Venue** prices that time at the **Package**'s own hourly rate. Left blank, that rate is the **Package**'s price per hour. A **Venue** starts with no **Packages**: setup doesn't ask for them. Archiving a **Package** hides it for new **Sessions**, and **Sessions** that already started keep the terms they copied. (Proposed, waiting for the owner: the limits, the blank rate and no **Packages** in setup.)
-- Set up **Menu items** in categories, and the **Payment methods** the **Venue** accepts.
+- Set up the Menu on the Menu page: **Menu categories**, such as Drinks, and the **Menu items** in them. A **Menu item** has a name, one **Menu category**, a price in whole rupiah and an "available" toggle. The **Venue** puts its **Menu categories** in order, and the **Menu items** of each. Names are unique among the active **Menu categories**, and among all the active **Menu items** of the **Venue**, compared without case. Archiving a **Menu item** takes it off the Menu, and past **Orders** still name it. A **Menu category** with active **Menu items** can't be archived, and the refusal names them. A **Venue** starts with no Menu: setup doesn't ask for one. Changing the Menu needs `manage-menu`, and any **Member** can read it. A name holds up to 40 characters, and a price up to Rp100,000,000.
+- Set up the **Payment methods** the **Venue** accepts.
 
 ### Run the floor
 
@@ -57,7 +58,7 @@ Defaults fit Indonesian venues: prices in rupiah, the Asia/Jakarta time zone, an
 
 - Add **Orders** to a running **Session**, with a quantity and a note.
 - Void an **Order** while its **Session** is still unpaid.
-- Mark a **Menu item** as unavailable when it sells out.
+- Mark a **Menu item** sold out when it runs out, and available again when it is back. It needs `set-menu-availability`, which the Cashier **Role** starts with. The Menu page has the button now, and the places that add **Orders** will have it too. A sold-out **Menu item** can't be ordered.
 
 ### Check out
 

@@ -1205,3 +1205,23 @@ select.input {
   font-size: 1rem;
   resize: vertical;
 }
+
+/* Menu */
+
+.menu-item-terms {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Solid, like the Board's status badge, so it reads in light and dark. */
+.menu-sold-out {
+  padding: 0.125rem 0.5rem;
+  border-radius: 999px;
+  background: var(--warning);
+  color: var(--warning-text);
+  font-size: 0.875rem;
+  font-weight: 600;
+}

@@ -10,6 +10,7 @@ import { InvitePage } from "../pages/invite.ts";
 import { VenueDeletePage } from "../pages/venue-delete.ts";
 import { VenueInvitesPage } from "../pages/venue-invites.ts";
 import { VenueMembersPage } from "../pages/venue-members.ts";
+import { VenueMenuPage } from "../pages/venue-menu.ts";
 import { VenuePackagesPage } from "../pages/venue-packages.ts";
 import { VenueRatesPage } from "../pages/venue-rates.ts";
 import { VenueRolesPage } from "../pages/venue-roles.ts";
@@ -71,6 +72,11 @@ const pageFor = (
         }),
       VenuePackages: ({ params }) =>
         VenuePackagesPage(h, {
+          key: params.venueId,
+          props: { venueId: params.venueId },
+        }),
+      VenueMenu: ({ params }) =>
+        VenueMenuPage(h, {
           key: params.venueId,
           props: { venueId: params.venueId },
         }),

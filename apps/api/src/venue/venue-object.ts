@@ -70,6 +70,31 @@ import {
   removeMember,
 } from "./member-commands.ts";
 import {
+  ArchivedMenuCategoryOutcome,
+  ArchivedMenuItemOutcome,
+  ArchiveMenuCategory,
+  archiveMenuCategory,
+  ArchiveMenuItem,
+  archiveMenuItem,
+  ListMenu,
+  listMenu,
+  MenuOutcome,
+  OrderedMenuCategoriesOutcome,
+  OrderedMenuItemsOutcome,
+  ReorderMenuCategories,
+  reorderMenuCategories,
+  ReorderMenuItems,
+  reorderMenuItems,
+  SavedMenuCategoryOutcome,
+  SavedMenuItemOutcome,
+  SaveMenuCategory,
+  saveMenuCategory,
+  SaveMenuItem,
+  saveMenuItem,
+  SetMenuItemAvailability,
+  setMenuItemAvailability,
+} from "./menu-commands.ts";
+import {
   ArchivedPackageOutcome,
   ArchivePackage,
   archivePackage,
@@ -183,6 +208,11 @@ const decodeReorderTables = Schema.decodeUnknownEffect(ReorderTables);
 const decodeListPackages = Schema.decodeUnknownEffect(ListPackages);
 const decodeSavePackage = Schema.decodeUnknownEffect(SavePackage);
 const decodeArchivePackage = Schema.decodeUnknownEffect(ArchivePackage);
+const decodeListMenu = Schema.decodeUnknownEffect(ListMenu);
+const decodeSaveMenuCategory = Schema.decodeUnknownEffect(SaveMenuCategory);
+const decodeSaveMenuItem = Schema.decodeUnknownEffect(SaveMenuItem);
+const decodeArchiveMenuItem = Schema.decodeUnknownEffect(ArchiveMenuItem);
+const decodeReorderMenuItems = Schema.decodeUnknownEffect(ReorderMenuItems);
 const decodeListRates = Schema.decodeUnknownEffect(ListRates);
 const decodeSaveRateRules = Schema.decodeUnknownEffect(SaveRateRules);
 const decodeSaveSpecialDate = Schema.decodeUnknownEffect(SaveSpecialDate);
@@ -197,6 +227,17 @@ const decodeClearReservation = Schema.decodeUnknownEffect(ClearReservation);
 
 const decodeOverrideSessionTimes =
   Schema.decodeUnknownEffect(OverrideSessionTimes);
+
+const decodeArchiveMenuCategory =
+  Schema.decodeUnknownEffect(ArchiveMenuCategory);
+
+const decodeReorderMenuCategories = Schema.decodeUnknownEffect(
+  ReorderMenuCategories
+);
+
+const decodeSetMenuItemAvailability = Schema.decodeUnknownEffect(
+  SetMenuItemAvailability
+);
 
 declare global {
   /** workerd's pair for a WebSocket auto-response: a global with no import. */
@@ -573,6 +614,75 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
             Effect.orDie,
             Effect.flatMap(archivePackage),
             ArchivedPackageOutcome.to,
+            afterCall,
+            Effect.provide(services)
+          ),
+        /** Each Menu call answers an encoded outcome: its value, or why it was refused. */
+        listMenu: (request: typeof ListMenu.Encoded) =>
+          decodeListMenu(request).pipe(
+            Effect.orDie,
+            Effect.flatMap(listMenu),
+            MenuOutcome.to,
+            afterCall,
+            Effect.provide(services)
+          ),
+        saveMenuCategory: (command: typeof SaveMenuCategory.Encoded) =>
+          decodeSaveMenuCategory(command).pipe(
+            Effect.orDie,
+            Effect.flatMap(saveMenuCategory),
+            SavedMenuCategoryOutcome.to,
+            afterCall,
+            Effect.provide(services)
+          ),
+        archiveMenuCategory: (command: typeof ArchiveMenuCategory.Encoded) =>
+          decodeArchiveMenuCategory(command).pipe(
+            Effect.orDie,
+            Effect.flatMap(archiveMenuCategory),
+            ArchivedMenuCategoryOutcome.to,
+            afterCall,
+            Effect.provide(services)
+          ),
+        reorderMenuCategories: (
+          command: typeof ReorderMenuCategories.Encoded
+        ) =>
+          decodeReorderMenuCategories(command).pipe(
+            Effect.orDie,
+            Effect.flatMap(reorderMenuCategories),
+            OrderedMenuCategoriesOutcome.to,
+            afterCall,
+            Effect.provide(services)
+          ),
+        saveMenuItem: (command: typeof SaveMenuItem.Encoded) =>
+          decodeSaveMenuItem(command).pipe(
+            Effect.orDie,
+            Effect.flatMap(saveMenuItem),
+            SavedMenuItemOutcome.to,
+            afterCall,
+            Effect.provide(services)
+          ),
+        archiveMenuItem: (command: typeof ArchiveMenuItem.Encoded) =>
+          decodeArchiveMenuItem(command).pipe(
+            Effect.orDie,
+            Effect.flatMap(archiveMenuItem),
+            ArchivedMenuItemOutcome.to,
+            afterCall,
+            Effect.provide(services)
+          ),
+        reorderMenuItems: (command: typeof ReorderMenuItems.Encoded) =>
+          decodeReorderMenuItems(command).pipe(
+            Effect.orDie,
+            Effect.flatMap(reorderMenuItems),
+            OrderedMenuItemsOutcome.to,
+            afterCall,
+            Effect.provide(services)
+          ),
+        setMenuItemAvailability: (
+          command: typeof SetMenuItemAvailability.Encoded
+        ) =>
+          decodeSetMenuItemAvailability(command).pipe(
+            Effect.orDie,
+            Effect.flatMap(setMenuItemAvailability),
+            SavedMenuItemOutcome.to,
             afterCall,
             Effect.provide(services)
           ),

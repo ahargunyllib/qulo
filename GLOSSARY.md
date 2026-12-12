@@ -68,7 +68,9 @@ Use these words in code, events, the UI and docs. When a word under _Avoid_ show
 
 ## Food, drinks and money
 
-**Menu item**: Something sold besides table time, with a category, a price and an "available" toggle. _Avoid_: Product, SKU, F&B (in code)
+**Menu item**: Something sold besides table time, with one **Menu category**, a price and an "available" toggle. One that isn't available is "sold out" until it is marked available again. An **Order** copies its price, so a new price never changes an **Order**. Archiving takes it off the Menu, and past **Orders** still name it. _Avoid_: Product, SKU, F&B (in code), unavailable (say sold out in the UI)
+
+**Menu category**: A named group of **Menu items**, such as Drinks or Food. Each **Venue** keeps its own list, in its own order. One with active **Menu items** can't be archived. _Avoid_: Category (alone, in code), section, Table type (that groups **Tables**)
 
 **Order**: One **Menu item** with a quantity and an optional note, added to a **Session**. The price is copied when the **Order** is added. A voided **Order** stays on record but is not billed. _Avoid_: Line item, cart item
 

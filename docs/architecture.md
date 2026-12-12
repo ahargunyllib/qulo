@@ -94,7 +94,7 @@ The `events` table in each venue's SQLite is append-only. It is the audit log an
 | --- | --- |
 | Venue | `VenueCreated`, `VenueSettingsChanged`, `OwnerHandedOver`, `VenueDeleted` |
 | Roles and Members | `RoleSaved`, `RoleDeleted`, `MemberInvited`, `InviteRevoked`, `MemberJoined`, `MemberRoleChanged`, `MemberRemoved` |
-| Setup | `TableTypeSaved`, `TableTypeArchived`, `TableSaved`, `TableArchived`, `TablesReordered`, `RateRulesChanged`, `SpecialDateSaved`, `SpecialDateRemoved`, `PackageSaved`, `PackageArchived`, `MenuItemSaved`, `MenuItemAvailabilityChanged` |
+| Setup | `TableTypeSaved`, `TableTypeArchived`, `TableSaved`, `TableArchived`, `TablesReordered`, `RateRulesChanged`, `SpecialDateSaved`, `SpecialDateRemoved`, `PackageSaved`, `PackageArchived`, `MenuCategorySaved`, `MenuCategoryArchived`, `MenuCategoriesReordered`, `MenuItemSaved`, `MenuItemArchived`, `MenuItemsReordered`, `MenuItemAvailabilityChanged` |
 | Floor | `TableReserved`, `TableReservationCleared`, `SessionStarted`, `SessionMoved`, `SessionStopped`, `SessionTimesOverridden` |
 | Orders | `OrderAdded`, `OrderVoided`, `OrderOverridden` |
 | Checkout | `DiscountApplied`, `LineOverridden`, `PaymentRecorded`, `BillPaid`, `BalanceOwedRecorded`, `WriteOffRecorded`, `BalanceOwedPaid` |
@@ -106,7 +106,7 @@ Every type ends in `.v1`. A merged event version never changes. A breaking chang
 
 ### Events after M2
 
-These are the **Events** a **Venue** writes at the end of M2, the **Board**. Each one is in the `VenueEvent` union in `packages/domain/src/event.ts`, where its comment gives the details. Every **Command** that changes state writes at least one of them in the same transaction, with `sent_at` null, so the log is complete from the first **Session**. `apps/api/tests/outbox.test.ts` checks this for every `VenueObject` method. See [Testing](#testing).
+These are the **Events** a **Venue** writes at the end of M2, the **Board**, and those M3 has added so far. Each one is in the `VenueEvent` union in `packages/domain/src/event.ts`, where its comment gives the details. Every **Command** that changes state writes at least one of them in the same transaction, with `sent_at` null, so the log is complete from the first **Session**. `apps/api/tests/outbox.test.ts` checks this for every `VenueObject` method. See [Testing](#testing).
 
 | Area | Event | Meaning |
 | --- | --- | --- |
@@ -132,6 +132,13 @@ These are the **Events** a **Venue** writes at the end of M2, the **Board**. Eac
 | Setup | `SpecialDateRemoved.v1` | A **Member** removed a **Special date**, so the weekly windows price its date again. |
 | Setup | `PackageSaved.v1` | A **Member** added or edited a **Package**. A **Session** copies its terms when it starts. |
 | Setup | `PackageArchived.v1` | A **Member** archived a **Package**, so new **Sessions** can't start with it. |
+| Setup | `MenuCategorySaved.v1` | A **Member** added a **Menu category**, last in the order, or renamed one. |
+| Setup | `MenuCategoryArchived.v1` | A **Member** archived a **Menu category** that no active **Menu item** was in. |
+| Setup | `MenuCategoriesReordered.v1` | A **Member** put the active **Menu categories** in a new order. |
+| Setup | `MenuItemSaved.v1` | A **Member** added a **Menu item**, available and last in the order, or edited its name, **Menu category** or price. |
+| Setup | `MenuItemArchived.v1` | A **Member** archived a **Menu item**, so it can't be ordered. Past **Orders** still name it. |
+| Setup | `MenuItemsReordered.v1` | A **Member** put the active **Menu items** in a new order. |
+| Setup | `MenuItemAvailabilityChanged.v1` | A **Member** marked a **Menu item** sold out or available again. |
 | Floor | `TableReserved.v1` | A **Member** set a **Table**'s Reserved flag, or changed its note. |
 | Floor | `TableReservationCleared.v1` | A **Table**'s Reserved flag was cleared, by hand or by a **Session** starting or moving onto it. |
 | Floor | `SessionStarted.v1` | A **Member** started an **Open session** or a **Package session** on a Free **Table**. |
@@ -180,7 +187,7 @@ Every query on venue data in D1 is scoped by a `venue_id` that comes from a chec
 | `rate_rules` | each Table type's Rate rules, one row per version: the weekly Time windows and the Special dates as JSON, and when the version was saved. A save adds a version and never changes an older one. The current Rate rules are the highest version. A Table type with no row has no Rate rules yet, and no Session can start on its Tables. See [Rate rules](#rate-rules). |
 | `packages` | name, **Table type**, minutes, price, the hourly rate after the **Package**, and when it was archived |
 | `tables` | name, **Table type**, its place in the **Board**'s order, and when it was archived. The Reserved flag: when it was set, and its optional note, both null when the **Table** isn't Reserved. |
-| `menu_categories`, `menu_items` | the menu, with prices and the available flag |
+| `menu_categories`, `menu_items` | each **Menu category**'s name, its place in the Menu's order, and when it was archived. Each **Menu item**'s name, **Menu category**, price in whole rupiah, available flag, place in the order, and when it was archived. See [The Menu](#the-menu). |
 | `sessions` | kind (open or package), the **Package**'s id, name and terms for a **Package session**, started at and by, stopped at and by. At the stop: the pricing settings then, the minutes played and billed, and the table time. A stopped **Session** with no paid **Bill** is awaiting payment. See [Sessions and the Board](#sessions-and-the-board). |
 | `segments` | session, its place in the **Session**, **Table**, the **Table**'s **Table type** and that type's **Rate rules** version when it started, started at, ended at. A **Table** has at most one running **Segment**, enforced by a unique partial index. |
 | `orders` | session, menu item, quantity, price copy, note, voided at |
@@ -201,6 +208,14 @@ Removing a **Table** or a **Table type** archives it: its row stays, with `archi
 A **Package session** copies its **Package**'s terms (`PackageTerms`: **Table type**, minutes, price and hourly rate) when it starts, so editing or archiving a **Package** never changes a running or past **Session**. Archiving a **Package** sets `archived_at`, and the start-**Session** picker skips it. A **Package**'s name is unique among the active **Packages** of its **Table type**, compared without case after trimming. A **Package** of an archived **Table type** is hidden with it. Only the `VenueObject` reads **Packages**, so they have no D1 copy, and their **Events** never wait in `d1_behind`. Changing them needs the `manage-rates` **Permission**.
 
 The **Owner** is built in, so it has no row in either `roles` table. A **Member** whose Role id is `owner` is the **Owner**. Handing over the **Owner** **Role** changes two `members` rows and the `venue` row in one transaction, so a **Venue** always has exactly one **Owner**. A **Member** who leaves or is removed loses their `members` row, so the `VenueObject` refuses their next **Command**, and the D1 copy hides the **Venue** from them as soon as it catches up. `MemberRemoved` covers both: when its actor is the **Member**, they left. A **Role**'s name is unique in its **Venue**, compared without case after trimming, and no **Role** may take the name Owner. A change to a **Role**'s **Permissions** applies to its **Members** from their next request, because the `VenueObject` reads the actor's **Role** from its own tables for every **Command**.
+
+### The Menu
+
+The Menu page reads the Menu: every active **Menu category** in the **Venue**'s order, and every active **Menu item** in one order across the **Venue**, which each **Menu category** shows its items in. Any **Member** can read it, through the `ViewMenu` action of `can()`, because adding **Orders** needs it. Save, archive and reorder of **Menu categories** and **Menu items** need `manage-menu`. Marking a **Menu item** sold out or available needs `set-menu-availability`, which the Cashier starter **Role** holds. The Worker checks `can()` against the D1 copy, and the `VenueObject` checks it again against its own tables. Each change is one **Command** that writes its rows and one **Event** in one transaction, and a change that changes nothing writes neither.
+
+Names are unique among the active **Menu categories**, and among the active **Menu items** of the whole **Venue**, whatever their **Menu category**, compared without case after trimming. A new **Menu category** or **Menu item** goes last in the order, and a **Menu item** moved to another **Menu category** goes last there. Reorder sends every active **Menu category**, or every active **Menu item**, in its new place, so a list read before someone else's change is refused instead of guessed at. Removing archives: the row stays, with `archived_at` set, so past **Orders** still name their **Menu items**. A **Menu category** with active **Menu items** can't be archived, and the refusal names them. Availability is set apart from Save, so a **Member** with only `manage-menu` never marks a **Menu item** sold out, and an edit keeps a sold-out **Menu item** sold out. A new **Venue** starts with no Menu: setup doesn't ask for one.
+
+An **Order** will copy its **Menu item**'s name and price when it is added (#79), so editing or archiving a **Menu item** never changes an **Order**. Only the `VenueObject` reads the Menu, so it has no D1 copy and its **Events** never wait in `d1_behind`. The **Board** doesn't show the Menu yet, so a Menu change pushes nothing to the tablets.
 
 ### Rate rules
 

@@ -92,6 +92,11 @@ interface Actions {
   readonly ManageRates: object;
   readonly ManageMenu: object;
   readonly SetMenuAvailability: object;
+  /**
+   * See the Menu: every active Menu category and Menu item. Any Member may,
+   * since adding Orders needs it; it changes nothing.
+   */
+  readonly ViewMenu: object;
   readonly ReserveTable: object;
   /**
    * See the Board: every Table, its Table status and the Sessions awaiting
@@ -261,6 +266,9 @@ const rules: Rules = {
   ManageRates: (actor) => [needs(actor, "manage-rates")],
   ManageMenu: (actor) => [needs(actor, "manage-menu")],
   SetMenuAvailability: (actor) => [needs(actor, "set-menu-availability")],
+  ViewMenu: (actor) => [
+    when(actor.role === "user", { reason: "not-a-member" }),
+  ],
   ReserveTable: (actor) => [needs(actor, "reserve-tables")],
   ViewBoard: (actor) => [
     when(actor.role === "user", { reason: "not-a-member" }),

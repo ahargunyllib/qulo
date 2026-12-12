@@ -47,7 +47,8 @@ export const permissionDescriptions: Readonly<Record<Permission, string>> = {
   "manage-members": "Change a Member's Role and remove Members.",
   "manage-tables": "Add, edit and remove Table types and Tables.",
   "manage-rates": "Change Rate rules, Special dates and Packages.",
-  "manage-menu": "Add and edit Menu items and categories.",
+  "manage-menu":
+    "Add, edit, reorder and archive Menu items and Menu categories.",
   "set-menu-availability": "Mark a Menu item as sold out or available.",
   "reserve-tables": "Mark a Table as reserved and clear it.",
   "start-sessions": "Start a Session on a free Table.",
