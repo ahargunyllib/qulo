@@ -178,7 +178,7 @@ export const loadVenueFacts = Effect.fn("VenueObject.loadVenueFacts")(
  * Whether the object holds a Venue that wasn't deleted. Asks nothing of its
  * tables once they are erased.
  */
-const venueStands = Effect.fn("VenueObject.venueStands")(function* () {
+export const venueStands = Effect.fn("VenueObject.venueStands")(function* () {
   const storage = yield* VenueStorage;
 
   if (yield* storage.erased) {

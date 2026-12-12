@@ -318,6 +318,8 @@ export const makeVenueObject = (
     /** The encoded outcome, as the real object answers over RPC. */
     deleteVenue: async (command: DeleteVenue) =>
       await run(Deletion.DeletedVenueOutcome.to(Deletion.deleteVenue(command))),
+    expireDemoVenue: async (command: Deletion.ExpireDemoVenue) =>
+      await run(Deletion.expireDemoVenue(command)),
     /**
      * The server clock: `set` fixes it at an instant, `advance` moves it on
      * by minutes, and `real` gives it back to the real time.

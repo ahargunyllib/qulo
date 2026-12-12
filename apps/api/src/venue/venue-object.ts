@@ -79,6 +79,9 @@ import {
   DeletedVenueOutcome,
   DeleteVenue,
   deleteVenue,
+  DemoVenueExpiry,
+  ExpireDemoVenue,
+  expireDemoVenue,
 } from "./delete-venue.ts";
 import {
   CreateDemoVenue,
@@ -276,6 +279,8 @@ const decodeRemoveMember = Schema.decodeUnknownEffect(RemoveMember);
 const decodeLeaveVenue = Schema.decodeUnknownEffect(LeaveVenue);
 const decodeHandOverOwner = Schema.decodeUnknownEffect(HandOverOwner);
 const decodeDeleteVenue = Schema.decodeUnknownEffect(DeleteVenue);
+const decodeExpireDemoVenue = Schema.decodeUnknownEffect(ExpireDemoVenue);
+const encodeDemoVenueExpiry = Schema.encodeEffect(DemoVenueExpiry);
 const decodeListTables = Schema.decodeUnknownEffect(ListTables);
 const decodeSaveTableType = Schema.decodeUnknownEffect(SaveTableType);
 const decodeArchiveTableType = Schema.decodeUnknownEffect(ArchiveTableType);
@@ -693,6 +698,18 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
             DeletedVenueOutcome.to,
             afterCall,
             Effect.provide(services)
+          ),
+        /**
+         * Cron's call: deletes the Demo venue if its expiry passed. Never
+         * refused, so any failure is a bug or an outage.
+         */
+        expireDemoVenue: (command: typeof ExpireDemoVenue.Encoded) =>
+          decodeExpireDemoVenue(command).pipe(
+            Effect.flatMap(expireDemoVenue),
+            Effect.flatMap(encodeDemoVenueExpiry),
+            afterCall,
+            Effect.provide(services),
+            Effect.orDie
           ),
         /** Each Table call answers an encoded outcome: its value, or why it was refused. */
         listTables: (request: typeof ListTables.Encoded) =>

@@ -3,6 +3,7 @@ import {
   confirmsVenueName,
   CorrelationId,
   EventId,
+  ownerRoleId,
   UserId,
   VenueDeleted,
   VenueId,
@@ -24,6 +25,7 @@ import {
   requireVenue,
   VenueAlarm,
   VenueGone,
+  venueStands,
 } from "./commands.ts";
 
 /**
@@ -44,42 +46,19 @@ export class WrongVenueName extends Schema.TaggedError<WrongVenueName>()(
 ) {}
 
 /**
- * Delete Venue. Checks `can()`, then the typed name. Then, in one
- * transaction, drops every D1 write still behind, writes `VenueDeleted.v1`
- * and marks the Venue deleted, so every later Command and read is refused as
- * not found. Then it deletes the Venue's D1 rows and erases the storage. If
- * D1 fails, the alarm finishes both.
+ * In one transaction, drops every D1 write still behind, writes
+ * `VenueDeleted.v1` and marks the Venue deleted, so every later Command and
+ * read is refused as not found. Then it deletes the Venue's D1 rows and
+ * erases the storage. If D1 fails, the alarm finishes both.
  */
-export const deleteVenue = Effect.fn("VenueObject.deleteVenue")(function* (
-  command: DeleteVenue
-) {
+const removeVenue = Effect.fn("VenueObject.removeVenue")(function* (command: {
+  readonly venueId: VenueId;
+  readonly actorId: UserId;
+  readonly correlationId: CorrelationId;
+}) {
   const sql = yield* SqlClient.SqlClient;
   const random = yield* SecureRandom.SecureRandom;
   const alarm = yield* VenueAlarm;
-
-  yield* Effect.annotateLogsScoped({
-    venue_id: command.venueId,
-    actor_id: command.actorId,
-    correlation_id: command.correlationId,
-    command: "DeleteVenue",
-  });
-
-  const actor = yield* actorOf(command.actorId);
-
-  yield* refuseUnless(
-    can(actor, { _tag: "DeleteVenue" }, yield* loadVenueFacts())
-  );
-
-  const venue = yield* SqlSchema.findOne({
-    Request: Schema.Void,
-    Result: Schema.Struct({ name: VenueName }),
-    execute: () => sql`SELECT name FROM venue`,
-  })(undefined);
-
-  if (!confirmsVenueName(command.typedName, venue.name)) {
-    return yield* new WrongVenueName();
-  }
-
   const now = yield* DateTime.now;
 
   const event = VenueDeleted.make({
@@ -111,6 +90,41 @@ export const deleteVenue = Effect.fn("VenueObject.deleteVenue")(function* (
   yield* catchUpD1();
 
   return command.venueId;
+});
+
+/**
+ * Delete Venue. Checks `can()`, then the typed name, then removes the
+ * Venue.
+ */
+export const deleteVenue = Effect.fn("VenueObject.deleteVenue")(function* (
+  command: DeleteVenue
+) {
+  const sql = yield* SqlClient.SqlClient;
+
+  yield* Effect.annotateLogsScoped({
+    venue_id: command.venueId,
+    actor_id: command.actorId,
+    correlation_id: command.correlationId,
+    command: "DeleteVenue",
+  });
+
+  const actor = yield* actorOf(command.actorId);
+
+  yield* refuseUnless(
+    can(actor, { _tag: "DeleteVenue" }, yield* loadVenueFacts())
+  );
+
+  const venue = yield* SqlSchema.findOne({
+    Request: Schema.Void,
+    Result: Schema.Struct({ name: VenueName }),
+    execute: () => sql`SELECT name FROM venue`,
+  })(undefined);
+
+  if (!confirmsVenueName(command.typedName, venue.name)) {
+    return yield* new WrongVenueName();
+  }
+
+  return yield* removeVenue(command);
 }, Effect.scoped);
 
 /** Any refusal Delete Venue can answer with, besides the Venue's id. */
@@ -159,3 +173,76 @@ export const DeletedVenueOutcome = {
       )
     ),
 };
+
+/**
+ * Expire Demo venue: cron deletes a Demo venue whose expiry passed, in its
+ * Owner's name, through the same path as Delete Venue. Anything else is left
+ * alone, so a real Venue or a Demo venue with time left never goes.
+ */
+export class ExpireDemoVenue extends Schema.Class<ExpireDemoVenue>(
+  "ExpireDemoVenue"
+)({
+  venueId: VenueId,
+  correlationId: CorrelationId,
+}) {}
+
+/**
+ * What Expire Demo venue did: `deleted` it now, found it already `gone`, or
+ * found it `kept`, as a real Venue or a Demo venue with time left.
+ */
+export const DemoVenueExpiry = Schema.Literals(["deleted", "gone", "kept"]);
+
+export type DemoVenueExpiry = typeof DemoVenueExpiry.Type;
+
+/** Expire Demo venue. Asking twice deletes it once and then answers `gone`. */
+export const expireDemoVenue = Effect.fn("VenueObject.expireDemoVenue")(
+  function* (command: ExpireDemoVenue) {
+    const sql = yield* SqlClient.SqlClient;
+
+    yield* Effect.annotateLogsScoped({
+      venue_id: command.venueId,
+      correlation_id: command.correlationId,
+      command: "ExpireDemoVenue",
+    });
+
+    if (!(yield* venueStands())) {
+      return "gone" as const;
+    }
+
+    const venue = yield* SqlSchema.findOne({
+      Request: Schema.Void,
+      Result: Schema.Struct({
+        demo: Schema.Number,
+        expiresAt: Schema.NullOr(Schema.String),
+      }),
+      execute: () => sql`SELECT demo, expires_at FROM venue`,
+    })(undefined);
+
+    const now = yield* DateTime.now;
+
+    if (
+      venue.demo !== 1 ||
+      venue.expiresAt === null ||
+      venue.expiresAt > iso(now)
+    ) {
+      return "kept" as const;
+    }
+
+    const owner = yield* SqlSchema.findOne({
+      Request: Schema.Void,
+      Result: Schema.Struct({ userId: UserId }),
+      execute: () =>
+        sql`SELECT user_id FROM members WHERE role_id = ${ownerRoleId}`,
+    })(undefined);
+
+    yield* Effect.annotateLogsScoped({ actor_id: owner.userId });
+    yield* removeVenue({
+      venueId: command.venueId,
+      actorId: owner.userId,
+      correlationId: command.correlationId,
+    });
+
+    return "deleted" as const;
+  },
+  Effect.scoped
+);
