@@ -182,6 +182,8 @@ export const RunningSession = Schema.Struct({
   segments: Schema.Array(RunningSegment),
   /** Whether an Override changed any of its times. `startedAt` is the effective start. */
   timesOverridden: Schema.Boolean,
+  /** Food and drinks: what the Orders on its Bill that aren't voided cost. */
+  ordersTotal: Rupiah,
 });
 
 export type RunningSession = typeof RunningSession.Type;
@@ -214,6 +216,8 @@ export const AwaitingPayment = Schema.Struct({
    * table time are the effective ones, priced again after the Override.
    */
   timesOverridden: Schema.Boolean,
+  /** Food and drinks: what the Orders on its Bill that aren't voided cost. */
+  ordersTotal: Rupiah,
 });
 
 export type AwaitingPayment = typeof AwaitingPayment.Type;

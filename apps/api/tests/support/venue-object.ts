@@ -55,6 +55,12 @@ import type {
 } from "../../src/venue/menu-commands.ts";
 import * as Menu from "../../src/venue/menu-commands.ts";
 import type {
+  AddOrder,
+  ReadSessionOrders,
+  VoidOrder,
+} from "../../src/venue/order-commands.ts";
+import * as Orders from "../../src/venue/order-commands.ts";
+import type {
   ArchivePackage,
   ListPackages,
   SavePackage,
@@ -365,6 +371,13 @@ export const makeVenueObject = (d1: ReturnType<typeof makeDatabase>) => {
       await run(Rates.SavedRatesOutcome.to(Rates.saveSpecialDate(command))),
     removeSpecialDate: async (command: RemoveSpecialDate) =>
       await run(Rates.SavedRatesOutcome.to(Rates.removeSpecialDate(command))),
+    /** Each Order call answers its encoded outcome, as the real object does. */
+    readSessionOrders: async (request: ReadSessionOrders) =>
+      await run(Orders.BillOrdersOutcome.to(Orders.readSessionOrders(request))),
+    addOrder: async (command: AddOrder) =>
+      await run(Orders.BillOrdersOutcome.to(Orders.addOrder(command))),
+    voidOrder: async (command: VoidOrder) =>
+      await run(Orders.BillOrdersOutcome.to(Orders.voidOrder(command))),
     /** The Board sockets the object accepted, open or closed. */
     sockets,
     /**

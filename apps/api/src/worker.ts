@@ -74,6 +74,13 @@ import {
 } from "./venue/menu-commands.ts";
 import * as Menu from "./venue/menu-http.ts";
 import {
+  AddOrder,
+  BillOrdersOutcome,
+  ReadSessionOrders,
+  VoidOrder,
+} from "./venue/order-commands.ts";
+import * as Orders from "./venue/order-http.ts";
+import {
   ArchivedPackageOutcome,
   ArchivePackage,
   ListPackages,
@@ -454,6 +461,38 @@ export default Cloudflare.Worker(
                       .pipe(
                         Effect.orDie,
                         Effect.flatMap(ClearedReservationOutcome.from)
+                      ),
+                })
+              )
+            ),
+            Orders.layer.pipe(
+              Layer.provide(
+                Layer.succeed(Orders.OrderCommands)({
+                  readSessionOrders: (request) =>
+                    venues
+                      .getByName(request.venueId)
+                      .readSessionOrders(
+                        Schema.encodeSync(ReadSessionOrders)(request)
+                      )
+                      .pipe(
+                        Effect.orDie,
+                        Effect.flatMap(BillOrdersOutcome.from)
+                      ),
+                  addOrder: (command) =>
+                    venues
+                      .getByName(command.venueId)
+                      .addOrder(Schema.encodeSync(AddOrder)(command))
+                      .pipe(
+                        Effect.orDie,
+                        Effect.flatMap(BillOrdersOutcome.from)
+                      ),
+                  voidOrder: (command) =>
+                    venues
+                      .getByName(command.venueId)
+                      .voidOrder(Schema.encodeSync(VoidOrder)(command))
+                      .pipe(
+                        Effect.orDie,
+                        Effect.flatMap(BillOrdersOutcome.from)
                       ),
                 })
               )

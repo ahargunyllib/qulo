@@ -1,6 +1,11 @@
 import type { BoardTable } from "@qulo/api";
 import { Board, boardClosed, BoardPushJson, estimateAt } from "@qulo/api";
-import type { SessionKind, SessionSegment, VenueSettings } from "@qulo/domain";
+import type {
+  SessionId,
+  SessionKind,
+  SessionSegment,
+  VenueSettings,
+} from "@qulo/domain";
 import {
   can,
   packageClockOf,
@@ -23,6 +28,7 @@ import {
   refuseUnless,
   requireVenue,
 } from "./commands.ts";
+import { loadOrdersTotals } from "./order-rows.ts";
 import { loadPackages } from "./package-rows.ts";
 import { loadReservations } from "./reservation-commands.ts";
 import {
@@ -92,6 +98,15 @@ const loadBoardSnapshot = Effect.fn("VenueObject.loadBoardSnapshot")(
         const packages = yield* loadPackages();
         const reservations = yield* loadReservations();
 
+        // Food and drinks of every running and listed Session, in one read.
+        const ordersTotals = yield* loadOrdersTotals([
+          ...sessions.keys(),
+          ...awaiting.map((session) => session.sessionId),
+        ]);
+
+        const ordersTotalOf = (sessionId: SessionId) =>
+          ordersTotals.get(sessionId) ?? 0;
+
         const running = new Map(
           segments.flatMap((segment) =>
             segment.endedAt === null
@@ -142,6 +157,7 @@ const loadBoardSnapshot = Effect.fn("VenueObject.loadBoardSnapshot")(
                     // The effective start, after any Override.
                     startedAt: own[0]?.startedAt ?? found.startedAt,
                     timesOverridden: own.some((one) => one.overridden),
+                    ordersTotal: ordersTotalOf(found.id),
                     pricedAs: found.kind,
                     segments: own.map((one) => ({
                       tableTypeId: one.tableTypeId,
@@ -160,7 +176,12 @@ const loadBoardSnapshot = Effect.fn("VenueObject.loadBoardSnapshot")(
             };
           }),
           packages,
-          awaitingPayment: awaiting.slice(0, awaitingPaymentShown),
+          awaitingPayment: awaiting
+            .slice(0, awaitingPaymentShown)
+            .map((session) => ({
+              ...session,
+              ordersTotal: ordersTotalOf(session.sessionId),
+            })),
           moreAwaitingPayment: awaiting.length > awaitingPaymentShown,
           pricing: Struct.pick(settings, pricingSettingKeys),
           rateRules: [...usedVersions].flatMap(([key, segment]) => {

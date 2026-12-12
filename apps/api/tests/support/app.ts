@@ -45,6 +45,8 @@ import {
   SavedMenuItemOutcome,
 } from "../../src/venue/menu-commands.ts";
 import * as Menu from "../../src/venue/menu-http.ts";
+import { BillOrdersOutcome } from "../../src/venue/order-commands.ts";
+import * as Orders from "../../src/venue/order-http.ts";
 import {
   ArchivedPackageOutcome,
   PackagesOutcome,
@@ -320,6 +322,26 @@ export const makeApp = (options: AppOptions = {}) => {
                 async () =>
                   await venueObject(command.venueId).clearReservation(command)
               ).pipe(Effect.flatMap(ClearedReservationOutcome.from)),
+          })
+        )
+      ),
+      Orders.layer.pipe(
+        Layer.provide(
+          Layer.succeed(Orders.OrderCommands)({
+            readSessionOrders: (request) =>
+              Effect.promise(
+                async () =>
+                  await venueObject(request.venueId).readSessionOrders(request)
+              ).pipe(Effect.flatMap(BillOrdersOutcome.from)),
+            addOrder: (command) =>
+              Effect.promise(
+                async () => await venueObject(command.venueId).addOrder(command)
+              ).pipe(Effect.flatMap(BillOrdersOutcome.from)),
+            voidOrder: (command) =>
+              Effect.promise(
+                async () =>
+                  await venueObject(command.venueId).voidOrder(command)
+              ).pipe(Effect.flatMap(BillOrdersOutcome.from)),
           })
         )
       ),

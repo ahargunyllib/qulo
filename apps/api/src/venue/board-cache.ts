@@ -69,6 +69,9 @@ export const boardEffectOf = Match.type<VenueEvent>().pipe(
     // The effective times move a running Session's clock, estimate and
     // Package, and a stopped one's table time.
     "SessionTimesOverridden.v1": () => "board" as const,
+    // The card and the "Awaiting payment" row show food and drinks.
+    "OrderAdded.v1": () => "board" as const,
+    "OrderVoided.v1": () => "board" as const,
   })
 );
 
