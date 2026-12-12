@@ -18,6 +18,8 @@ import * as Turnstile from "../../src/abuse/turnstile.ts";
 import * as Account from "../../src/account/http.ts";
 import * as Auth from "../../src/auth/auth.ts";
 import type { GoogleClient } from "../../src/auth/google-sign-in.ts";
+import * as Demo from "../../src/demo/http.ts";
+import * as Visitors from "../../src/demo/visitors.ts";
 import type { MessageBody } from "../../src/events/message.ts";
 import * as Mailer from "../../src/mail/mailer.ts";
 import * as Operator from "../../src/operator/http.ts";
@@ -209,7 +211,11 @@ export const makeApp = (options: AppOptions = {}) => {
   ).pipe(
     Layer.provide(SystemStub),
     Layer.provide(Venues.layer({ appUrl })),
-    Layer.provide([Account.layer, Receipts.layer]),
+    Layer.provide([
+      Account.layer,
+      Demo.layer.pipe(Layer.provide(Visitors.layer)),
+      Receipts.layer,
+    ]),
     Layer.provide(
       Operator.layer.pipe(
         Layer.provide([
@@ -552,6 +558,11 @@ export const makeApp = (options: AppOptions = {}) => {
     ),
     Layer.provide(
       Layer.succeed(Venues.VenueCommands)({
+        createDemoVenue: (command) =>
+          Effect.promise(
+            async () =>
+              await venueObject(command.venueId).createDemoVenue(command)
+          ),
         createVenue: (command) =>
           Effect.promise(
             async () => await venueObject(command.venueId).createVenue(command)

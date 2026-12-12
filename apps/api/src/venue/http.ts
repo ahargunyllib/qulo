@@ -49,6 +49,7 @@ import type { CommandRefused, VenueGone } from "./commands.ts";
 import { ChangeSettings, CreateVenue, ReadSettings } from "./commands.ts";
 import type { WrongVenueName } from "./delete-venue.ts";
 import { DeleteVenue } from "./delete-venue.ts";
+import type { DemoVenueSeeded, CreateDemoVenue } from "./demo-commands.ts";
 import * as ExplainInvalidRequest from "./explain-invalid-request.ts";
 import type { InviteRejected } from "./invite-commands.ts";
 import {
@@ -84,6 +85,10 @@ export class VenueCommands extends Context.Service<
   VenueCommands,
   {
     readonly createVenue: (command: CreateVenue) => Effect.Effect<Venue>;
+    /** Never refused, so any failure is a bug or an outage. */
+    readonly createDemoVenue: (
+      command: CreateDemoVenue
+    ) => Effect.Effect<DemoVenueSeeded>;
     readonly getSettings: (
       request: ReadSettings
     ) => Effect.Effect<VenueSettings, CommandRefused | VenueGone>;

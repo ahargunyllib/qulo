@@ -24,6 +24,8 @@ import * as Api from "./api.ts";
 import * as Auth from "./auth/auth.ts";
 import { sweepDeletedVenues } from "./cleanup/sweep.ts";
 import { Database } from "./database.ts";
+import * as Demo from "./demo/http.ts";
+import * as Visitors from "./demo/visitors.ts";
 import * as Consumer from "./events/consumer.ts";
 import * as FailedMessages from "./events/failed-messages.ts";
 import * as Handlers from "./events/handlers.ts";
@@ -74,6 +76,7 @@ import {
 } from "./venue/counter-sale-commands.ts";
 import * as CounterSales from "./venue/counter-sale-http.ts";
 import { DeletedVenueOutcome, DeleteVenue } from "./venue/delete-venue.ts";
+import { CreateDemoVenue, DemoVenueSeeded } from "./venue/demo-commands.ts";
 import * as Venues from "./venue/http.ts";
 import {
   AcceptInvite,
@@ -352,6 +355,7 @@ export default Cloudflare.Worker(
           ),
           Layer.provide([
             Account.layer,
+            Demo.layer.pipe(Layer.provide(Visitors.layer)),
             Receipts.layer,
             Operator.layer.pipe(
               Layer.provide([
@@ -828,6 +832,15 @@ export default Cloudflare.Worker(
                   .pipe(
                     Effect.flatMap(Schema.decodeEffect(Venue)),
                     // Create Venue is never refused, so any failure is a bug or an outage.
+                    Effect.orDie
+                  ),
+              createDemoVenue: (command) =>
+                venues
+                  .getByName(command.venueId)
+                  .createDemoVenue(Schema.encodeSync(CreateDemoVenue)(command))
+                  .pipe(
+                    Effect.flatMap(Schema.decodeEffect(DemoVenueSeeded)),
+                    // Never refused, so any failure is a bug or an outage.
                     Effect.orDie
                   ),
               getSettings: (request) =>

@@ -27,6 +27,7 @@ export const boardEffectOf = Match.type<VenueEvent>().pipe(
   Match.discriminatorsExhaustive("type")({
     "VenueCreated.v1": () => "none" as const,
     "VenueCreated.v2": () => "none" as const,
+    "DemoVenueCreated.v1": () => "none" as const,
     // The time zone and the pricing settings are on the Board.
     "VenueSettingsChanged.v1": () => "board" as const,
     "MemberInvited.v1": () => "none" as const,

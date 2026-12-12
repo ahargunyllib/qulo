@@ -127,6 +127,18 @@ export const VenueCreated = makeEvent("VenueCreated.v2", {
 export type VenueCreated = typeof VenueCreated.Type;
 
 /**
+ * The Venue that `VenueCreated.v2` created in the same transaction is a Demo
+ * venue: a visitor's, from seed data, with no sign-up. Cron deletes it at
+ * `expiresAt`, 24 hours later, through the normal deletion path. It can't
+ * send email or Invites (`can()`).
+ */
+export const DemoVenueCreated = makeEvent("DemoVenueCreated.v1", {
+  expiresAt: Timestamp,
+});
+
+export type DemoVenueCreated = typeof DemoVenueCreated.Type;
+
+/**
  * A Member changed Venue settings. `changed` holds the new value of each
  * setting that changed, and `previous` its value before. Settings that didn't
  * change are in neither. It prices Bills from then on and never reprices a
@@ -266,7 +278,8 @@ export const OwnerHandedOver = makeEvent("OwnerHandedOver.v1", {
 export type OwnerHandedOver = typeof OwnerHandedOver.Type;
 
 /**
- * The Owner deleted the Venue. From then on its VenueObject refuses every
+ * The Owner deleted the Venue, or cron deleted an expired Demo venue in its
+ * Owner's name. From then on its VenueObject refuses every
  * Command and read as not found. Once the Venue's D1 rows are deleted, it
  * erases its storage, this Event and the rest of the log with it.
  */
@@ -946,6 +959,7 @@ export type BillCorrected = typeof BillCorrected.Type;
 export const VenueEvent = Schema.Union([
   VenueCreatedV1,
   VenueCreated,
+  DemoVenueCreated,
   VenueSettingsChanged,
   MemberInvitedV1,
   MemberInvited,

@@ -12,6 +12,8 @@ export * from "./correction.ts";
 
 export * from "./counter-sale.ts";
 
+export * from "./demo.ts";
+
 export * from "./discount.ts";
 
 export * from "./event.ts";
