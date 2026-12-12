@@ -35,8 +35,7 @@ import {
 } from "../api/board.ts";
 import { CancelCounterSale, StartCounterSale } from "../api/counter-sales.ts";
 import { ClearReservation, ReserveTable } from "../api/reservations.ts";
-import type { BillOf } from "./bill.ts";
-import { BillPanel, minutesText, timeIn } from "./bill.ts";
+import { BillOf, BillPanel, minutesText, timeIn } from "./bill.ts";
 import type { OrdersOf } from "./orders.ts";
 import { OrdersPanel } from "./orders.ts";
 import { rupiahText } from "./rate-windows.ts";
@@ -116,10 +115,10 @@ export const BoardMessage = UiSchema.TaggedEnum({
   PressedOrders: { id: Schema.String },
   PressedCloseOrders: {},
   /** Opens the Bill of a Session or a Counter sale. */
-  PressedBill: { id: Schema.String },
+  PressedBill: { id: Schema.String, bill: BillOf, title: Schema.String },
   PressedCloseBill: {},
   /** Opens the Bill of the Session that just stopped, under its row. */
-  PressedStoppedBill: { sessionId: Schema.String },
+  PressedStoppedBill: { sessionId: Schema.String, title: Schema.String },
   /** Opens the form to start a Counter sale, with an optional label. */
   PressedNewSale: {},
   ChangedSaleLabel: { value: Schema.String },
@@ -444,6 +443,10 @@ export const BoardViewNoDeps = Html.component({
     canApplyDiscounts: Schema.Boolean,
     canOverrideOrders: Schema.Boolean,
     canOverrideLines: Schema.Boolean,
+    /** What the Member's Role may do at checkout, from `checkoutAllowed`. */
+    canPay: Schema.Boolean,
+    canKeepBalances: Schema.Boolean,
+    canWriteOff: Schema.Boolean,
     canSetMenuAvailability: Schema.Boolean,
     canManageRates: Schema.Boolean,
     canManageTables: Schema.Boolean,
@@ -473,6 +476,13 @@ export const BoardViewNoDeps = Html.component({
     ordersOf: Schema.NullOr(Schema.String),
     /** The Session or Counter sale whose Bill is open. */
     billOf: Schema.NullOr(Schema.String),
+    /**
+     * The open Bill and its panel's title. When the Bill is paid, its Session
+     * or Counter sale leaves the Board, and the Bill stays open on its own.
+     */
+    billFor: Schema.NullOr(
+      Schema.Struct({ bill: BillOf, title: Schema.String })
+    ),
     /** Whether the form to start a Counter sale is open. */
     newSale: Schema.Boolean,
     saleLabel: Schema.String,
@@ -515,6 +525,7 @@ export const BoardViewNoDeps = Html.component({
     timesOf: null,
     ordersOf: null,
     billOf: null,
+    billFor: null,
     newSale: false,
     saleLabel: "",
     startingSale: false,
@@ -758,9 +769,10 @@ export const BoardViewNoDeps = Html.component({
         notice: null,
       }),
     PressedCloseOrders: ($) => $.evolve({ ordersOf: null }),
-    PressedBill: ($, { id }) =>
+    PressedBill: ($, { id, bill, title }) =>
       $.evolve({
         billOf: id,
+        billFor: { bill, title },
         ordersOf: null,
         confirmingCancel: null,
         timesOf: null,
@@ -772,10 +784,11 @@ export const BoardViewNoDeps = Html.component({
         notice: null,
       }),
     PressedCloseBill: ($) => $.evolve({ billOf: null }),
-    PressedStoppedBill: ($, { sessionId }) =>
+    PressedStoppedBill: ($, { sessionId, title }) =>
       $.evolve({
         stopped: null,
         billOf: sessionId,
+        billFor: { bill: { _tag: "Session", sessionId }, title },
         ordersOf: null,
         timesOf: null,
       }),
@@ -975,6 +988,7 @@ export const BoardViewNoDeps = Html.component({
                   "click",
                   Message.PressedStoppedBill({
                     sessionId: stopped.sessionId,
+                    title: `Bill of Table ${stopped.tableName}`,
                   })
                 )
                 .children("See the Bill"),
@@ -1488,16 +1502,26 @@ export const BoardViewNoDeps = Html.component({
               canDiscount: h.props.canApplyDiscounts,
               canOverrideOrders: h.props.canOverrideOrders,
               canOverrideLines: h.props.canOverrideLines,
+              canPay: h.props.canPay,
+              canKeepBalances: h.props.canKeepBalances,
+              canWriteOff: h.props.canWriteOff,
             },
           })
         );
 
     /** Opens the Bill of a Session or a Counter sale, for every Member. */
-    const billButton = (id: string) =>
+    const billButton = (bill: BillOf, title: string) =>
       h.button
         .class("button button-quiet board-action")
         .attr("type", "button")
-        .on("click", Message.PressedBill({ id }))
+        .on(
+          "click",
+          Message.PressedBill({
+            id: bill._tag === "Session" ? bill.sessionId : bill.billId,
+            bill,
+            title,
+          })
+        )
         .children("Bill");
 
     /**
@@ -1588,7 +1612,7 @@ export const BoardViewNoDeps = Html.component({
     };
 
     /** What a Member may do with a running Session, from its card. */
-    const runningActions = (session: RunningSession) =>
+    const runningActions = (table: BoardTable, session: RunningSession) =>
       h.div.class("board-actions").children(
         h.props.canMove
           ? h.button
@@ -1611,7 +1635,10 @@ export const BoardViewNoDeps = Html.component({
               .children("Stop")
           : null,
         ordersButton(session.sessionId),
-        billButton(session.sessionId),
+        billButton(
+          { _tag: "Session", sessionId: session.sessionId },
+          `Bill so far, Table ${table.name}`
+        ),
         timesButton(session.sessionId, session.timesOverridden)
       );
 
@@ -1697,7 +1724,7 @@ export const BoardViewNoDeps = Html.component({
               moving ? movePicker(read, table, session) : null,
               panel,
               !confirming && !moving && !editingNote && panel === null
-                ? runningActions(session)
+                ? runningActions(table, session)
                 : null,
               confirming
                 ? h.div
@@ -1851,7 +1878,10 @@ export const BoardViewNoDeps = Html.component({
           ? null
           : h.div.class("board-awaiting-actions").children(
               ordersButton(sale.billId),
-              billButton(sale.billId),
+              billButton(
+                { _tag: "CounterSale", billId: sale.billId },
+                `Bill of ${name}`
+              ),
               cancellable
                 ? h.button
                     .class("button button-quiet board-action")
@@ -1912,11 +1942,36 @@ export const BoardViewNoDeps = Html.component({
       );
     };
 
+    /**
+     * The open Bill once its Session or Counter sale has left the Board,
+     * because this tablet or another one closed it. It stays open, so the
+     * Member still sees the change to give back.
+     */
+    const closedBillView = (read: Board) => {
+      const id = model.billOf;
+      const open = model.billFor;
+
+      if (id === null || open === null) {
+        return null;
+      }
+
+      const onBoard =
+        read.awaitingPayment.some((session) => session.sessionId === id) ||
+        read.counterSales.some((sale) => sale.billId === id) ||
+        read.tables.some((table) =>
+          Option.exists(table.session, (session) => session.sessionId === id)
+        );
+
+      return onBoard ? null : billView(read, open.bill, open.title);
+    };
+
     const awaitingView = (read: Board) => {
       const empty =
         read.awaitingPayment.length === 0 && read.counterSales.length === 0;
 
-      if (empty && !h.props.canAddOrders) {
+      const closed = closedBillView(read);
+
+      if (empty && !h.props.canAddOrders && closed === null) {
         return null;
       }
 
@@ -1939,6 +1994,7 @@ export const BoardViewNoDeps = Html.component({
                 : null
             ),
           model.newSale ? newSaleForm() : null,
+          closed,
           empty
             ? h.p
                 .class("muted")
@@ -1946,77 +2002,72 @@ export const BoardViewNoDeps = Html.component({
                   "Nothing awaits payment. Sell food and drinks without a Table with a Counter sale."
                 )
             : null,
-          h.ul
-            .class("board-awaiting-list")
-            .children(
-              ...read.counterSales.map((sale) => saleRow(read, sale, time)),
-              ...read.awaitingPayment.map((session) =>
-                h.li
-                  .class("board-awaiting-row")
+          h.ul.class("board-awaiting-list").children(
+            ...read.counterSales.map((sale) => saleRow(read, sale, time)),
+            ...read.awaitingPayment.map((session) =>
+              h.li.class("board-awaiting-row").children(
+                h.span.class("board-table-name").children(session.tableName),
+                h.span
+                  .class("muted")
+                  .children(
+                    `${time(session.startedAt)}–${time(
+                      session.stoppedAt
+                    )} · ${minutesText(session.minutes)}`,
+                    fixedBadge(session.timesOverridden)
+                  ),
+                h.span
+                  .class("board-awaiting-money")
                   .children(
                     h.span
-                      .class("board-table-name")
-                      .children(session.tableName),
-                    h.span
-                      .class("muted")
-                      .children(
-                        `${time(session.startedAt)}–${time(
-                          session.stoppedAt
-                        )} · ${minutesText(session.minutes)}`,
-                        fixedBadge(session.timesOverridden)
-                      ),
-                    h.span
-                      .class("board-awaiting-money")
-                      .children(
-                        h.span
-                          .class("money")
-                          .attr("title", "Table time")
-                          .children(rupiahText(session.tableTime)),
-                        session.ordersTotal > 0
-                          ? h.span
-                              .class("muted board-awaiting-food")
-                              .children(
-                                `+ ${rupiahText(session.ordersTotal)} food and drinks`
-                              )
-                          : null
-                      ),
-                    model.timesOf === session.sessionId ||
-                      model.ordersOf === session.sessionId ||
-                      model.billOf === session.sessionId
-                      ? null
-                      : h.div
-                          .class("board-awaiting-actions")
+                      .class("money")
+                      .attr("title", "Table time")
+                      .children(rupiahText(session.tableTime)),
+                    session.ordersTotal > 0
+                      ? h.span
+                          .class("muted board-awaiting-food")
                           .children(
-                            ordersButton(session.sessionId),
-                            billButton(session.sessionId),
-                            timesButton(
-                              session.sessionId,
-                              session.timesOverridden
-                            )
-                          ),
-                    model.timesOf === session.sessionId
-                      ? timesView(
-                          read,
-                          session.sessionId,
-                          `Times on Table ${session.tableName}`
-                        )
-                      : null,
-                    model.ordersOf === session.sessionId
-                      ? ordersView(
-                          { _tag: "Session", sessionId: session.sessionId },
-                          `Orders on Table ${session.tableName}`
-                        )
-                      : null,
-                    model.billOf === session.sessionId
-                      ? billView(
-                          read,
-                          { _tag: "Session", sessionId: session.sessionId },
-                          `Bill of Table ${session.tableName}`
-                        )
+                            `+ ${rupiahText(session.ordersTotal)} food and drinks`
+                          )
                       : null
-                  )
+                  ),
+                model.timesOf === session.sessionId ||
+                  model.ordersOf === session.sessionId ||
+                  model.billOf === session.sessionId
+                  ? null
+                  : h.div.class("board-awaiting-actions").children(
+                      ordersButton(session.sessionId),
+                      billButton(
+                        {
+                          _tag: "Session",
+                          sessionId: session.sessionId,
+                        },
+                        `Bill of Table ${session.tableName}`
+                      ),
+                      timesButton(session.sessionId, session.timesOverridden)
+                    ),
+                model.timesOf === session.sessionId
+                  ? timesView(
+                      read,
+                      session.sessionId,
+                      `Times on Table ${session.tableName}`
+                    )
+                  : null,
+                model.ordersOf === session.sessionId
+                  ? ordersView(
+                      { _tag: "Session", sessionId: session.sessionId },
+                      `Orders on Table ${session.tableName}`
+                    )
+                  : null,
+                model.billOf === session.sessionId
+                  ? billView(
+                      read,
+                      { _tag: "Session", sessionId: session.sessionId },
+                      `Bill of Table ${session.tableName}`
+                    )
+                  : null
               )
-            ),
+            )
+          ),
           read.moreAwaitingPayment
             ? h.p
                 .class("muted")
@@ -2024,12 +2075,7 @@ export const BoardViewNoDeps = Html.component({
             : null,
           read.moreCounterSales
             ? h.p.class("muted").children("Older Counter sales are not shown.")
-            : null,
-          h.p
-            .class("muted")
-            .children(
-              "Checkout comes later. Until then, take payment as the Bill shows."
-            )
+            : null
         );
     };
 

@@ -10,8 +10,12 @@ import type {
 } from "@qulo/domain";
 import {
   applyDiscount as applyDiscountAction,
+  BalanceOwedId,
   BillId,
   billLineViews,
+  billMoneyOf,
+  BillPaid,
+  businessDayOf,
   can,
   CorrelationId,
   Discount,
@@ -31,15 +35,24 @@ import {
   overrideOrder as checkOrderOverride,
   overrideOrderAction,
   OverrideReason,
+  PaymentId,
+  PaymentInput,
   pricedOrder,
+  pricingSettingKeys,
+  recordPayment,
+  Rupiah,
   sameDiscount,
   SessionId,
+  settle,
+  Shortfall,
+  shortfallAction,
   showBill,
   UserId,
   VenueId,
   viewBoard,
 } from "@qulo/domain";
-import { DateTime, Effect, Option, Result, Schema } from "effect";
+import { DateTime, Effect, Option, Result, Schema, Struct } from "effect";
+import { SecureRandom } from "effect/crypto";
 import { SqlClient } from "effect/sql";
 
 import { actorOf } from "./actors.ts";
@@ -48,6 +61,7 @@ import {
   appendEvents,
   CommandRefused,
   iso,
+  loadSettings,
   loadVenueFacts,
   refuseUnless,
   requireVenue,
@@ -61,7 +75,7 @@ import {
   loadLineOverridesOf,
   loadOrderOverridesOf,
 } from "./override-rows.ts";
-import { loadPricingSettings } from "./session-commands.ts";
+import { closeBill, loadPaidBill } from "./payment-rows.ts";
 import {
   loadSegmentsOf,
   loadSession,
@@ -87,6 +101,11 @@ import { envelopeOf } from "./table-commands.ts";
  *   isn't cancelled.
  * - The `OverrideProblem`s of `packages/domain`: `line-not-found`,
  *   `not-priced`, `order-voided` and `unchanged`.
+ * - `already-paid`: the Bill is paid, so it can't be paid again.
+ * - `session-running`: the Session still plays, so its Bill can't be paid.
+ * - `total-changed`: the Bill's total isn't the one the Member saw.
+ * - The `PaymentProblem`s of `packages/domain`: `method-not-accepted`,
+ *   `short`, `not-short` and `tip-too-large`.
  */
 export class BillRejected extends Schema.TaggedError<BillRejected>()(
   "BillRejected",
@@ -101,6 +120,13 @@ export class BillRejected extends Schema.TaggedError<BillRejected>()(
       "not-priced",
       "order-voided",
       "unchanged",
+      "already-paid",
+      "session-running",
+      "total-changed",
+      "method-not-accepted",
+      "short",
+      "not-short",
+      "tip-too-large",
     ]),
   }
 ) {}
@@ -172,6 +198,24 @@ export class OverrideLine extends Schema.Class<OverrideLine>("OverrideLine")({
   reason: OverrideReason,
 }) {}
 
+/**
+ * Pay Bill: record the Payments for an unpaid Bill, a stopped Session's or
+ * a Counter sale's, and close it. `total` is the total the Member saw.
+ * When the Payments come to more, `tip` is the part left as a Tip and the
+ * rest is change. When they come to less, `shortfall` keeps the rest as a
+ * Balance owed or gives it up as a Write-off.
+ */
+export class PayBill extends Schema.Class<PayBill>("PayBill")({
+  venueId: VenueId,
+  actorId: UserId,
+  correlationId: CorrelationId,
+  billId: BillId,
+  total: Rupiah,
+  payments: Schema.Array(PaymentInput),
+  tip: Rupiah,
+  shortfall: Schema.OptionFromNullOr(Shortfall),
+}) {}
+
 /** Names the call in the logs, resolves the actor and checks `can()`. */
 const allowedToSee = Effect.fn("VenueObject.billAllowed")(function* (
   request: { readonly venueId: VenueId; readonly actorId: UserId },
@@ -208,6 +252,7 @@ const priceBill = Effect.fn("VenueObject.priceBill")(function* (
   bill: BillParts
 ) {
   const now = yield* DateTime.now;
+  const settings = yield* loadSettings();
   const orders = yield* loadOrdersOf(bill.id);
   const lineOverrides = yield* loadLineOverridesOf(bill.id);
 
@@ -217,7 +262,7 @@ const priceBill = Effect.fn("VenueObject.priceBill")(function* (
   );
 
   const priced = showBill({
-    settings: yield* loadPricingSettings(),
+    settings: Struct.pick(settings, pricingSettingKeys),
     billFor: bill.billFor,
     orders: orders.map(pricedOrder),
     discount: Option.map(discount, (given) => given.discount),
@@ -232,7 +277,7 @@ const priceBill = Effect.fn("VenueObject.priceBill")(function* (
     ),
   });
 
-  return { now, orders, discount, lineOverrides, priced };
+  return { now, settings, orders, discount, lineOverrides, priced };
 });
 
 /**
@@ -288,7 +333,7 @@ const overridesOf = Effect.fn("VenueObject.overridesOf")(function* (
 const billViewOf = Effect.fn("VenueObject.billViewOf")(function* (
   bill: BillParts
 ) {
-  const { now, orders, discount, lineOverrides, priced } =
+  const { now, settings, orders, discount, lineOverrides, priced } =
     yield* priceBill(bill);
 
   return BillView.make({
@@ -307,6 +352,56 @@ const billViewOf = Effect.fn("VenueObject.billViewOf")(function* (
     orders: priced.orders,
     total: priced.total,
     overrides: yield* overridesOf(bill.id, lineOverrides),
+    paymentMethods: settings.paymentMethods,
+    paid: Option.none(),
+  });
+});
+
+/**
+ * A paid Bill as the API shows it: the Lines kept when it closed, so
+ * nothing reprices them, and how it was paid. The discount and the
+ * Overrides stay as they were made.
+ */
+const paidBillView = Effect.fn("VenueObject.paidBillView")(function* (
+  billId: BillIdType,
+  sessionId: Option.Option<SessionId>
+) {
+  // Only a paid Bill is shown this way, so a missing one is a bug.
+  const stored = Option.getOrThrow(yield* loadPaidBill(billId));
+  const money = billMoneyOf(stored.lines);
+
+  const discount: Option.Option<BillDiscount> = Option.flatMap(
+    yield* loadBillDiscount(billId),
+    (bill) => bill.discount
+  );
+
+  return BillView.make({
+    billId,
+    sessionId,
+    estimate: false,
+    pricedAt: stored.paidAt,
+    discount,
+    lines: stored.lines,
+    tableTime: money.tableTime,
+    orders: money.orders,
+    total: money.total,
+    overrides: yield* overridesOf(billId, yield* loadLineOverridesOf(billId)),
+    paymentMethods: (yield* loadSettings()).paymentMethods,
+    paid: Option.some({
+      paidAt: stored.paidAt,
+      paidBy: stored.paidBy,
+      paidByName: Option.none(),
+      businessDay: stored.businessDay,
+      payments: stored.payments.map((payment) => ({
+        paymentId: payment.id,
+        method: payment.method,
+        amount: payment.amount,
+      })),
+      change: stored.change,
+      tip: stored.tip,
+      balanceOwed: stored.balanceOwed,
+      writeOff: stored.writeOff,
+    }),
   });
 });
 
@@ -404,10 +499,10 @@ const billViewOfBill = Effect.fn("VenueObject.billViewOfBill")(function* (
 });
 
 /**
- * The Bill of a Session, Playing, Time's up or awaiting payment. Its
+ * The Bill of a Session, Playing, Time's up, awaiting payment or paid. Its
  * Orders, discount, service charge, tax and total rounding follow the
- * Venue's settings now, until it is paid. Any Member who may see the Board
- * may see it.
+ * Venue's settings now, until it is paid. A paid Bill shows the Lines kept
+ * when it closed. Any Member who may see the Board may see it.
  */
 export const readSessionBill = Effect.fn("VenueObject.readSessionBill")(
   function* (request: ReadSessionBill) {
@@ -420,14 +515,16 @@ export const readSessionBill = Effect.fn("VenueObject.readSessionBill")(
       return yield* new BillRejected({ problem: "session-not-found" });
     }
 
-    return yield* sessionBillView(session.value, bill.value.id);
+    return yield* bill.value.paid
+      ? paidBillView(bill.value.id, Option.some(session.value.id))
+      : sessionBillView(session.value, bill.value.id);
   },
   Effect.scoped
 );
 
 /**
- * The Bill of an open Counter sale. A cancelled one is gone. Any Member who
- * may see the Board may see it.
+ * The Bill of a Counter sale, open or paid. A cancelled one is gone. Any
+ * Member who may see the Board may see it.
  */
 export const readCounterSaleBill = Effect.fn("VenueObject.readCounterSaleBill")(
   function* (request: ReadCounterSaleBill) {
@@ -439,7 +536,9 @@ export const readCounterSaleBill = Effect.fn("VenueObject.readCounterSaleBill")(
       return yield* new BillRejected({ problem: "counter-sale-not-found" });
     }
 
-    return yield* counterSaleBillView(sale.value.id);
+    return yield* sale.value.paid
+      ? paidBillView(sale.value.id, Option.none())
+      : counterSaleBillView(sale.value.id);
   },
   Effect.scoped
 );
@@ -733,6 +832,199 @@ export const overrideLine = Effect.fn("VenueObject.overrideLine")(function* (
       yield* Effect.logInfo("Line overridden");
 
       return yield* sessionBillView(session, id);
+    })
+  );
+}, Effect.scoped);
+
+/**
+ * Pay Bill. In one transaction, so a half-paid Bill never sits on record:
+ * the Bill must exist, and not be a cancelled Counter sale, and must not be
+ * paid yet. Commands run one at a time, so of two tablets paying the same
+ * Bill, the second is refused. `can()` checks `record-payments`. A
+ * Session's Bill is paid only once the Session stops, when its table time
+ * is priced. The Bill is priced now, as it is shown, and its total must be
+ * the one the Member saw. `settle` checks the Payments against it, with
+ * the Payment methods the Venue accepts now, and a Balance owed or a
+ * Write-off needs its own Permission.
+ *
+ * Keeps the Lines as they were paid, records each Payment with its method's
+ * name, the change and the Tip, any Balance owed or Write-off, and the
+ * Business day by the Venue's time zone and cutoff now, and sets `paid_at`,
+ * which locks the Bill. Writes `BillPaid.v1`, which takes the Bill off the
+ * Board's "Awaiting payment". Answers the paid Bill.
+ */
+export const payBill = Effect.fn("VenueObject.payBill")(function* (
+  command: PayBill
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const random = yield* SecureRandom.SecureRandom;
+
+  yield* Effect.annotateLogsScoped({
+    venue_id: command.venueId,
+    actor_id: command.actorId,
+    correlation_id: command.correlationId,
+    command: "PayBill",
+    bill_id: command.billId,
+  });
+
+  const actor = yield* actorOf(command.actorId);
+  const now = yield* DateTime.now;
+  const envelope = yield* envelopeOf(command, now);
+
+  const paymentIds = yield* Effect.forEach(command.payments, () =>
+    Effect.map(random.uuidV7(), (id) => PaymentId.make(id))
+  );
+
+  const shortfallId = yield* random.uuidV7();
+
+  return yield* sql.withTransaction(
+    Effect.gen(function* () {
+      const bill = yield* loadBillDiscount(command.billId);
+
+      if (Option.isNone(bill) || bill.value.cancelled) {
+        return yield* new BillRejected({ problem: "bill-not-found" });
+      }
+
+      const { id, sessionId, paid } = bill.value;
+
+      if (paid) {
+        return yield* new BillRejected({ problem: "already-paid" });
+      }
+
+      const facts = yield* loadVenueFacts();
+
+      yield* refuseUnless(can(actor, recordPayment(paid), facts));
+
+      const session = yield* Option.match(sessionId, {
+        onNone: () => Effect.succeedNone,
+        onSome: loadSession,
+      });
+
+      if (Option.exists(session, (found) => Option.isNone(found.stoppedAt))) {
+        return yield* new BillRejected({ problem: "session-running" });
+      }
+
+      const parts = Option.isSome(session)
+        ? (yield* sessionPartsOf(session.value, id)).parts
+        : counterSaleParts(id);
+
+      const { settings, orders, priced } = yield* priceBill(parts);
+
+      if (priced.total !== command.total) {
+        return yield* new BillRejected({ problem: "total-changed" });
+      }
+
+      const settled = settle({
+        total: priced.total,
+        payments: command.payments,
+        tip: command.tip,
+        shortfall: command.shortfall,
+        accepted: settings.paymentMethods,
+      });
+
+      if (Result.isFailure(settled)) {
+        return yield* new BillRejected({ problem: settled.failure });
+      }
+
+      if (Option.isSome(command.shortfall)) {
+        yield* refuseUnless(
+          can(actor, shortfallAction(command.shortfall.value, paid), facts)
+        );
+      }
+
+      const { payments, change, tip, shortfall } = settled.success;
+
+      const lines = billLineViews(priced, {
+        tableNames: parts.tableNames,
+        segmentIds: parts.segmentIds,
+        orders,
+      });
+
+      const money = billMoneyOf(lines);
+
+      const businessDay = businessDayOf(now, {
+        timeZone: settings.timeZone,
+        cutoff: settings.businessDayCutoff,
+      });
+
+      const recorded = payments.map((payment, index) => ({
+        // One id was made for each Payment sent, and settle keeps them all.
+        id: Option.getOrThrow(Option.fromUndefinedOr(paymentIds[index])),
+        ...payment,
+      }));
+
+      yield* closeBill({
+        billId: id,
+        lines,
+        payments: recorded,
+        change,
+        tip,
+        shortfall: Option.map(shortfall, (rest) => ({
+          ...rest,
+          id: shortfallId,
+        })),
+        businessDay,
+        paidAt: iso(now),
+        paidBy: command.actorId,
+      });
+
+      yield* appendEvents([
+        BillPaid.make({
+          ...envelope,
+          payload: {
+            billId: id,
+            sessionId,
+            businessDay,
+            sales: money.sales,
+            discount: money.discount,
+            serviceCharge: money.serviceCharge,
+            tax: money.tax,
+            taxIncluded: money.taxIncluded,
+            rounding: money.rounding,
+            total: money.total,
+            orders: orders
+              .filter((order) => Option.isNone(order.voided))
+              .map((order) => ({
+                orderId: order.orderId,
+                menuItemId: order.menuItemId,
+                name: order.name,
+                unitPrice: order.unitPrice,
+                quantity: order.quantity,
+              })),
+            payments: recorded.map((payment) => ({
+              paymentId: payment.id,
+              method: payment.method,
+              amount: payment.amount,
+            })),
+            change,
+            tip,
+            balanceOwed: Option.flatMap(shortfall, (rest) =>
+              rest.kind === "balance-owed"
+                ? Option.some({
+                    balanceOwedId: BalanceOwedId.make(shortfallId),
+                    customerName: rest.customerName,
+                    note: rest.note,
+                    amount: rest.amount,
+                  })
+                : Option.none()
+            ),
+            writeOff: Option.flatMap(shortfall, (rest) =>
+              rest.kind === "write-off"
+                ? Option.some({ amount: rest.amount, reason: rest.reason })
+                : Option.none()
+            ),
+          },
+        }),
+      ]);
+
+      yield* Effect.annotateLogsScoped({
+        event_id: envelope.id,
+        business_day: businessDay,
+        total: money.total,
+      });
+      yield* Effect.logInfo("Bill paid");
+
+      return yield* paidBillView(id, sessionId);
     })
   );
 }, Effect.scoped);

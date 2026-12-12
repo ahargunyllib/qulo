@@ -29,6 +29,7 @@ import {
   BillViewOutcome,
   OverrideLine,
   OverrideOrder,
+  PayBill,
   ReadCounterSaleBill,
   ReadSessionBill,
 } from "./venue/bill-commands.ts";
@@ -566,6 +567,11 @@ export default Cloudflare.Worker(
                     venues
                       .getByName(command.venueId)
                       .overrideLine(Schema.encodeSync(OverrideLine)(command))
+                      .pipe(Effect.orDie, Effect.flatMap(BillViewOutcome.from)),
+                  payBill: (command) =>
+                    venues
+                      .getByName(command.venueId)
+                      .payBill(Schema.encodeSync(PayBill)(command))
                       .pipe(Effect.orDie, Effect.flatMap(BillViewOutcome.from)),
                 })
               )

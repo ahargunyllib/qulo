@@ -15,6 +15,7 @@ import type {
   ApplyDiscount,
   OverrideLine,
   OverrideOrder,
+  PayBill,
   ReadCounterSaleBill,
   ReadSessionBill,
 } from "../../src/venue/bill-commands.ts";
@@ -412,6 +413,8 @@ export const makeVenueObject = (d1: ReturnType<typeof makeDatabase>) => {
       await run(Bills.BillViewOutcome.to(Bills.overrideOrder(command))),
     overrideLine: async (command: OverrideLine) =>
       await run(Bills.BillViewOutcome.to(Bills.overrideLine(command))),
+    payBill: async (command: PayBill) =>
+      await run(Bills.BillViewOutcome.to(Bills.payBill(command))),
     /** Each Counter sale call answers its encoded outcome, as the real object does. */
     startCounterSale: async (command: StartCounterSale) =>
       await run(

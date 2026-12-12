@@ -1,7 +1,15 @@
 import { Schema } from "effect";
 
 import { LineAmount, LineRef } from "./bill-overrides.ts";
-import { BusinessDayCutoff } from "./business-day.ts";
+import { BusinessDay, BusinessDayCutoff } from "./business-day.ts";
+import {
+  BalanceOwedId,
+  BalanceOwedNote,
+  CustomerName,
+  PaymentAmount,
+  PaymentId,
+  WriteOffReason,
+} from "./checkout.ts";
 import { CounterSaleLabel } from "./counter-sale.ts";
 import { DiscountReason } from "./discount.ts";
 import { InviteId } from "./invite.ts";
@@ -38,7 +46,11 @@ import { OverriddenTime, OverrideReason } from "./session-times.ts";
 import { SegmentId, SessionId, SessionKind } from "./session.ts";
 import { TableId, TableName, TableTypeName } from "./table.ts";
 import { Email, Timestamp, UserId } from "./user.ts";
-import { SomeVenueSettings, VenueSettings } from "./venue-settings.ts";
+import {
+  PaymentMethodName,
+  SomeVenueSettings,
+  VenueSettings,
+} from "./venue-settings.ts";
 import { Role, RoleId, RoleName, VenueId, VenueName } from "./venue.ts";
 
 /** A UUIDv7, so Events sort by the time they were written. */
@@ -745,6 +757,70 @@ export const LineOverridden = makeEvent("LineOverridden.v1", {
 
 export type LineOverridden = typeof LineOverridden.Type;
 
+/**
+ * A Member closed a Bill at `occurredAt` by the server clock: the Payments
+ * they recorded, and what happened to any difference from the total. Its
+ * Lines are kept as they were paid, and only a Correction adds to it.
+ * `sessionId` is the Session whose Bill it is, and empty for a Counter sale.
+ *
+ * It carries what the reports need, so a Handler reads no other row:
+ * `businessDay` is the Business day the Bill closed, by the Venue's time
+ * zone and cutoff then. `sales` are table time (with the Package and the
+ * Minimum charge) and food and drinks after the discount, split as pricing
+ * splits it (P9), and `discount` what it took off. `serviceCharge`, `tax`
+ * (already inside the total when `taxIncluded`, P10) and `rounding` (which
+ * may take away) complete the `total`. `orders` are the billed Orders at
+ * their price in force. Each Payment copies its Payment method's name.
+ * `change` went back to the customer and `tip` stayed as a Tip. A Bill paid
+ * short keeps the rest as a `balanceOwed` under the customer's name, or
+ * gives it up as a `writeOff`. The Payments less change and Tip, plus the
+ * Balance owed or Write-off, come to the total. A Bill with a Balance owed
+ * counts as closed.
+ */
+export const BillPaid = makeEvent("BillPaid.v1", {
+  billId: BillId,
+  sessionId: Schema.OptionFromNullOr(SessionId),
+  businessDay: BusinessDay,
+  sales: Schema.Struct({ tableTime: Rupiah, foodAndDrinks: Rupiah }),
+  discount: Rupiah,
+  serviceCharge: Rupiah,
+  tax: Rupiah,
+  taxIncluded: Schema.Boolean,
+  rounding: Schema.Int,
+  total: Rupiah,
+  orders: Schema.Array(
+    Schema.Struct({
+      orderId: OrderId,
+      menuItemId: MenuItemId,
+      name: MenuItemName,
+      unitPrice: Rupiah,
+      quantity: OrderQuantity,
+    })
+  ),
+  payments: Schema.Array(
+    Schema.Struct({
+      paymentId: PaymentId,
+      method: PaymentMethodName,
+      amount: PaymentAmount,
+    })
+  ),
+  change: Rupiah,
+  tip: Rupiah,
+  balanceOwed: Schema.OptionFromNullOr(
+    Schema.Struct({
+      balanceOwedId: BalanceOwedId,
+      customerName: CustomerName,
+      note: Schema.OptionFromNullOr(BalanceOwedNote),
+      amount: Rupiah,
+    })
+  ),
+  writeOff: Schema.OptionFromNullOr(
+    Schema.Struct({ amount: Rupiah, reason: WriteOffReason })
+  ),
+});
+
+export type BillPaid = typeof BillPaid.Type;
+
 /** Every Event a Venue writes. */
 export const VenueEvent = Schema.Union([
   VenueCreatedV1,
@@ -790,6 +866,7 @@ export const VenueEvent = Schema.Union([
   DiscountRemoved,
   OrderOverridden,
   LineOverridden,
+  BillPaid,
 ]);
 
 export type VenueEvent = typeof VenueEvent.Type;

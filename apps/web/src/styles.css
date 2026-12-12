@@ -1559,3 +1559,63 @@ select.input {
   min-height: var(--tap);
   font-variant-numeric: tabular-nums;
 }
+
+/* Taking payment under a Bill: what's due, one row per Payment with its
+   method and amount, what they add up to, and how a paid Bill was paid. */
+
+.payment-form {
+  padding: 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 0.5rem;
+}
+
+.payment-due {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  margin: 0;
+  font-size: 1.125rem;
+  font-weight: 650;
+}
+
+.payment-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 0.75rem;
+}
+
+.payment-row .input {
+  min-height: var(--tap);
+}
+
+.payment-remove {
+  width: auto;
+  min-height: var(--tap);
+}
+
+.payment-sum {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.payment-open {
+  justify-self: start;
+  width: auto;
+  min-height: var(--tap);
+}
+
+.payment-lines {
+  padding-top: 0.5rem;
+  border-top: 2px solid var(--line);
+}
+
+@media (max-width: 30rem) {
+  .payment-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .payment-remove {
+    justify-self: start;
+  }
+}

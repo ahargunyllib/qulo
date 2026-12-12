@@ -19,6 +19,8 @@ import {
   overrideLine,
   OverrideOrder,
   overrideOrder,
+  PayBill,
+  payBill,
   ReadCounterSaleBill,
   readCounterSaleBill,
   ReadSessionBill,
@@ -281,6 +283,8 @@ const decodeApplyDiscount = Schema.decodeUnknownEffect(ApplyDiscount);
 const decodeOverrideOrder = Schema.decodeUnknownEffect(OverrideOrder);
 
 const decodeOverrideLine = Schema.decodeUnknownEffect(OverrideLine);
+
+const decodePayBill = Schema.decodeUnknownEffect(PayBill);
 
 const decodeOverrideSessionTimes =
   Schema.decodeUnknownEffect(OverrideSessionTimes);
@@ -925,6 +929,15 @@ export class VenueObject extends Cloudflare.DurableObject<VenueObject>()(
           decodeOverrideLine(command).pipe(
             Effect.orDie,
             Effect.flatMap(overrideLine),
+            BillViewOutcome.to,
+            afterCall,
+            Effect.provide(services)
+          ),
+        /** Records the Payments and closes the Bill, and answers it paid. */
+        payBill: (command: typeof PayBill.Encoded) =>
+          decodePayBill(command).pipe(
+            Effect.orDie,
+            Effect.flatMap(payBill),
             BillViewOutcome.to,
             afterCall,
             Effect.provide(services)

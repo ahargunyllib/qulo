@@ -4,6 +4,8 @@ export * from "./bill-overrides.ts";
 
 export * from "./business-day.ts";
 
+export * from "./checkout.ts";
+
 export * from "./counter-sale.ts";
 
 export * from "./discount.ts";
