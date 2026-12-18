@@ -7,7 +7,7 @@ catalogMode: prefer
 catalog:
   "@alchemy.run/cloudflare": 2.0.0-beta.88
   "@changesets/changelog-github": ^2.0.1
-  "@changesets/cli": ^3.1.0
+  "@changesets/cli": ^3.2.0
   # Alchemy peers. Without platform-bun here, Alchemy resolves the old copy hoisted by effect-solutions.
   "@effect/platform-bun": 4.2.1
   "@effect/platform-node": 4.2.1
@@ -20,7 +20,7 @@ catalog:
   alchemy: 2.0.0-beta.88
   effect: 4.2.1
   effect-solutions: ^0.5.3
-  knip: ^6.50.0
+  knip: ^6.56.0
   oxfmt: 0.81.0
   # Exact: @effect/tsgo patches only the oxlint versions it lists. Bump with the lint-toolchain group.
   oxlint: 1.96.0
