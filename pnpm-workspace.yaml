@@ -16,7 +16,7 @@ catalog:
   "@effect/tsgo": ^0.74.1
   "@qulo/api": workspace:*
   "@qulo/domain": workspace:*
-  "@types/node": ^24
+  "@types/node": ^26
   alchemy: 2.0.0-beta.88
   effect: 4.2.1
   effect-solutions: ^0.5.3
