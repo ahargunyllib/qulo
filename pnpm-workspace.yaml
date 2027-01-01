@@ -9,16 +9,16 @@ catalog:
   "@changesets/changelog-github": ^2.0.1
   "@changesets/cli": ^3.1.0
   # Alchemy peers. Without platform-bun here, Alchemy resolves the old copy hoisted by effect-solutions.
-  "@effect/platform-bun": 4.2.1
-  "@effect/platform-node": 4.2.1
-  "@effect/sql-d1": 4.2.1
-  "@effect/sql-sqlite-do": 4.2.1
+  "@effect/platform-bun": 4.2.2
+  "@effect/platform-node": 4.2.2
+  "@effect/sql-d1": 4.2.2
+  "@effect/sql-sqlite-do": 4.2.2
   "@effect/tsgo": ^0.74.1
   "@qulo/api": workspace:*
   "@qulo/domain": workspace:*
   "@types/node": ^24
   alchemy: 2.0.0-beta.88
-  effect: 4.2.1
+  effect: 4.2.2
   effect-solutions: ^0.5.3
   knip: ^6.50.0
   oxfmt: 0.81.0
